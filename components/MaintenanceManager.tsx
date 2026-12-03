@@ -6,6 +6,7 @@ import { db } from '../services/database';
 import { motion, AnimatePresence } from 'framer-motion';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { toNum, formatFixed } from '../utils/number';
+import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 
 interface MaintenanceManagerProps {
   vehicles: Vehicle[];
@@ -30,6 +31,18 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
     description: '',
     service_type: 'CORRETIVA'
   });
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const clearError = (field: string) => {
+    setErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setFormError(null);
+  };
 
   const handleCostChange = (val: string) => {
     // Permite apenas dígitos e no máximo um ponto ou vírgula
@@ -198,20 +211,43 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
         service_type: 'CORRETIVA'
     });
     setCostInput('0.00');
+    setErrors(new Set());
+    setFormError(null);
     setIsModalOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!formData.vehicle_id || !formData.description || !formData.cost) {
-        addToast("Preencha Veículo, Descrição e Custo.", "error");
-        return;
+    const normalizedCost = parseFloat(costInput.replace(',', '.'));
+    const effectiveCost = Number.isFinite(normalizedCost) ? normalizedCost : toNum(formData.cost);
+
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'vehicle_id', label: 'Veículo (Prefixo)', value: formData.vehicle_id },
+      { key: 'service_type', label: 'Tipo de Serviço', value: formData.service_type },
+      { key: 'date', label: 'Data do Serviço', value: formData.date },
+      { key: 'description', label: 'Descrição / Peças Trocadas', value: formData.description },
+      { key: 'cost', label: 'Custo Total (maior que zero)', value: effectiveCost, validator: isPositiveNumber }
+    ]);
+
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
+      return;
     }
-    
+
+    setErrors(new Set());
+    setFormError(null);
     setIsLoading(true);
     try {
-        await db.create('maintenance' as any, { ...formData } as any);
+        await db.create('maintenance' as any, {
+          ...formData,
+          cost: effectiveCost,
+          description: (formData.description || '').trim(),
+          performed_by: (formData.performed_by || 'Mecânico').trim()
+        } as any);
         setIsModalOpen(false);
         addToast("Manutenção registrada com sucesso!");
         await loadLogs();
@@ -486,17 +522,23 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
                 <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic leading-none">Novo Registro Técnico</h3>
                 <button onClick={() => setIsModalOpen(false)} className="text-slate-400 dark:text-zinc-500 hover:rotate-90 transition-transform"><X size={32} /></button>
             </div>
-            <form onSubmit={handleSave} className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+            <form noValidate onSubmit={handleSave} className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+                {formError && (
+                  <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                    <AlertTriangle size={18} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo (Prefixo)</label>
-                    <select required className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" value={formData.vehicle_id || ''} onChange={e => setFormData({...formData, vehicle_id: e.target.value})}>
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo (Prefixo) *</label>
+                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={formData.vehicle_id || ''} onChange={e => { clearError('vehicle_id'); setFormData({...formData, vehicle_id: e.target.value}); }}>
                         <option value="">Selecione...</option>
                         {vehicles.map(v => <option key={v.id} value={v.id}>#{v.prefix} - {v.plate}</option>)}
                     </select>
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Tipo de Serviço</label>
-                    <select required className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" value={formData.service_type || ''} onChange={e => setFormData({...formData, service_type: e.target.value as any})}>
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Tipo de Serviço *</label>
+                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('service_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={formData.service_type || ''} onChange={e => { clearError('service_type'); setFormData({...formData, service_type: e.target.value as any}); }}>
                         <option value="CORRETIVA">CORRETIVA</option>
                         <option value="PREVENTIVA">PREVENTIVA</option>
                         <option value="PNEUS">PNEUS</option>
@@ -506,20 +548,20 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
                     </select>
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Data do Serviço</label>
-                    <input type="date" className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" value={formData.date || ''} onChange={e => setFormData({...formData, date: e.target.value})} />
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Data do Serviço *</label>
+                    <input type="date" className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={formData.date || ''} onChange={e => { clearError('date'); setFormData({...formData, date: e.target.value}); }} />
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Descrição / Peças Trocadas</label>
-                    <textarea rows={3} className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500" value={formData.description || ''} onChange={e => setFormData({...formData, description: e.target.value})} placeholder="Ex: Troca de óleo e filtro de ar." />
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Descrição / Peças Trocadas *</label>
+                    <textarea rows={3} className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none focus:border-blue-500 ${errors.has('description') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={formData.description || ''} onChange={e => { clearError('description'); setFormData({...formData, description: e.target.value}); }} placeholder="Ex: Troca de óleo e filtro de ar." />
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Custo Total (R$)</label>
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Custo Total (R$) *</label>
                     <input 
                       type="text" 
-                      className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" 
+                      className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('cost') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} 
                       value={costInput} 
-                      onChange={e => handleCostChange(e.target.value)} 
+                      onChange={e => { clearError('cost'); handleCostChange(e.target.value); }} 
                       onBlur={handleCostBlur}
                       placeholder="0.00"
                     />

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { TicketingConfig, VehicleClass } from '../types';
 import { Settings2, Save, Tag, Box, Plus, X, ShieldAlert, DollarSign, Wallet, RefreshCcw, AlertTriangle, Loader2, Percent, Ticket, Pencil, Sparkles, Hash, Info } from 'lucide-react';
 import { db } from '../services/database';
+import { isBlank } from '../utils/validation';
 
 interface TicketingConfigManagerProps {
     initialConfig: TicketingConfig | null;
@@ -39,6 +40,10 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
 
   const [isResetting, setIsResetting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [paymentError, setPaymentError] = useState(false);
+  const [boardingBoxError, setBoardingBoxError] = useState(false);
+  const [couponErrors, setCouponErrors] = useState<Set<string>>(new Set());
+  const [classErrors, setClassErrors] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (initialConfig) {
@@ -74,7 +79,12 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
   }
 
   const handleAddOrUpdatePayment = () => {
-      if (!newPayment.trim()) return;
+      if (isBlank(newPayment)) {
+          setPaymentError(true);
+          addToast("Informe o nome da forma de pagamento.", "error");
+          return;
+      }
+      setPaymentError(false);
       const paymentLabel = newPayment.trim().toUpperCase();
       const paymentId = paymentLabel.replace(/\s+/g, '_');
       
@@ -127,7 +137,15 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
   };
 
   const handleAddOrUpdateCoupon = () => {
-    if (!newCouponCode.trim() || newCouponValue <= 0) return;
+    const nextCouponErrors = new Set<string>();
+    if (isBlank(newCouponCode)) nextCouponErrors.add('code');
+    if (!Number.isFinite(Number(newCouponValue)) || Number(newCouponValue) <= 0) nextCouponErrors.add('value');
+    if (nextCouponErrors.size > 0) {
+      setCouponErrors(nextCouponErrors);
+      addToast("Informe o código e um valor de desconto maior que zero para o cupom.", "error");
+      return;
+    }
+    setCouponErrors(new Set());
     const code = newCouponCode.trim().toUpperCase();
     
     let updatedCoupons = [...(config.active_coupons || [])];
@@ -166,7 +184,15 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
   };
 
   const handleAddOrUpdateCustomClass = () => {
-    if (!newCustomClassName.trim() || newCustomClassSeats <= 0) return;
+    const nextClassErrors = new Set<string>();
+    if (isBlank(newCustomClassName)) nextClassErrors.add('name');
+    if (!Number.isFinite(Number(newCustomClassSeats)) || Number(newCustomClassSeats) <= 0) nextClassErrors.add('seats');
+    if (nextClassErrors.size > 0) {
+      setClassErrors(nextClassErrors);
+      addToast("Informe o nome da classe e uma quantidade de poltronas maior que zero.", "error");
+      return;
+    }
+    setClassErrors(new Set());
     const label = newCustomClassName.trim();
     const id = editingCustomClassId || label.toUpperCase().replace(/\s+/g, '_');
     
@@ -228,16 +254,29 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
   };
 
   const handleSave = async () => {
+    if (isBlank(config.boarding_box)) {
+      setBoardingBoxError(true);
+      addToast("Informe o local/plataforma de embarque antes de salvar.", "error");
+      return;
+    }
+    const inst = Number(config.credit_installments);
+    const minVal = Number(config.min_installment_value);
+    const surcharge = Number(config.credit_surcharge);
+    if (!Number.isFinite(inst) || inst < 0 || !Number.isFinite(minVal) || minVal < 0 || !Number.isFinite(surcharge) || surcharge < 0) {
+      addToast("As regras financeiras não podem conter valores negativos.", "error");
+      return;
+    }
+    setBoardingBoxError(false);
     setIsSaving(true);
     try {
         const finalPayload = {
             id: CONFIG_ID,
             payment_methods: (config.payment_methods || []).filter(Boolean),
             payment_methods_config: config.payment_methods_config || [],
-            credit_installments: Number(config.credit_installments) || 0,
-            credit_surcharge: Number(config.credit_surcharge) || 0,
-            min_installment_value: Number(config.min_installment_value) || 0,
-            boarding_box: config.boarding_box || 'Plataforma 01',
+            credit_installments: inst || 0,
+            credit_surcharge: surcharge || 0,
+            min_installment_value: minVal || 0,
+            boarding_box: config.boarding_box.trim(),
             active_coupons: (config.active_coupons || []).map(c => ({
                 code: c.code.toUpperCase(),
                 numeric_code: c.numeric_code,
@@ -308,8 +347,8 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
                           <input type="number" step="0.1" className="w-full px-5 py-3 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 rounded-xl font-bold dark:text-white outline-none" value={config.credit_surcharge} onChange={e => setConfig({...config, credit_surcharge: parseFloat(e.target.value)})} />
                       </div>
                       <div className="sm:col-span-2">
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Local/Plataforma de Embarque</label>
-                          <input className="w-full px-5 py-3 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 rounded-xl font-bold dark:text-white outline-none" value={config.boarding_box} onChange={e => setConfig({...config, boarding_box: e.target.value})} />
+                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Local/Plataforma de Embarque *</label>
+                          <input className={`w-full px-5 py-3 bg-slate-50 dark:bg-zinc-800 border-2 ${boardingBoxError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'} rounded-xl font-bold dark:text-white outline-none`} value={config.boarding_box} onChange={e => { setBoardingBoxError(false); setConfig({...config, boarding_box: e.target.value}); }} />
                       </div>
                   </div>
               </div>
@@ -321,23 +360,24 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
                       <p className="text-[9px] font-black text-slate-400 uppercase mb-4 flex items-center gap-2"><Plus size={12}/> Adicionar Nova Configuração</p>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                           <div className="sm:col-span-2">
-                              <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Nome da Classe (Ex: LUXO)</label>
+                              <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Nome da Classe (Ex: LUXO) *</label>
                               <input 
-                                className="w-full px-5 py-3 bg-white dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-xl font-bold uppercase text-[10px] dark:text-white outline-none focus:border-yellow-400 transition-all" 
+                                className={`w-full px-5 py-3 bg-white dark:bg-zinc-900 border-2 ${classErrors.has('name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'} rounded-xl font-bold uppercase text-[10px] dark:text-white outline-none focus:border-yellow-400 transition-all`} 
                                 value={newCustomClassName} 
-                                onChange={e => setNewCustomClassName(e.target.value)} 
+                                onChange={e => { setClassErrors(prev => { const n = new Set(prev); n.delete('name'); return n; }); setNewCustomClassName(e.target.value); }} 
                                 placeholder="NOME DA CONFIGURAÇÃO"
                               />
                           </div>
                           <div>
-                              <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Qtd. de Poltronas</label>
+                              <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Qtd. de Poltronas *</label>
                               <input 
                                 type="number"
-                                className="w-full px-5 py-3 bg-white dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-xl font-bold text-[10px] dark:text-white outline-none focus:border-yellow-400 transition-all" 
+                                className={`w-full px-5 py-3 bg-white dark:bg-zinc-900 border-2 ${classErrors.has('seats') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'} rounded-xl font-bold text-[10px] dark:text-white outline-none focus:border-yellow-400 transition-all`} 
                                 value={newCustomClassSeats === 0 ? '' : newCustomClassSeats} 
                                 placeholder="44"
                                 onChange={e => {
                                   const val = e.target.value;
+                                  setClassErrors(prev => { const n = new Set(prev); n.delete('seats'); return n; });
                                   setNewCustomClassSeats(Number(val) || 0);
                                 }} 
                               />
@@ -426,9 +466,9 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
                     <div className="flex gap-2">
                         <input 
                           placeholder={editingPaymentIdx !== null ? "EDITANDO FORMA..." : "EX: CARTÃO AUXÍLIO"} 
-                          className={`flex-1 px-4 py-3 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 rounded-xl font-bold uppercase text-[10px] dark:text-white outline-none transition-all ${editingPaymentIdx !== null ? 'border-dashed border-indigo-500' : ''}`} 
+                          className={`flex-1 px-4 py-3 bg-slate-50 dark:bg-zinc-800 border-2 ${paymentError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'} rounded-xl font-bold uppercase text-[10px] dark:text-white outline-none transition-all ${editingPaymentIdx !== null ? 'border-dashed border-indigo-500' : ''}`} 
                           value={newPayment} 
-                          onChange={e => setNewPayment(e.target.value)} 
+                          onChange={e => { setPaymentError(false); setNewPayment(e.target.value); }} 
                         />
                         <button onClick={handleAddOrUpdatePayment} className={`px-5 rounded-xl font-black text-[9px] uppercase active:scale-95 transition-all ${editingPaymentIdx !== null ? 'bg-indigo-600 text-white' : 'bg-slate-900 dark:bg-yellow-400 text-white dark:text-slate-900'}`}>
                             {editingPaymentIdx !== null ? 'Atualizar' : 'Adicionar'}
@@ -469,11 +509,11 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
                   <div className="space-y-4 mb-8 p-6 bg-slate-50 dark:bg-zinc-800 rounded-3xl border-2 border-dashed border-indigo-400/30">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div>
-                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Nome do Cupom (Ex: NATAL20)</label>
+                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Nome do Cupom (Ex: NATAL20) *</label>
                               <input 
-                                className="w-full px-5 py-3 bg-white dark:bg-zinc-900 border-2 border-indigo-400/20 rounded-xl font-bold uppercase text-[10px] dark:text-white outline-none focus:border-indigo-500 transition-all" 
+                                className={`w-full px-5 py-3 bg-white dark:bg-zinc-900 border-2 ${couponErrors.has('code') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-indigo-400/20'} rounded-xl font-bold uppercase text-[10px] dark:text-white outline-none focus:border-indigo-500 transition-all`} 
                                 value={newCouponCode} 
-                                onChange={e => setNewCouponCode(e.target.value)} 
+                                onChange={e => { setCouponErrors(prev => { const n = new Set(prev); n.delete('code'); return n; }); setNewCouponCode(e.target.value); }} 
                                 placeholder="NOME DO CUPOM"
                               />
                           </div>
@@ -487,15 +527,16 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
                               />
                           </div>
                           <div>
-                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Valor do Desconto</label>
+                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Valor do Desconto *</label>
                               <div className="flex gap-2">
                                   <input 
                                     type="number"
-                                    className="flex-1 px-5 py-3 bg-white dark:bg-zinc-900 border-2 border-indigo-400/20 rounded-xl font-bold text-[10px] dark:text-white outline-none focus:border-indigo-500 transition-all" 
+                                    className={`flex-1 px-5 py-3 bg-white dark:bg-zinc-900 border-2 ${couponErrors.has('value') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-indigo-400/20'} rounded-xl font-bold text-[10px] dark:text-white outline-none focus:border-indigo-500 transition-all`} 
                                     value={newCouponValue === 0 ? '' : newCouponValue} 
                                     placeholder={Math.floor(Math.random() * 50).toString()}
                                     onChange={e => {
                                       const val = e.target.value;
+                                      setCouponErrors(prev => { const n = new Set(prev); n.delete('value'); return n; });
                                       setNewCouponValue(Number(val) || 0);
                                     }} 
                                   />

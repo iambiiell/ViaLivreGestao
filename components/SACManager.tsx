@@ -11,6 +11,7 @@ import { GoogleGenAI } from "@google/genai";
 import { formatDate } from '../utils/dateFormatter';
 import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
 import { toNum, formatFixed } from '../utils/number';
+import { collectMissingFields, isBlank, isValidCEPDigits, isValidEmail } from '../utils/validation';
 
 interface SACManagerProps {
   addToast: (msg: string, type?: 'success' | 'error' | 'warning') => void;
@@ -35,6 +36,20 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
   const [rechargeAmount, setRechargeAmount] = useState<string>('0,00');
   const [rechargePaymentMethod, setRechargePaymentMethod] = useState<ImpCardPaymentMethod>('PIX');
   const [rechargeHistory, setRechargeHistory] = useState<ImpCardRecharge[]>([]);
+
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const clearError = (field: string) => {
+    if (errors.has(field)) {
+      setErrors(prev => {
+        const next = new Set(prev);
+        next.delete(field);
+        return next;
+      });
+    }
+    if (formError) setFormError(null);
+  };
 
   // Form state
   const [formData, setFormData] = useState<Partial<ImpCard>>({
@@ -86,6 +101,8 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
   const selectCompanyForNewCard = (companyId?: string) => {
     const comp = companies.find(c => c.id === companyId) || companies[0];
     setShowCompanySelectModal(false);
+    setErrors(new Set());
+    setFormError(null);
     setFormData(prev => ({
       ...prev,
       type: prev?.type || 'Vale Transporte',
@@ -103,6 +120,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
   };
 
   const handleTypeChange = (type: ImpCardType) => {
+    clearError('school_type');
     setFormData(prev => ({
       ...prev,
       type,
@@ -115,6 +133,10 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
     if (formData.cep?.replace(/\D/g, '').length === 8) {
       const address = await fetchAddress(formData.cep);
       if (address) {
+        clearError('address_street');
+        clearError('address_neighborhood');
+        clearError('address_city');
+        clearError('address_state');
         setFormData(prev => ({
           ...prev,
           address_street: address.addressStreet,
@@ -127,31 +149,90 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
   };
 
   const handleSave = async () => {
-    if (!formData.name || !formData.surname || !formData.cpf) {
-      addToast("Preencha os campos obrigatórios.", "warning");
+    const selectedCompany = companies.find(c => c.id === formData.company_id) || (companies.length === 1 ? companies[0] : undefined);
+    const resolvedCompanyId = formData.company_id || selectedCompany?.id || '';
+
+    const minorApplicant = (() => {
+      if (!formData.birth_date) return false;
+      const birth = new Date(formData.birth_date);
+      if (Number.isNaN(birth.getTime())) return false;
+      return (new Date().getFullYear() - birth.getFullYear()) < 18;
+    })();
+
+    const { invalidFields, missingLabels } = collectMissingFields([
+      ...(companies.length > 0 ? [{ key: 'company_id', label: 'Empresa Concessionária', valid: !isBlank(resolvedCompanyId) }] : []),
+      { key: 'name', label: 'Nome', valid: !isBlank(formData.name) },
+      { key: 'surname', label: 'Sobrenome', valid: !isBlank(formData.surname) },
+      { key: 'cpf', label: 'CPF (válido com 11 dígitos)', valid: !isBlank(formData.cpf) && validateCPF(formData.cpf || '') },
+      { key: 'birth_date', label: 'Data de Nascimento', valid: !isBlank(formData.birth_date) },
+      { key: 'cep', label: 'CEP (8 dígitos)', valid: !isBlank(formData.cep) && isValidCEPDigits(formData.cep) },
+      { key: 'address_street', label: 'Logradouro', valid: !isBlank(formData.address_street) },
+      { key: 'address_number', label: 'Número', valid: !isBlank(formData.address_number) },
+      { key: 'address_neighborhood', label: 'Bairro', valid: !isBlank(formData.address_neighborhood) },
+      { key: 'address_city', label: 'Cidade', valid: !isBlank(formData.address_city) },
+      { key: 'address_state', label: 'UF', valid: !isBlank(formData.address_state) },
+      { key: 'phone', label: 'Telefone', valid: !isBlank(formData.phone) && (formData.phone || '').replace(/\D/g, '').length >= 10 },
+      ...(!formData.id
+        ? [{ key: 'password', label: 'Senha de Acesso (mín. 4 caracteres)', valid: (formData.password || '').trim().length >= 4 }]
+        : !isBlank(formData.password)
+          ? [{ key: 'password', label: 'Senha de Acesso (mín. 4 caracteres)', valid: (formData.password || '').trim().length >= 4 }]
+          : []),
+      ...(formData.type === 'Escolar' ? [{ key: 'school_type', label: 'Tipo de Escola', valid: !isBlank(formData.school_type) }] : []),
+      ...(!isBlank(formData.email) ? [{ key: 'email', label: 'E-mail válido', valid: isValidEmail(formData.email) }] : []),
+      ...(minorApplicant ? [
+        { key: 'guardian_name', label: 'Nome do Responsável', valid: !isBlank(formData.guardian_name) },
+        { key: 'guardian_surname', label: 'Sobrenome do Responsável', valid: !isBlank(formData.guardian_surname) },
+        { key: 'guardian_cpf', label: 'CPF do Responsável válido', valid: !isBlank(formData.guardian_cpf) && validateCPF(formData.guardian_cpf || '') },
+        { key: 'guardian_relationship', label: 'Grau de Parentesco', valid: !isBlank(formData.guardian_relationship) }
+      ] : [])
+    ]);
+
+    if (invalidFields.size > 0) {
+      setErrors(invalidFields);
+      const msg = `Preencha corretamente os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
       return;
     }
 
+    setErrors(new Set());
+    setFormError(null);
     setIsSaving(true);
     try {
       let savedCard: ImpCard | null = null;
-      const selectedCompany = companies.find(c => c.id === formData.company_id) || companies[0];
+      const trimmedPayload: Partial<ImpCard> = {
+        ...formData,
+        name: (formData.name || '').trim(),
+        surname: (formData.surname || '').trim(),
+        abbreviation: formData.abbreviation ? formData.abbreviation.trim().toUpperCase() : formData.abbreviation,
+        cpf: (formData.cpf || '').trim(),
+        rg: formData.rg ? formData.rg.trim() : formData.rg,
+        cep: (formData.cep || '').trim(),
+        address_street: (formData.address_street || '').trim(),
+        address_number: (formData.address_number || '').trim(),
+        address_complement: formData.address_complement ? formData.address_complement.trim() : formData.address_complement,
+        address_neighborhood: (formData.address_neighborhood || '').trim(),
+        address_city: (formData.address_city || '').trim(),
+        address_state: (formData.address_state || '').trim().toUpperCase(),
+        phone: (formData.phone || '').trim(),
+        email: formData.email ? formData.email.trim() : formData.email,
+        password: formData.password ? formData.password.trim() : formData.password,
+        guardian_name: formData.guardian_name ? formData.guardian_name.trim() : formData.guardian_name,
+        guardian_surname: formData.guardian_surname ? formData.guardian_surname.trim() : formData.guardian_surname,
+        guardian_cpf: formData.guardian_cpf ? formData.guardian_cpf.trim() : formData.guardian_cpf,
+        guardian_relationship: formData.guardian_relationship ? formData.guardian_relationship.trim() : formData.guardian_relationship,
+        company_id: resolvedCompanyId,
+        company_name: formData.company_name || selectedCompany?.name || selectedCompany?.nome_fantasia || '',
+        company_logo: formData.company_logo || selectedCompany?.logo_url || '',
+        internal_code: formData.internal_code || generateCardInternalCode()
+      };
+
       if (formData.id) {
-        savedCard = await db.update('imp_cards', {
-          ...formData,
-          company_id: formData.company_id || selectedCompany?.id || '',
-          company_name: formData.company_name || selectedCompany?.name || selectedCompany?.nome_fantasia || '',
-          company_logo: formData.company_logo || selectedCompany?.logo_url || '',
-          internal_code: formData.internal_code || generateCardInternalCode()
-        } as ImpCard);
+        savedCard = await db.update('imp_cards', trimmedPayload as ImpCard);
         addToast("Cadastro atualizado com sucesso!");
       } else {
         const newCard = {
-          ...formData,
-          company_id: formData.company_id || selectedCompany?.id || '',
-          company_name: formData.company_name || selectedCompany?.name || selectedCompany?.nome_fantasia || '',
-          company_logo: formData.company_logo || selectedCompany?.logo_url || '',
-          internal_code: formData.internal_code || generateCardInternalCode(),
+          ...trimmedPayload,
           card_number: formData.card_number || generateCardNumber10Digits(formData.type || 'Vale Transporte'),
           balance: formData.balance || 0,
           created_at: new Date().toISOString()
@@ -328,7 +409,10 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
   const handleRecharge = async () => {
     if (!rechargeCard) return;
     const amount = parseFloat(rechargeAmount.replace('.', '').replace(',', '.'));
-    if (amount <= 0) return;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      addToast("Informe um valor de recarga maior que zero.", "error");
+      return;
+    }
 
     setIsSaving(true);
     try {
@@ -458,6 +542,8 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                     key={card.id}
                     layoutId={card.id}
                     onClick={() => {
+                      setErrors(new Set());
+                      setFormError(null);
                       setFormData(card);
                       setActiveTab('register');
                     }}
@@ -539,6 +625,12 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
             </div>
 
             <div className="p-8 space-y-8">
+              {formError && (
+                <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                  {formError}
+                </div>
+              )}
+
               {/* Card Type Selection */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {(['Vale Transporte', 'Idoso', 'Escolar', 'Especial'] as ImpCardType[]).map(type => (
@@ -607,7 +699,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                   </div>
 
                   {/* Empresa Selecionada com opção de troca direta */}
-                  <div className="p-4 bg-slate-50 dark:bg-zinc-800/80 rounded-2xl border-2 border-yellow-400 space-y-2">
+                  <div className={`p-4 bg-slate-50 dark:bg-zinc-800/80 rounded-2xl border-2 space-y-2 ${errors.has('company_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}>
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-black uppercase text-slate-700 dark:text-zinc-200 tracking-wider flex items-center gap-1.5">
                         <Building2 size={14} className="text-yellow-500" />
@@ -626,6 +718,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                     <select
                       value={formData.company_id || (companies.length > 0 ? companies[0].id : '')}
                       onChange={(e) => {
+                        clearError('company_id');
                         const comp = companies.find(c => c.id === e.target.value);
                         setFormData(prev => ({
                           ...prev,
@@ -634,7 +727,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                           company_logo: comp?.logo_url || ''
                         }));
                       }}
-                      className="w-full px-3 py-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl font-black text-xs text-slate-900 dark:text-white uppercase outline-none focus:ring-2 ring-yellow-400"
+                      className={`w-full px-3 py-2.5 bg-white dark:bg-zinc-900 border rounded-xl font-black text-xs text-slate-900 dark:text-white uppercase outline-none focus:ring-2 ring-yellow-400 ${errors.has('company_id') ? 'border-red-500' : 'border-slate-200 dark:border-zinc-700'}`}
                     >
                       {companies.length > 0 ? (
                         companies.map(c => (
@@ -671,21 +764,21 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                 <div className="lg:col-span-2 space-y-8">
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Nome</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Nome *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.name || ''}
-                        onChange={(e) => setFormData({...formData, name: e.target.value})}
+                        onChange={(e) => { clearError('name'); setFormData({...formData, name: e.target.value}); }}
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Sobrenome</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Sobrenome *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('surname') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.surname || ''}
-                        onChange={(e) => setFormData({...formData, surname: e.target.value})}
+                        onChange={(e) => { clearError('surname'); setFormData({...formData, surname: e.target.value}); }}
                       />
                     </div>
                     <div className="space-y-2">
@@ -715,12 +808,12 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">CPF</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">CPF *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('cpf') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.cpf || ''}
-                        onChange={(e) => handleCpfChange(e.target.value)}
+                        onChange={(e) => { clearError('cpf'); handleCpfChange(e.target.value); }}
                       />
                     </div>
                     <div className="space-y-2">
@@ -734,21 +827,21 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Data de Nascimento</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Data de Nascimento *</label>
                       <input 
                         type="date"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('birth_date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.birth_date || ''}
-                        onChange={(e) => setFormData({...formData, birth_date: e.target.value})}
+                        onChange={(e) => { clearError('birth_date'); setFormData({...formData, birth_date: e.target.value}); }}
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">CEP</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">CEP *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('cep') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.cep || ''}
-                        onChange={(e) => setFormData({...formData, cep: cepMask(e.target.value)})}
+                        onChange={(e) => { clearError('cep'); setFormData({...formData, cep: cepMask(e.target.value)}); }}
                         onBlur={handleCepBlur}
                       />
                     </div>
@@ -756,21 +849,21 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     <div className="md:col-span-2 space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Logradouro</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Logradouro *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('address_street') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.address_street || ''}
-                        onChange={(e) => setFormData({...formData, address_street: e.target.value})}
+                        onChange={(e) => { clearError('address_street'); setFormData({...formData, address_street: e.target.value}); }}
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Número</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Número *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('address_number') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.address_number || ''}
-                        onChange={(e) => setFormData({...formData, address_number: e.target.value})}
+                        onChange={(e) => { clearError('address_number'); setFormData({...formData, address_number: e.target.value}); }}
                       />
                     </div>
                     <div className="space-y-2">
@@ -783,50 +876,50 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Bairro</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Bairro *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('address_neighborhood') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.address_neighborhood || ''}
-                        onChange={(e) => setFormData({...formData, address_neighborhood: e.target.value})}
+                        onChange={(e) => { clearError('address_neighborhood'); setFormData({...formData, address_neighborhood: e.target.value}); }}
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Cidade</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Cidade *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('address_city') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.address_city || ''}
-                        onChange={(e) => setFormData({...formData, address_city: e.target.value})}
+                        onChange={(e) => { clearError('address_city'); setFormData({...formData, address_city: e.target.value}); }}
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">UF</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">UF *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('address_state') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.address_state || ''}
-                        onChange={(e) => setFormData({...formData, address_state: e.target.value})}
+                        onChange={(e) => { clearError('address_state'); setFormData({...formData, address_state: e.target.value}); }}
                         maxLength={2}
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Telefone</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Telefone *</label>
                       <input 
                         type="text"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('phone') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.phone || ''}
-                        onChange={(e) => setFormData({...formData, phone: phoneMask(e.target.value)})}
+                        onChange={(e) => { clearError('phone'); setFormData({...formData, phone: phoneMask(e.target.value)}); }}
                       />
                     </div>
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Senha de Acesso</label>
+                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Senha de Acesso {!formData.id ? '*' : ''}</label>
                       <input 
                         type="password"
                         placeholder="DEFINA UMA SENHA"
-                        className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all"
+                        className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 transition-all border-2 ${errors.has('password') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                         value={formData.password || ''}
-                        onChange={(e) => setFormData({...formData, password: e.target.value})}
+                        onChange={(e) => { clearError('password'); setFormData({...formData, password: e.target.value}); }}
                       />
                     </div>
                   </div>
@@ -837,11 +930,11 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                       <h4 className="text-sm font-black uppercase italic text-orange-600 flex items-center gap-2"><FileText size={18}/> Requisitos Escolar</h4>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase text-orange-400 ml-2">Tipo de Escola</label>
+                          <label className="text-[10px] font-black uppercase text-orange-400 ml-2">Tipo de Escola *</label>
                           <select 
-                            className="w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-orange-400 transition-all"
+                            className={`w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-orange-400 transition-all border-2 ${errors.has('school_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                             value={formData.school_type || ''}
-                            onChange={(e) => setFormData({...formData, school_type: e.target.value as any})}
+                            onChange={(e) => { clearError('school_type'); setFormData({...formData, school_type: e.target.value as any}); }}
                           >
                             <option value="">Selecione...</option>
                             <option value="Pública">Escola Pública (Gratuito)</option>
@@ -903,30 +996,31 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                       <h4 className="text-sm font-black uppercase italic text-blue-600 flex items-center gap-2"><UserPlus size={18}/> Dados do Responsável</h4>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">Nome</label>
+                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">Nome *</label>
                           <input 
                             type="text"
-                            className="w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all"
+                            className={`w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all border-2 ${errors.has('guardian_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                             value={formData.guardian_name || ''}
-                            onChange={(e) => setFormData({...formData, guardian_name: e.target.value})}
+                            onChange={(e) => { clearError('guardian_name'); setFormData({...formData, guardian_name: e.target.value}); }}
                           />
                         </div>
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">Sobrenome</label>
+                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">Sobrenome *</label>
                           <input 
                             type="text"
-                            className="w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all"
+                            className={`w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all border-2 ${errors.has('guardian_surname') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                             value={formData.guardian_surname || ''}
-                            onChange={(e) => setFormData({...formData, guardian_surname: e.target.value})}
+                            onChange={(e) => { clearError('guardian_surname'); setFormData({...formData, guardian_surname: e.target.value}); }}
                           />
                         </div>
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">CPF</label>
+                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">CPF *</label>
                           <input 
                             type="text"
-                            className="w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all"
+                            className={`w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all border-2 ${errors.has('guardian_cpf') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                             value={formData.guardian_cpf || ''}
                             onChange={(e) => {
+                              clearError('guardian_cpf');
                               const val = e.target.value.replace(/\D/g, '');
                               if (val.length <= 11) {
                                 setFormData({...formData, guardian_cpf: cpfMask(val)});
@@ -935,12 +1029,12 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                           />
                         </div>
                         <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">Grau de Parentesco</label>
+                          <label className="text-[10px] font-black uppercase text-blue-400 ml-2">Grau de Parentesco *</label>
                           <input 
                             type="text"
-                            className="w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all"
+                            className={`w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all border-2 ${errors.has('guardian_relationship') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                             value={formData.guardian_relationship || ''}
-                            onChange={(e) => setFormData({...formData, guardian_relationship: e.target.value})}
+                            onChange={(e) => { clearError('guardian_relationship'); setFormData({...formData, guardian_relationship: e.target.value}); }}
                           />
                         </div>
                       </div>

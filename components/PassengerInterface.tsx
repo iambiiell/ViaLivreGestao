@@ -340,30 +340,78 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
     relationship: ''
   });
 
+  const [regErrors, setRegErrors] = useState<Set<string>>(new Set());
+  const [regFormError, setRegFormError] = useState<string | null>(null);
+  const [loginErrors, setLoginErrors] = useState<Set<string>>(new Set());
+  const [passErrors, setPassErrors] = useState<Set<string>>(new Set());
+  const [passFormError, setPassFormError] = useState<string | null>(null);
+
+  const clearRegError = (field: string) => {
+    if (regErrors.has(field)) {
+      setRegErrors(prev => {
+        const next = new Set(prev);
+        next.delete(field);
+        return next;
+      });
+    }
+    if (regFormError) setRegFormError(null);
+  };
+
   const [showPassengerVerifyModal, setShowPassengerVerifyModal] = useState(false);
   const [pendingPassengerData, setPendingPassengerData] = useState<{ email: string; name: string } | null>(null);
 
   const handleRegisterPassenger = async () => {
-    if (!registrationForm.cpf || !registrationForm.name || !registrationForm.password) {
-        addToast("CPF, Nome e Senha são obrigatórios.", "warning");
-        return;
+    const cleanCpf = (registrationForm.cpf || '').replace(/\D/g, '');
+    const cleanCep = (registrationForm.cep || '').replace(/\D/g, '');
+    const cleanPhone = (registrationForm.phone || '').replace(/\D/g, '');
+    const emailClean = (registrationForm.email || '').trim();
+    const emailValid = Boolean(emailClean) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean);
+    const cpfValid = cleanCpf.length === 11 && !/^(\d)\1{10}$/.test(cleanCpf);
+    const isMinorReg = Boolean(registrationForm.birth_date && (new Date().getFullYear() - new Date(registrationForm.birth_date).getFullYear() < 18));
+
+    const checks: { key: string; label: string; valid: boolean }[] = [
+      { key: 'name', label: 'Nome', valid: Boolean(registrationForm.name?.trim()) },
+      { key: 'surname', label: 'Sobrenome', valid: Boolean(registrationForm.surname?.trim()) },
+      { key: 'cpf', label: 'CPF válido (11 dígitos)', valid: cpfValid },
+      { key: 'birth_date', label: 'Data de Nascimento', valid: Boolean(registrationForm.birth_date?.trim()) },
+      { key: 'phone', label: 'Telefone', valid: cleanPhone.length >= 10 },
+      { key: 'email', label: 'E-mail válido', valid: emailValid },
+      { key: 'cep', label: 'CEP (8 dígitos)', valid: cleanCep.length === 8 },
+      { key: 'address_street', label: 'Rua / Av.', valid: Boolean(registrationForm.address_street?.trim()) },
+      { key: 'address_number', label: 'Número', valid: Boolean(registrationForm.address_number?.trim()) },
+      { key: 'address_neighborhood', label: 'Bairro', valid: Boolean(registrationForm.address_neighborhood?.trim()) },
+      { key: 'address_city', label: 'Cidade', valid: Boolean(registrationForm.address_city?.trim()) },
+      { key: 'address_state', label: 'Estado', valid: Boolean(registrationForm.address_state?.trim()) },
+      { key: 'password', label: 'Senha (mín. 4 caracteres)', valid: (registrationForm.password || '').trim().length >= 4 },
+      ...(isMinorReg ? [
+        { key: 'responsible_name', label: 'Nome do Responsável', valid: Boolean(registrationForm.responsible_name?.trim()) },
+        { key: 'responsible_birth_date', label: 'Data de Nasc. do Responsável', valid: Boolean(registrationForm.responsible_birth_date?.trim()) },
+        { key: 'relationship', label: 'Parentesco', valid: Boolean(registrationForm.relationship?.trim()) }
+      ] : [])
+    ];
+
+    const missingKeys = new Set(checks.filter(c => !c.valid).map(c => c.key));
+    if (missingKeys.size > 0) {
+      setRegErrors(missingKeys);
+      const missingLabels = checks.filter(c => !c.valid).map(c => c.label).join(', ');
+      const msg = `Preencha corretamente os campos obrigatórios: ${missingLabels}.`;
+      setRegFormError(msg);
+      addToast(msg, "error");
+      return;
     }
 
-    if (!registrationForm.email || !registrationForm.email.includes('@')) {
-        addToast("Informe um e-mail válido para receber o código de 6 dígitos.", "warning");
-        return;
-    }
-
+    setRegErrors(new Set());
+    setRegFormError(null);
     setIsRecharging(true);
     try {
       await EmailService.sendVerificationCodeEmail(
-        registrationForm.email.trim(),
-        registrationForm.name.trim(),
+        emailClean,
+        registrationForm.name!.trim(),
         'PASSENGER_REGISTER'
       );
       setPendingPassengerData({
-        email: registrationForm.email.trim(),
-        name: registrationForm.name.trim()
+        email: emailClean,
+        name: registrationForm.name!.trim()
       });
       setShowPassengerVerifyModal(true);
       addToast("Código de 6 dígitos enviado para o seu e-mail!", "info");
@@ -378,7 +426,24 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
     setShowPassengerVerifyModal(false);
     setIsRecharging(true);
     try {
-      const { id, ...cleanRegistrationForm } = registrationForm as any;
+      const { id, ...rawRegistrationForm } = registrationForm as any;
+      const cleanRegistrationForm = {
+        ...rawRegistrationForm,
+        name: (rawRegistrationForm.name || '').trim(),
+        surname: (rawRegistrationForm.surname || '').trim(),
+        cpf: (rawRegistrationForm.cpf || '').trim(),
+        cep: (rawRegistrationForm.cep || '').trim(),
+        address_street: (rawRegistrationForm.address_street || '').trim(),
+        address_number: (rawRegistrationForm.address_number || '').trim(),
+        address_neighborhood: (rawRegistrationForm.address_neighborhood || '').trim(),
+        address_city: (rawRegistrationForm.address_city || '').trim(),
+        address_state: (rawRegistrationForm.address_state || '').trim().toUpperCase(),
+        phone: (rawRegistrationForm.phone || '').trim(),
+        email: (rawRegistrationForm.email || '').trim(),
+        password: (rawRegistrationForm.password || '').trim(),
+        responsible_name: rawRegistrationForm.responsible_name ? rawRegistrationForm.responsible_name.trim() : rawRegistrationForm.responsible_name,
+        relationship: rawRegistrationForm.relationship ? rawRegistrationForm.relationship.trim() : rawRegistrationForm.relationship
+      };
       if (authModalTab === 'PASSENGER') {
         const newPassenger = await db.create<ImpCard>('imp_cards', {
           ...cleanRegistrationForm,
@@ -760,7 +825,10 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
 
   const handleRecharge = async () => {
     const amount = parseFloat(rechargeAmount.replace(/\./g, '').replace(',', '.'));
-    if (!rechargeCard || amount <= 0) return;
+    if (!rechargeCard || !Number.isFinite(amount) || amount <= 0) {
+      addToast("Informe um valor de recarga maior que zero.", "error");
+      return;
+    }
     setIsRecharging(true);
     try {
       const newBalance = toNum(rechargeCard.balance) + toNum(amount);
@@ -798,24 +866,28 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
   };
 
   const handleAuthLogin = async () => {
-    if (!loginIdentifier) {
-      addToast(authModalTab === 'CARD' ? "Informe seu CPF cadastrado." : "Informe seu CPF ou E-mail.", "warning");
+    const rawTrimmed = loginIdentifier.trim();
+    if (!rawTrimmed) {
+      setLoginErrors(new Set(['loginIdentifier']));
+      addToast(authModalTab === 'CARD' ? "Informe seu CPF cadastrado." : "Informe seu CPF ou E-mail.", "error");
       return;
     }
-    const cleanIdentifier = loginIdentifier.replace(/\D/g, '');
-    const rawTrimmed = loginIdentifier.trim();
+    const cleanIdentifier = rawTrimmed.replace(/\D/g, '');
 
     if (authModalTab === 'CARD') {
       if (cleanIdentifier.length > 0 && cleanIdentifier.length !== 11 && cleanIdentifier.length < 6) {
-        addToast("Digite um CPF válido com 11 dígitos ou número do seu cartão.", "warning");
+        setLoginErrors(new Set(['loginIdentifier']));
+        addToast("Digite um CPF válido com 11 dígitos ou número do seu cartão.", "error");
         return;
       }
     } else {
       if (/^\d+$/.test(cleanIdentifier) && cleanIdentifier.length > 0 && cleanIdentifier.length < 11 && cleanIdentifier.length !== 8) {
-        addToast("CPF deve ter 11 dígitos ou Cartão 8 dígitos.", "warning");
+        setLoginErrors(new Set(['loginIdentifier']));
+        addToast("CPF deve ter 11 dígitos ou Cartão 8 dígitos.", "error");
         return;
       }
     }
+    setLoginErrors(new Set());
 
     try {
       // Query cards across organizations via bypassSystemId so any VT cardholder can log in
@@ -868,8 +940,9 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
         return;
       }
 
-      if (!loginPassword) {
-        addToast("Digite sua senha cadastrada no sistema.", "warning");
+      if (!loginPassword.trim()) {
+        setLoginErrors(new Set(['loginPassword']));
+        addToast("Digite sua senha cadastrada no sistema.", "error");
         return;
       }
 
@@ -914,13 +987,23 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
   };
 
   const handleRegisterPassword = async () => {
-    if (!newPassword || newPassword !== confirmPassword) {
+    if (newPassword.trim().length < 4) {
+      setPassErrors(new Set(['newPassword']));
+      setPassFormError("A senha deve ter no mínimo 4 caracteres.");
+      addToast("A senha deve ter no mínimo 4 caracteres.", "error");
+      return;
+    }
+    if (newPassword.trim() !== confirmPassword.trim()) {
+      setPassErrors(new Set(['newPassword', 'confirmPassword']));
+      setPassFormError("As senhas não coincidem.");
       addToast("As senhas não coincidem.", "error");
       return;
     }
     if (!pendingCardForPassword) return;
+    setPassErrors(new Set());
+    setPassFormError(null);
     try {
-      const updatedCard = { ...pendingCardForPassword, password: newPassword };
+      const updatedCard = { ...pendingCardForPassword, password: newPassword.trim() };
       await db.update('imp_cards', updatedCard);
       
       if (pendingCardForPassword.is_passenger_buyer) {
@@ -1174,16 +1257,22 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                               <div className="flex justify-between items-center">
                                 <span className="text-[10px] font-black uppercase text-slate-400">Preencha seus dados de cadastro</span>
                                 <button 
-                                  onClick={() => setAuthModalMode('LOGIN')}
+                                  onClick={() => { setRegErrors(new Set()); setRegFormError(null); setAuthModalMode('LOGIN'); }}
                                   className="text-[10px] font-black text-indigo-600 dark:text-indigo-400 uppercase hover:underline"
                                 >
                                   Já tem conta? Entrar
                                 </button>
                               </div>
 
+                              {regFormError && (
+                                <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                                  {regFormError}
+                                </div>
+                              )}
+
                               {authModalTab === 'CARD' && (
                                 <div>
-                                    <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Categoria do Cartão</label>
+                                    <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Categoria do Cartão *</label>
                                     <select 
                                       className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" 
                                       value={registrationForm.type} 
@@ -1201,83 +1290,83 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                               <div className="grid grid-cols-2 gap-3">
                                   <div>
                                       <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Nome *</label>
-                                      <input type="text" placeholder="JOÃO" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.name} onChange={e => setRegistrationForm({...registrationForm, name: e.target.value.toUpperCase()})} />
+                                      <input type="text" placeholder="JOÃO" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.name} onChange={e => { clearRegError('name'); setRegistrationForm({...registrationForm, name: e.target.value.toUpperCase()}); }} />
                                   </div>
                                   <div>
                                       <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Sobrenome *</label>
-                                      <input type="text" placeholder="SILVA" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.surname} onChange={e => setRegistrationForm({...registrationForm, surname: e.target.value.toUpperCase()})} />
+                                      <input type="text" placeholder="SILVA" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('surname') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.surname} onChange={e => { clearRegError('surname'); setRegistrationForm({...registrationForm, surname: e.target.value.toUpperCase()}); }} />
                                   </div>
                               </div>
 
                               <div className="grid grid-cols-2 gap-3">
                                   <div>
                                       <label className="text-[10px] font-black uppercase text-slate-400 ml-2">CPF *</label>
-                                      <input type="text" placeholder="000.000.000-00" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.cpf} onChange={e => handleRegistrationCpfChange(e.target.value)} />
+                                      <input type="text" placeholder="000.000.000-00" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('cpf') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.cpf} onChange={e => { clearRegError('cpf'); handleRegistrationCpfChange(e.target.value); }} />
                                   </div>
                                   <div>
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Data de Nasc.</label>
-                                      <input type="date" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.birth_date} onChange={e => setRegistrationForm({...registrationForm, birth_date: e.target.value})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Data de Nasc. *</label>
+                                      <input type="date" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('birth_date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.birth_date} onChange={e => { clearRegError('birth_date'); setRegistrationForm({...registrationForm, birth_date: e.target.value}); }} />
                                   </div>
                               </div>
 
                               <div className="grid grid-cols-2 gap-3">
                                   <div>
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Telefone</label>
-                                      <input type="text" placeholder="(00) 00000-0000" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.phone} onChange={e => setRegistrationForm({...registrationForm, phone: phoneMask(e.target.value)})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Telefone *</label>
+                                      <input type="text" placeholder="(00) 00000-0000" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('phone') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.phone} onChange={e => { clearRegError('phone'); setRegistrationForm({...registrationForm, phone: phoneMask(e.target.value)}); }} />
                                   </div>
                                   <div>
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">E-mail</label>
-                                      <input type="email" placeholder="usuario@email.com" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.email} onChange={e => setRegistrationForm({...registrationForm, email: e.target.value})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">E-mail *</label>
+                                      <input type="email" placeholder="usuario@email.com" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('email') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.email} onChange={e => { clearRegError('email'); setRegistrationForm({...registrationForm, email: e.target.value}); }} />
                                   </div>
                               </div>
 
                               <div className="grid grid-cols-3 gap-3">
                                   <div className="col-span-1">
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">CEP</label>
-                                      <input type="text" placeholder="00000-000" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.cep} onChange={e => handleRegistrationCepSearch(e.target.value)} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">CEP *</label>
+                                      <input type="text" placeholder="00000-000" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('cep') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.cep} onChange={e => { clearRegError('cep'); handleRegistrationCepSearch(e.target.value); }} />
                                   </div>
                                   <div className="col-span-2">
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Rua / Av.</label>
-                                      <input type="text" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.address_street} onChange={e => setRegistrationForm({...registrationForm, address_street: e.target.value.toUpperCase()})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Rua / Av. *</label>
+                                      <input type="text" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('address_street') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.address_street} onChange={e => { clearRegError('address_street'); setRegistrationForm({...registrationForm, address_street: e.target.value.toUpperCase()}); }} />
                                   </div>
                               </div>
 
                               <div className="grid grid-cols-3 gap-3">
                                   <div>
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Número</label>
-                                      <input type="text" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.address_number} onChange={e => setRegistrationForm({...registrationForm, address_number: e.target.value.toUpperCase()})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Número *</label>
+                                      <input type="text" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('address_number') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.address_number} onChange={e => { clearRegError('address_number'); setRegistrationForm({...registrationForm, address_number: e.target.value.toUpperCase()}); }} />
                                   </div>
                                   <div className="col-span-2">
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Bairro</label>
-                                      <input type="text" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.address_neighborhood} onChange={e => setRegistrationForm({...registrationForm, address_neighborhood: e.target.value.toUpperCase()})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Bairro *</label>
+                                      <input type="text" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('address_neighborhood') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.address_neighborhood} onChange={e => { clearRegError('address_neighborhood'); setRegistrationForm({...registrationForm, address_neighborhood: e.target.value.toUpperCase()}); }} />
                                   </div>
                               </div>
 
                               <div className="grid grid-cols-2 gap-3">
                                   <div>
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Cidade</label>
-                                      <input type="text" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.address_city} onChange={e => setRegistrationForm({...registrationForm, address_city: e.target.value.toUpperCase()})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Cidade *</label>
+                                      <input type="text" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('address_city') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.address_city} onChange={e => { clearRegError('address_city'); setRegistrationForm({...registrationForm, address_city: e.target.value.toUpperCase()}); }} />
                                   </div>
                                   <div>
-                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Estado</label>
-                                      <input type="text" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" value={registrationForm.address_state} onChange={e => setRegistrationForm({...registrationForm, address_state: e.target.value.toUpperCase()})} />
+                                      <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Estado *</label>
+                                      <input type="text" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('address_state') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={registrationForm.address_state} onChange={e => { clearRegError('address_state'); setRegistrationForm({...registrationForm, address_state: e.target.value.toUpperCase()}); }} maxLength={2} />
                                   </div>
                               </div>
 
                               {registrationForm.birth_date && (new Date().getFullYear() - new Date(registrationForm.birth_date).getFullYear() < 18) && (
                                 <div className="space-y-3 p-4 bg-blue-50 dark:bg-blue-900/10 rounded-2xl border-2 border-blue-100 dark:border-blue-900/20">
-                                    <h4 className="text-[9px] font-black uppercase text-blue-600 flex items-center gap-2"><Users size={12}/> Dados do Responsável (Menores)</h4>
-                                    <input type="text" placeholder="NOME DO RESPONSÁVEL" className="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-blue-100" value={registrationForm.responsible_name} onChange={e => setRegistrationForm({...registrationForm, responsible_name: e.target.value.toUpperCase()})} />
+                                    <h4 className="text-[9px] font-black uppercase text-blue-600 flex items-center gap-2"><Users size={12}/> Dados do Responsável (Menores) *</h4>
+                                    <input type="text" placeholder="NOME DO RESPONSÁVEL *" className={`w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('responsible_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-blue-100'}`} value={registrationForm.responsible_name} onChange={e => { clearRegError('responsible_name'); setRegistrationForm({...registrationForm, responsible_name: e.target.value.toUpperCase()}); }} />
                                     <div className="grid grid-cols-2 gap-3">
-                                        <input type="date" className="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-blue-100" value={registrationForm.responsible_birth_date} onChange={e => setRegistrationForm({...registrationForm, responsible_birth_date: e.target.value})} />
-                                        <input type="text" placeholder="PARENTESCO" className="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-blue-100" value={registrationForm.relationship} onChange={e => setRegistrationForm({...registrationForm, relationship: e.target.value.toUpperCase()})} />
+                                        <input type="date" className={`w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('responsible_birth_date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-blue-100'}`} value={registrationForm.responsible_birth_date} onChange={e => { clearRegError('responsible_birth_date'); setRegistrationForm({...registrationForm, responsible_birth_date: e.target.value}); }} />
+                                        <input type="text" placeholder="PARENTESCO *" className={`w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 ${regErrors.has('relationship') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-blue-100'}`} value={registrationForm.relationship} onChange={e => { clearRegError('relationship'); setRegistrationForm({...registrationForm, relationship: e.target.value.toUpperCase()}); }} />
                                     </div>
                                 </div>
                               )}
 
                               <div className="pt-2">
                                   <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Senha de Acesso *</label>
-                                  <input type="password" placeholder="MÍNIMO 4 CARACTERES" className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-sm font-black outline-none border-2 border-indigo-400" value={registrationForm.password} onChange={e => setRegistrationForm({...registrationForm, password: e.target.value})} />
+                                  <input type="password" placeholder="MÍNIMO 4 CARACTERES" className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-sm font-black outline-none border-2 ${regErrors.has('password') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-indigo-400'}`} value={registrationForm.password} onChange={e => { clearRegError('password'); setRegistrationForm({...registrationForm, password: e.target.value}); }} />
                               </div>
 
                               <button 
@@ -1292,9 +1381,14 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                           /* Cadastro de Senha Inicial */
                           <div className="space-y-6">
                               <p className="text-[10px] font-black uppercase text-slate-400 text-center">Este cadastro ainda não possui senha. Crie sua senha de acesso:</p>
+                              {passFormError && (
+                                <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                                  {passFormError}
+                                </div>
+                              )}
                               <div className="space-y-4">
-                                  <input type="password" placeholder="NOVA SENHA" className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border border-slate-200 dark:border-zinc-700" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
-                                  <input type="password" placeholder="CONFIRMAR SENHA" className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border border-slate-200 dark:border-zinc-700" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />
+                                  <input type="password" placeholder="NOVA SENHA (MÍN. 4 CARACTERES) *" className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border-2 outline-none ${passErrors.has('newPassword') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={newPassword} onChange={e => { setPassErrors(new Set()); setPassFormError(null); setNewPassword(e.target.value); }} />
+                                  <input type="password" placeholder="CONFIRMAR SENHA *" className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border-2 outline-none ${passErrors.has('confirmPassword') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={confirmPassword} onChange={e => { setPassErrors(new Set()); setPassFormError(null); setConfirmPassword(e.target.value); }} />
                               </div>
                               <button onClick={handleRegisterPassword} className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black uppercase text-xs shadow-xl">Salvar Senha e Entrar</button>
                           </div>
@@ -1309,9 +1403,10 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                                     <input 
                                       type="text" 
                                       placeholder={authModalTab === 'PASSENGER' ? "000.000.000-00 ou email" : "Digite seu CPF (11 dígitos)"} 
-                                      className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border border-slate-200 dark:border-zinc-700 outline-none" 
+                                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border-2 outline-none ${loginErrors.has('loginIdentifier') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} 
                                       value={loginIdentifier} 
                                       onChange={e => {
+                                        if (loginErrors.has('loginIdentifier')) setLoginErrors(new Set());
                                         const val = e.target.value;
                                         if (authModalTab === 'CARD') {
                                           setLoginIdentifier(cpfMask(val));
@@ -1328,9 +1423,12 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                                     <input 
                                       type="password" 
                                       placeholder="••••••••" 
-                                      className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border border-slate-200 dark:border-zinc-700 outline-none" 
+                                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black border-2 outline-none ${loginErrors.has('loginPassword') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} 
                                       value={loginPassword} 
-                                      onChange={e => setLoginPassword(e.target.value)} 
+                                      onChange={e => {
+                                        if (loginErrors.has('loginPassword')) setLoginErrors(new Set());
+                                        setLoginPassword(e.target.value);
+                                      }} 
                                     />
                                   </div>
                               </div>
@@ -1345,7 +1443,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                                 <div className="pt-4 border-t dark:border-zinc-800 text-center space-y-2">
                                     <p className="text-[10px] font-bold text-slate-400 uppercase">Não possui uma conta ainda?</p>
                                     <button 
-                                      onClick={() => setAuthModalMode('REGISTER')} 
+                                      onClick={() => { setRegErrors(new Set()); setRegFormError(null); setAuthModalMode('REGISTER'); }} 
                                       className="w-full py-3 rounded-xl text-xs font-black uppercase tracking-wider border-2 border-indigo-600 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-all"
                                     >
                                       Criar Conta de Passageiro

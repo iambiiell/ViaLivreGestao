@@ -5,6 +5,7 @@ import { Banknote, Search, Loader2, Save, X, Calculator, Plus, Info, Trash2, Pri
 import { db } from '../services/database';
 import { formatDate } from '../utils/dateFormatter';
 import { toNum, formatFixed } from '../utils/number';
+import { isBlank } from '../utils/validation';
 
 declare const html2pdf: any;
 
@@ -385,7 +386,15 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
   };
 
   const handleSaveAndGenerate = async () => {
-    if (!selectedUserId || items.length === 0) return addToast("Selecione o colaborador e lance eventos.", "error");
+    if (isBlank(selectedUserId)) {
+      return addToast("Selecione o colaborador para gerar o holerite.", "error");
+    }
+    if (!/^\d{2}\/\d{4}$/.test((refMonth || '').trim())) {
+      return addToast("Informe a competência no formato MM/AAAA.", "error");
+    }
+    if (items.length === 0) {
+      return addToast("Lance ao menos um evento na folha antes de salvar.", "error");
+    }
     setIsProcessing(true);
     try {
         await new Promise(r => setTimeout(r, 1500));
@@ -407,7 +416,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
 
               <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                   <div className="md:col-span-2">
-                      <label className="block text-[9px] font-black text-black uppercase mb-2 ml-2">Colaborador (Busca por Nome para UUID)</label>
+                      <label className="block text-[9px] font-black text-black uppercase mb-2 ml-2">Colaborador (Busca por Nome para UUID) *</label>
                       <select 
                         className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold dark:text-white outline-none"
                         value={selectedUserId || ''}
@@ -423,7 +432,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
                       )}
                   </div>
                   <div>
-                      <label className="block text-[9px] font-black text-black uppercase mb-2 ml-2">Competência (MM/YYYY)</label>
+                      <label className="block text-[9px] font-black text-black uppercase mb-2 ml-2">Competência (MM/YYYY) *</label>
                       <input className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold dark:text-white outline-none" value={refMonth || ''} onChange={e => setRefMonth(e.target.value)} placeholder="03/2025" />
                   </div>
                   <div className="flex items-end">

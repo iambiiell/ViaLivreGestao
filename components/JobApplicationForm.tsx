@@ -47,6 +47,7 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
   const [isUploading, setIsUploading] = useState(false); // State for resume upload
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false); // State for photo upload
   const [validationAttempted, setValidationAttempted] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [vacancies, setVacancies] = useState<JobVacancy[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -213,51 +214,47 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
   };
 
   const validate = () => {
-    const required = [
-      'full_name', 'email', 'phone', 'birth_date', 'cpf',
-      'address_street', 'address_number', 'address_neighborhood',
-      'address_city', 'address_state', 'address_cep',
-      'desired_position', 'experience_summary', 'resume_url', 'photo_url'
+    const emailClean = (formData.email || '').trim();
+    const emailOk = Boolean(emailClean) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean);
+    const cepClean = (formData.address_cep || '').replace(/\D/g, '');
+    const cpfClean = (formData.cpf || '').replace(/\D/g, '');
+
+    const checks: { field: keyof JobApplication | 'cnh_type'; label: string; valid: boolean }[] = [
+      { field: 'full_name', label: 'Nome Completo', valid: Boolean(formData.full_name?.trim()) },
+      { field: 'email', label: 'E-mail válido', valid: emailOk },
+      { field: 'phone', label: 'Telefone', valid: Boolean(formData.phone?.trim()) },
+      { field: 'birth_date', label: 'Data de Nascimento', valid: Boolean(formData.birth_date?.trim()) },
+      { field: 'cpf', label: 'CPF válido', valid: cpfClean.length === 11 && !/^(\d)\1{10}$/.test(cpfClean) },
+      { field: 'address_street', label: 'Rua', valid: Boolean(formData.address_street?.trim()) },
+      { field: 'address_number', label: 'Número', valid: Boolean(formData.address_number?.trim()) },
+      { field: 'address_neighborhood', label: 'Bairro', valid: Boolean(formData.address_neighborhood?.trim()) },
+      { field: 'address_city', label: 'Cidade', valid: Boolean(formData.address_city?.trim()) },
+      { field: 'address_state', label: 'Estado (UF)', valid: Boolean(formData.address_state?.trim()) },
+      { field: 'address_cep', label: 'CEP (8 dígitos)', valid: cepClean.length === 8 },
+      { field: 'desired_position', label: 'Cargo Desejado', valid: Boolean(formData.desired_position?.trim()) },
+      { field: 'experience_summary', label: 'Resumo da Experiência', valid: Boolean(formData.experience_summary?.trim()) },
+      { field: 'resume_url', label: 'Currículo (PDF)', valid: Boolean(formData.resume_url?.trim()) },
+      { field: 'photo_url', label: 'Foto do Candidato', valid: Boolean(formData.photo_url?.trim()) }
     ];
 
-    const missing: string[] = [];
-    
-    required.forEach(field => {
-      if (!formData[field as keyof JobApplication]) {
-        missing.push(field);
-      }
-    });
-
-    if (formData.desired_position === 'Motorista' && formData.knows_signage === undefined) {
-      missing.push('knows_signage');
+    if (formData.has_cnh) {
+      checks.push({ field: 'cnh_type', label: 'Categoria da CNH', valid: Boolean(formData.cnh_type) });
     }
 
-    if (missing.length > 0) {
-      // Map field names to user-friendly labels
-      const labels: Record<string, string> = {
-        full_name: 'Nome Completo',
-        email: 'E-mail',
-        phone: 'Telefone',
-        birth_date: 'Data de Nascimento',
-        cpf: 'CPF',
-        address_street: 'Rua',
-        address_number: 'Número',
-        address_neighborhood: 'Bairro',
-        address_city: 'Cidade',
-        address_state: 'Estado',
-        address_cep: 'CEP',
-        desired_position: 'Cargo Desejado',
-        experience_summary: 'Resumo da Experiência',
-        resume_url: 'Currículo (PDF)',
-        photo_url: 'Foto do Candidato',
-        knows_signage: 'Sabe por letreiro?'
-      };
+    if (formData.desired_position === 'Motorista') {
+      checks.push({ field: 'knows_signage', label: 'Sabe por letreiro?', valid: formData.knows_signage !== undefined });
+    }
 
-      const missingLabels = missing.map(m => labels[m] || m).join(', ');
-      addToast(`Os seguintes campos são obrigatórios: ${missingLabels}`, 'error');
+    const missingLabels = checks.filter(c => !c.valid).map(c => c.label);
+
+    if (missingLabels.length > 0) {
+      const msg = `Preencha corretamente os campos obrigatórios: ${missingLabels.join(', ')}`;
+      setFormError(msg);
+      addToast(msg, 'error');
       return false;
     }
 
+    setFormError(null);
     return true;
   };
 
@@ -268,20 +265,38 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
     if (!validate()) return;
     
     if (!formData.confirmed) {
-      addToast('Você deve confirmar que os dados são verdadeiros antes de concluir.', 'warning');
+      const msg = 'Você deve confirmar que os dados são verdadeiros antes de concluir.';
+      setFormError(msg);
+      addToast(msg, 'error');
       return;
     }
+    setFormError(null);
 
     setIsSubmitting(true);
     try {
       const selectedVacancy = vacancies.find(v => v.job_title === formData.desired_position);
       const systemId = currentUser?.system_id || selectedVacancy?.system_id;
 
-      const data = await db.create<JobApplication>('job_applications', {
+      const trimmedPayload: Partial<JobApplication> = {
         ...formData,
+        full_name: formData.full_name?.trim(),
+        email: formData.email?.trim(),
+        phone: formData.phone?.trim(),
+        cpf: formData.cpf?.trim(),
+        address_street: formData.address_street?.trim(),
+        address_number: formData.address_number?.trim(),
+        address_complement: formData.address_complement?.trim(),
+        address_neighborhood: formData.address_neighborhood?.trim(),
+        address_city: formData.address_city?.trim(),
+        address_state: formData.address_state?.trim().toUpperCase(),
+        address_cep: formData.address_cep?.trim(),
+        desired_position: formData.desired_position?.trim(),
+        experience_summary: formData.experience_summary?.trim(),
         system_id: systemId,
         created_at: new Date().toISOString()
-      });
+      };
+
+      const data = await db.create<JobApplication>('job_applications', trimmedPayload);
 
       if (!data) throw new Error('Falha ao salvar candidatura');
 
@@ -325,6 +340,7 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
         status: 'Triagem'
       });
       setValidationAttempted(false);
+      setFormError(null);
     } catch (error: any) {
       console.error('Submission error:', error);
       addToast('Erro ao enviar candidatura: ' + error.message, 'error');
@@ -335,9 +351,19 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
 
   const inputClass = (field: string, required: boolean = true) => {
     const value = formData[field as keyof JobApplication];
-    const isMissing = !value || (typeof value === 'string' && value.trim() === '');
+    let isMissing = !value || (typeof value === 'string' && value.trim() === '');
+    if (!isMissing && field === 'email' && typeof value === 'string') {
+      isMissing = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+    }
+    if (!isMissing && field === 'address_cep' && typeof value === 'string') {
+      isMissing = value.replace(/\D/g, '').length !== 8;
+    }
+    if (!isMissing && field === 'cpf' && typeof value === 'string') {
+      const digits = value.replace(/\D/g, '');
+      isMissing = digits.length !== 11 || /^(\d)\1{10}$/.test(digits);
+    }
     return `w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl font-bold dark:text-zinc-100 outline-none transition-all border-2 ${
-      validationAttempted && isMissing && required ? 'border-red-500 animate-shake' : 'border-slate-50 dark:border-zinc-800 focus:border-yellow-400'
+      validationAttempted && isMissing && required ? 'border-red-500 ring-2 ring-red-500/20 animate-shake' : 'border-slate-50 dark:border-zinc-800 focus:border-yellow-400'
     }`;
   };
 
@@ -451,19 +477,25 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
         ) : (
           <motion.form 
             key="form"
+            noValidate
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
             onSubmit={handleSubmit} 
             className="space-y-12"
           >
+            {formError && (
+              <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                {formError}
+              </div>
+            )}
             {/* Foto do Candidato - Moved to top */}
             <section className="space-y-6">
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-8 h-8 rounded-lg bg-yellow-100 dark:bg-yellow-900/30 flex items-center justify-center text-yellow-600">
                   <Plus size={18} />
                 </div>
-                <h3 className="text-sm font-black uppercase italic text-slate-800 dark:text-zinc-100">Foto do Candidato</h3>
+                <h3 className="text-sm font-black uppercase italic text-slate-800 dark:text-zinc-100">Foto do Candidato *</h3>
               </div>
               
               <div 
@@ -474,6 +506,7 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
                 onDrop={(e) => handleDrop(e, 'photo')}
                 className={`w-full p-8 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center justify-center cursor-pointer relative overflow-hidden ${
                   formData.photo_url ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-900/10' : 
+                  validationAttempted && !formData.photo_url ? 'border-red-500 bg-red-50 dark:bg-red-900/10 animate-shake' :
                   dragActive.photo ? 'border-yellow-400 bg-yellow-50 dark:bg-yellow-900/10' :
                   'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900'
                 }`}
@@ -799,6 +832,7 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
                 onDrop={(e) => handleDrop(e, 'resume')}
                 className={`w-full p-8 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center justify-center cursor-pointer ${
                   formData.resume_url ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-900/10' : 
+                  validationAttempted && !formData.resume_url ? 'border-red-500 bg-red-50 dark:bg-red-900/10 animate-shake' :
                   dragActive.resume ? 'border-yellow-400 bg-yellow-50 dark:bg-yellow-900/10' :
                   'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900'
                 }`}
@@ -866,7 +900,7 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
                         type="button"
                         onClick={() => setFormData({...formData, cnh_type: type as 'D' | 'E'})}
                         className={`px-6 py-3 rounded-xl font-black text-[10px] uppercase border-2 transition-all ${
-                          formData.cnh_type === type ? 'bg-slate-900 text-white border-slate-900' : 'bg-white dark:bg-zinc-900 text-slate-400 border-slate-100 dark:border-zinc-800'
+                          formData.cnh_type === type ? 'bg-slate-900 text-white border-slate-900' : (validationAttempted && !formData.cnh_type ? 'border-red-500 bg-red-50 dark:bg-red-900/10 text-red-500' : 'bg-white dark:bg-zinc-900 text-slate-400 border-slate-100 dark:border-zinc-800')
                         }`}
                       >
                         Categoria {type}

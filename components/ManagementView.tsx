@@ -9,6 +9,7 @@ import BackupSchedulePanel from './BackupSchedulePanel';
 import RestorePanel from './RestorePanel';
 import TransportCard from './TransportCard';
 import { formatFixed } from '../utils/number';
+import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 
 const SHIFTS = ['6x1', '5x1', '5x2', '12x36'];
 
@@ -91,6 +92,42 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [editingRubric, setEditingRubric] = useState<Partial<PayrollRubric> | null>(null);
   const [editingRole, setEditingRole] = useState<Partial<RoleConfig> | null>(null);
+  const [vtErrors, setVtErrors] = useState<Set<string>>(new Set());
+  const [vtFormError, setVtFormError] = useState<string | null>(null);
+  const [roleErrors, setRoleErrors] = useState<Set<string>>(new Set());
+  const [roleFormError, setRoleFormError] = useState<string | null>(null);
+  const [rubricErrors, setRubricErrors] = useState<Set<string>>(new Set());
+  const [rubricFormError, setRubricFormError] = useState<string | null>(null);
+
+  const clearVtError = (field: string) => {
+    setVtErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setVtFormError(null);
+  };
+
+  const clearRoleError = (field: string) => {
+    setRoleErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setRoleFormError(null);
+  };
+
+  const clearRubricError = (field: string) => {
+    setRubricErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setRubricFormError(null);
+  };
 
   // Estados de Drag & Drop para imagens de fundo do cartão
   const [isDraggingFront, setIsDraggingFront] = useState(false);
@@ -234,29 +271,60 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
   }, [selectedVtCompanyId, settings, companies]);
 
   const handleSaveVtSettings = async () => {
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'system_name', label: 'Nome do Sistema no Cartão', value: vtForm.system_name },
+      { key: 'slogan', label: 'Lema / Slogan do Cartão', value: vtForm.slogan },
+      { key: 'display_website', label: 'Site de Exibição no Cartão', value: vtForm.display_website },
+      { key: 'sac_name', label: 'Nome do SAC', value: vtForm.sac_name },
+      { key: 'sac_phone', label: 'Telefone do SAC', value: vtForm.sac_phone },
+      { key: 'sac_hours', label: 'Horários de Atendimento', value: vtForm.sac_hours },
+      { key: 'qr_code_destination', label: 'Link de Destino do QR Code', value: vtForm.qr_code_destination }
+    ]);
+
+    if (missingKeys.size > 0) {
+      setVtErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios do cartão: ${missingLabels.join(', ')}.`;
+      setVtFormError(msg);
+      addToast(msg, "error");
+      return;
+    }
+
+    setVtErrors(new Set());
+    setVtFormError(null);
+    const cleanedVtForm: VtCardCompanySettings = {
+      ...vtForm,
+      system_name: (vtForm.system_name || '').trim(),
+      slogan: (vtForm.slogan || '').trim(),
+      display_website: (vtForm.display_website || '').trim(),
+      sac_name: (vtForm.sac_name || '').trim(),
+      sac_phone: (vtForm.sac_phone || '').trim(),
+      sac_hours: (vtForm.sac_hours || '').trim(),
+      qr_code_destination: (vtForm.qr_code_destination || '').trim()
+    };
+
     setIsSavingVt(true);
     try {
       const currentVtSettings = settings?.vt_card_settings || {};
       const updatedCardSettings = {
         ...currentVtSettings,
-        ...(selectedVtCompanyId ? { [selectedVtCompanyId]: vtForm } : {}),
-        default: vtForm
+        ...(selectedVtCompanyId ? { [selectedVtCompanyId]: cleanedVtForm } : {}),
+        default: cleanedVtForm
       };
 
       const updatedSettings: SystemSettings = {
         ...(settings || { id: 'default', registration_pattern: 'FLX-000' }),
         vt_card_settings: updatedCardSettings,
-        vt_system_name: vtForm.system_name,
-        vt_system_name_size: vtForm.system_name_size,
-        vt_system_name_font_size: vtForm.system_name_font_size || 24,
-        vt_slogan: vtForm.slogan,
-        vt_display_website: vtForm.display_website,
-        vt_sac_name: vtForm.sac_name,
-        vt_sac_phone: vtForm.sac_phone,
-        vt_sac_hours: vtForm.sac_hours,
-        vt_front_bg_url: vtForm.front_background_url,
-        vt_back_bg_url: vtForm.back_background_url,
-        vt_qr_code_url: vtForm.qr_code_destination,
+        vt_system_name: cleanedVtForm.system_name,
+        vt_system_name_size: cleanedVtForm.system_name_size,
+        vt_system_name_font_size: cleanedVtForm.system_name_font_size || 24,
+        vt_slogan: cleanedVtForm.slogan,
+        vt_display_website: cleanedVtForm.display_website,
+        vt_sac_name: cleanedVtForm.sac_name,
+        vt_sac_phone: cleanedVtForm.sac_phone,
+        vt_sac_hours: cleanedVtForm.sac_hours,
+        vt_front_bg_url: cleanedVtForm.front_background_url,
+        vt_back_bg_url: cleanedVtForm.back_background_url,
+        vt_qr_code_url: cleanedVtForm.qr_code_destination,
         ...(vtForm.color_category ? { vt_color_category: vtForm.color_category } : {}),
         ...(vtForm.color_system_name ? { vt_color_system_name: vtForm.color_system_name } : {}),
         ...(vtForm.color_slogan ? { vt_color_slogan: vtForm.color_slogan } : {}),
@@ -329,15 +397,34 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
   };
 
   const handleSaveRole = async () => {
-    if (!editingRole?.name) return addToast("Preencha o nome do cargo.", "warning");
-    
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'name', label: 'Nome do Cargo', value: editingRole?.name },
+      { key: 'base_salary', label: 'Salário Base', value: editingRole?.base_salary, validator: isPositiveNumber },
+      { key: 'standard_shift', label: 'Escala Padrão', value: editingRole?.standard_shift }
+    ]);
+
+    if (missingKeys.size > 0) {
+      setRoleErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setRoleFormError(msg);
+      addToast(msg, "error");
+      return;
+    }
+
+    setRoleErrors(new Set());
+    setRoleFormError(null);
+    const cleanedRole = {
+      ...editingRole,
+      name: (editingRole?.name || '').trim()
+    };
+
     setIsLoading(true);
     try {
-        if (editingRole.id) {
-            await db.update('role_configs', editingRole as RoleConfig);
+        if (cleanedRole.id) {
+            await db.update('role_configs', cleanedRole as RoleConfig);
             addToast("Cargo atualizado.", "success");
         } else {
-            await db.create('role_configs', { ...editingRole });
+            await db.create('role_configs', cleanedRole);
             addToast("Cargo cadastrado.", "success");
         }
         setIsRoleModalOpen(false);
@@ -350,22 +437,50 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
   };
 
   const handleSaveRubric = async () => {
-    if (!editingRubric?.code || !editingRubric?.name || !editingRubric?.type) {
-        return addToast("Preencha Código, Nome e Tipo.", "warning");
+    const rules: any[] = [
+      { key: 'code', label: 'Código', value: editingRubric?.code },
+      { key: 'type', label: 'Classificação', value: editingRubric?.type },
+      { key: 'name', label: 'Nome do Evento', value: editingRubric?.name }
+    ];
+
+    if (editingRubric?.has_conditions) {
+      rules.push(
+        {
+          key: 'condition_value',
+          label: 'Valor da Condição',
+          value: editingRubric?.condition_value ? String(editingRubric.condition_value).replace(',', '.') : '',
+          validator: isPositiveNumber
+        },
+        { key: 'condition_symbol', label: 'Símbolo / Unidade', value: editingRubric?.condition_symbol }
+      );
     }
 
+    const { missingKeys, missingLabels } = collectMissingFields(rules);
+    if (missingKeys.size > 0) {
+      setRubricErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setRubricFormError(msg);
+      addToast(msg, "error");
+      return;
+    }
+
+    setRubricErrors(new Set());
+    setRubricFormError(null);
     setIsLoading(true);
     try {
         const rubricToSave = {
             ...editingRubric,
+            code: (editingRubric?.code || '').trim(),
+            name: (editingRubric?.name || '').trim(),
+            condition_symbol: (editingRubric?.condition_symbol || '').trim(),
             system_id: currentUser?.system_id,
-            condition_value: editingRubric.condition_value 
+            condition_value: editingRubric?.condition_value 
                 ? parseFloat(editingRubric.condition_value.toString().replace(',', '.')) 
                 : null,
             updated_at: new Date().toISOString()
         };
 
-        if (editingRubric.id) {
+        if (editingRubric?.id) {
             await db.update('payroll_rubrics', rubricToSave as unknown as PayrollRubric);
             addToast("Rubrica atualizada com sucesso.", "success");
         } else {
@@ -473,7 +588,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
         <div className="space-y-6">
             <div className="flex justify-between items-center bg-white dark:bg-zinc-900 p-6 rounded-[2rem] border border-slate-100 dark:border-zinc-800">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Gerenciamento de Cargos e Permissões</p>
-                <button onClick={() => { setEditingRole({ name: '', base_salary: 0, standard_shift: '6x1', permissions: [], base_role: 'DRIVER' }); setIsRoleModalOpen(true); }} className="px-6 py-3 bg-yellow-400 text-slate-900 rounded-xl font-black uppercase text-[10px] tracking-widest flex items-center gap-2 shadow-lg border-2 border-slate-900 active:scale-95 transition-all">
+                <button onClick={() => { setRoleErrors(new Set()); setRoleFormError(null); setEditingRole({ name: '', base_salary: 0, standard_shift: '6x1', permissions: [], base_role: 'DRIVER' }); setIsRoleModalOpen(true); }} className="px-6 py-3 bg-yellow-400 text-slate-900 rounded-xl font-black uppercase text-[10px] tracking-widest flex items-center gap-2 shadow-lg border-2 border-slate-900 active:scale-95 transition-all">
                     <Plus size={16} /> Novo Cargo
                 </button>
             </div>
@@ -494,7 +609,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                             </div>
                         </div>
                         <div className="flex gap-1 items-center">
-                            <button onClick={() => { setEditingRole({ ...role, permissions: Array.isArray(role.permissions) ? role.permissions : [] }); setIsRoleModalOpen(true); }} className="p-2 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-lg"><Edit3 size={16}/></button>
+                            <button onClick={() => { setRoleErrors(new Set()); setRoleFormError(null); setEditingRole({ ...role, permissions: Array.isArray(role.permissions) ? role.permissions : [] }); setIsRoleModalOpen(true); }} className="p-2 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-lg"><Edit3 size={16}/></button>
                             <button 
                               onClick={() => handleDeleteRole(role)} 
                               className="p-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-lg"
@@ -533,7 +648,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                             onChange={e => setSearchTerm(e.target.value)} 
                         />
                     </div>
-                    <button onClick={() => { setEditingRubric({ type: 'EARNING' }); setIsModalOpen(true); }} className="w-full sm:w-auto px-8 py-4 bg-yellow-400 text-slate-900 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl border-2 border-slate-900 active:scale-95 transition-all">
+                    <button onClick={() => { setRubricErrors(new Set()); setRubricFormError(null); setEditingRubric({ type: 'EARNING' }); setIsModalOpen(true); }} className="w-full sm:w-auto px-8 py-4 bg-yellow-400 text-slate-900 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl border-2 border-slate-900 active:scale-95 transition-all">
                         <Plus size={18} /> Nova Rubrica
                     </button>
                 </div>
@@ -581,7 +696,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                                         </td>
                                         <td className="px-8 py-5 text-right">
                                             <div className="flex justify-end gap-2 items-center">
-                                                <button onClick={() => { setEditingRubric(rubric); setIsModalOpen(true); }} className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"><Edit3 size={18}/></button>
+                                                <button onClick={() => { setRubricErrors(new Set()); setRubricFormError(null); setEditingRubric(rubric); setIsModalOpen(true); }} className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"><Edit3 size={18}/></button>
                                                 <button 
                                                   onClick={() => handleDeleteRubric(rubric)} 
                                                   className="p-3 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-xl transition-all"
@@ -666,6 +781,12 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
             </div>
           </div>
 
+          {vtFormError && (
+            <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4">
+              {vtFormError}
+            </div>
+          )}
+
           {/* GRID FORMULÁRIO DE CUSTOMIZAÇÃO & PREVIEW AO VIVO */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
             {/* COLUNA ESQUERDA: FORMULÁRIO */}
@@ -725,8 +846,8 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                       type="text"
                       placeholder="Ex: S.B.U. IntegraVias"
                       value={vtForm.system_name || ''}
-                      onChange={e => setVtForm({ ...vtForm, system_name: e.target.value })}
-                      className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white"
+                      onChange={e => { clearVtError('system_name'); setVtForm({ ...vtForm, system_name: e.target.value }); }}
+                      className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white ${vtErrors.has('system_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5 ml-2 text-[9px] text-slate-400">
                       <span>Exibido em destaque na frente do cartão com dimensionamento configurável em pixels.</span>
@@ -746,8 +867,8 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                       rows={2}
                       placeholder="Ex: Movendo pessoas, conectando cidades!"
                       value={vtForm.slogan || ''}
-                      onChange={e => setVtForm({ ...vtForm, slogan: e.target.value })}
-                      className="w-full px-5 py-3.5 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white resize-none"
+                      onChange={e => { clearVtError('slogan'); setVtForm({ ...vtForm, slogan: e.target.value }); }}
+                      className={`w-full px-5 py-3.5 bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white resize-none ${vtErrors.has('slogan') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
                     />
                     <p className="text-[9px] text-slate-400 mt-1 ml-2">
                       Exibido alinhado à borda direita da frente do cartão com quebra automática de texto em múltiplas linhas.
@@ -766,8 +887,8 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                         type="text"
                         placeholder="Ex: vialivregestao.netlify.app"
                         value={vtForm.display_website || ''}
-                        onChange={e => setVtForm({ ...vtForm, display_website: e.target.value })}
-                        className="w-full pl-11 pr-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white"
+                        onChange={e => { clearVtError('display_website'); setVtForm({ ...vtForm, display_website: e.target.value }); }}
+                        className={`w-full pl-11 pr-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white ${vtErrors.has('display_website') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
                       />
                     </div>
                   </div>
@@ -792,8 +913,8 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                       type="text"
                       placeholder="Ex: SAC Central do Usuário"
                       value={vtForm.sac_name || ''}
-                      onChange={e => setVtForm({ ...vtForm, sac_name: e.target.value })}
-                      className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white"
+                      onChange={e => { clearVtError('sac_name'); setVtForm({ ...vtForm, sac_name: e.target.value }); }}
+                      className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white ${vtErrors.has('sac_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
                     />
                   </div>
 
@@ -806,8 +927,8 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                         type="text"
                         placeholder="Ex: (11) 4004-0000 / 0800 700 8090"
                         value={vtForm.sac_phone || ''}
-                        onChange={e => setVtForm({ ...vtForm, sac_phone: e.target.value })}
-                        className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white"
+                        onChange={e => { clearVtError('sac_phone'); setVtForm({ ...vtForm, sac_phone: e.target.value }); }}
+                        className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white ${vtErrors.has('sac_phone') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
                       />
                     </div>
                     <div>
@@ -818,8 +939,8 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                         type="text"
                         placeholder="Ex: Seg a Sex das 06:00 às 22:00"
                         value={vtForm.sac_hours || ''}
-                        onChange={e => setVtForm({ ...vtForm, sac_hours: e.target.value })}
-                        className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white"
+                        onChange={e => { clearVtError('sac_hours'); setVtForm({ ...vtForm, sac_hours: e.target.value }); }}
+                        className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white ${vtErrors.has('sac_hours') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
                       />
                     </div>
                   </div>
@@ -1020,8 +1141,8 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                         type="url"
                         placeholder="https://vialivregestao.netlify.app/canais-bilhetagem"
                         value={vtForm.qr_code_destination || ''}
-                        onChange={e => setVtForm({ ...vtForm, qr_code_destination: e.target.value })}
-                        className="w-full pl-11 pr-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white"
+                        onChange={e => { clearVtError('qr_code_destination'); setVtForm({ ...vtForm, qr_code_destination: e.target.value }); }}
+                        className={`w-full pl-11 pr-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl font-bold text-xs outline-none focus:ring-2 ring-yellow-400 text-slate-900 dark:text-white ${vtErrors.has('qr_code_destination') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
                       />
                     </div>
                     <p className="text-[9px] text-slate-400 mt-1 ml-2">Ao escanear o QR Code no verso do cartão, o usuário é direcionado a este link.</p>
@@ -1299,23 +1420,29 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                   </div>
                   
                   <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+                      {roleFormError && (
+                        <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4">
+                          {roleFormError}
+                        </div>
+                      )}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                           <div className="md:col-span-2">
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Nome do Cargo</label>
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Nome do Cargo *</label>
                               <input 
-                                className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white uppercase" 
+                                className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white uppercase ${roleErrors.has('name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                                 value={editingRole?.name || ''} 
-                                onChange={e => setEditingRole({...editingRole, name: e.target.value.toUpperCase()})} 
+                                onChange={e => { clearRoleError('name'); setEditingRole({...editingRole, name: e.target.value.toUpperCase()}); }} 
                                 placeholder="EX: MOTORISTA URBANO"
                               />
                           </div>
                           <div>
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Salário Base (R$)</label>
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Salário Base (R$) *</label>
                               <input 
                                 type="text"
-                                className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white text-right" 
+                                className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white text-right ${roleErrors.has('base_salary') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                                 value={new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(editingRole?.base_salary || 0)} 
                                 onChange={e => {
+                                  clearRoleError('base_salary');
                                   const val = e.target.value.replace(/\D/g, '');
                                   const numericValue = Number(val) / 100;
                                   setEditingRole({...editingRole, base_salary: numericValue});
@@ -1323,11 +1450,11 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                               />
                           </div>
                           <div>
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Escala Padrão</label>
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Escala Padrão *</label>
                               <select 
-                                className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white" 
+                                className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white ${roleErrors.has('standard_shift') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                                 value={editingRole?.standard_shift} 
-                                onChange={e => setEditingRole({...editingRole, standard_shift: e.target.value})}
+                                onChange={e => { clearRoleError('standard_shift'); setEditingRole({...editingRole, standard_shift: e.target.value}); }}
                               >
                                   {SHIFTS.map(s => <option key={s} value={s}>{s}</option>)}
                               </select>
@@ -1412,21 +1539,26 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                   </div>
                   
                   <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+                      {rubricFormError && (
+                        <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4">
+                          {rubricFormError}
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 gap-4">
                           <div>
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Código (Ex: 001)</label>
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Código (Ex: 001) *</label>
                               <input 
-                                className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white" 
+                                className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white ${rubricErrors.has('code') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                                 value={editingRubric?.code || ''} 
-                                onChange={e => setEditingRubric({...editingRubric, code: e.target.value})} 
+                                onChange={e => { clearRubricError('code'); setEditingRubric({...editingRubric, code: e.target.value}); }} 
                               />
                           </div>
                           <div>
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Classificação</label>
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Classificação *</label>
                               <select 
-                                className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white" 
+                                className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white ${rubricErrors.has('type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                                 value={editingRubric?.type} 
-                                onChange={e => setEditingRubric({...editingRubric, type: e.target.value as any})}
+                                onChange={e => { clearRubricError('type'); setEditingRubric({...editingRubric, type: e.target.value as any}); }}
                               >
                                   <option value="EARNING">PROVENTO</option>
                                   <option value="DEDUCTION">DESCONTO</option>
@@ -1435,11 +1567,11 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                           </div>
                       </div>
                       <div>
-                          <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Nome do Evento</label>
+                          <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Nome do Evento *</label>
                           <input 
-                            className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white uppercase" 
+                            className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white uppercase ${rubricErrors.has('name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                             value={editingRubric?.name || ''} 
-                            onChange={e => setEditingRubric({...editingRubric, name: e.target.value.toUpperCase()})} 
+                            onChange={e => { clearRubricError('name'); setEditingRubric({...editingRubric, name: e.target.value.toUpperCase()}); }} 
                             placeholder="EX: ADICIONAL DE INSALUBRIDADE"
                           />
                       </div>
@@ -1453,7 +1585,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                             type="checkbox" 
                             className="hidden" 
                             checked={editingRubric?.has_conditions || false} 
-                            onChange={e => setEditingRubric({...editingRubric, has_conditions: e.target.checked})} 
+                            onChange={e => { clearRubricError('condition_value'); clearRubricError('condition_symbol'); setEditingRubric({...editingRubric, has_conditions: e.target.checked}); }} 
                           />
                           <span className="text-[10px] font-black uppercase text-slate-600 dark:text-zinc-400">Possui Condições Especiais</span>
                         </label>
@@ -1461,20 +1593,20 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                         {editingRubric?.has_conditions && (
                           <div className="grid grid-cols-2 gap-4 animate-in slide-in-from-top-2 duration-300">
                             <div>
-                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Valor da Condição</label>
+                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Valor da Condição *</label>
                               <input 
-                                className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-xl font-black outline-none focus:border-yellow-400 dark:text-white" 
+                                className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 rounded-xl font-black outline-none focus:border-yellow-400 dark:text-white ${rubricErrors.has('condition_value') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                                 value={editingRubric?.condition_value || ''} 
-                                onChange={e => setEditingRubric({...editingRubric, condition_value: e.target.value})}
+                                onChange={e => { clearRubricError('condition_value'); setEditingRubric({...editingRubric, condition_value: e.target.value}); }} 
                                 placeholder="Ex: 7.5"
                               />
                             </div>
                             <div>
-                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Símbolo / Unidade</label>
+                              <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Símbolo / Unidade *</label>
                               <input 
-                                className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-xl font-black outline-none focus:border-yellow-400 dark:text-white" 
+                                className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 rounded-xl font-black outline-none focus:border-yellow-400 dark:text-white ${rubricErrors.has('condition_symbol') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
                                 value={editingRubric?.condition_symbol || ''} 
-                                onChange={e => setEditingRubric({...editingRubric, condition_symbol: e.target.value})}
+                                onChange={e => { clearRubricError('condition_symbol'); setEditingRubric({...editingRubric, condition_symbol: e.target.value}); }} 
                                 placeholder="Ex: %"
                               />
                             </div>

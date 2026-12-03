@@ -4,6 +4,7 @@ import { Calendar, User as UserIcon, Plus, Clock, MapPin, Save, Trash2, AlertCir
 import { motion, AnimatePresence } from 'framer-motion';
 import { exportElementToPDF } from '../utils/pdfExport';
 import { db, generateUUID } from '../services/database';
+import { collectMissingFields } from '../utils/validation';
 
 interface DriverShiftManagerProps {
   shifts: Shift[];
@@ -28,6 +29,8 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
   const [editingShift, setEditingShift] = useState<Partial<Shift> | null>(null);
   const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,21 +69,40 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
   };
 
   const handleSave = () => {
-    if (!editingShift?.driver_id || !editingShift?.route_id || !editingShift?.start_time || !editingShift?.end_time || !editingShift?.date) {
-      addToast("Preencha todos os campos obrigatórios.", "error");
+    const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
+    const result = collectMissingFields([
+      { key: 'driver_id', label: 'Motorista', valid: !!editingShift?.driver_id?.trim() },
+      { key: 'route_id', label: 'Itinerário', valid: !!editingShift?.route_id?.trim() },
+      { key: 'date', label: 'Data', valid: !!editingShift?.date?.trim() },
+      { key: 'start_time', label: 'Horário de Entrada', valid: !!editingShift?.start_time?.trim() },
+      { key: 'end_time', label: 'Horário de Saída', valid: !!editingShift?.end_time?.trim() },
+      { key: 'daily_hours_target', label: 'Meta de Horas Diárias (HH:MM)', valid: !!editingShift?.daily_hours_target?.trim() && timeRegex.test(editingShift.daily_hours_target.trim()) },
+    ]);
+
+    if (!result.isValid) {
+      setErrors(result.errors);
+      const msg = `Preencha corretamente os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
       return;
     }
 
     // Basic Rest Period Check (11 hours)
-    const currentStart = new Date(`${editingShift.date}T${editingShift.start_time}`);
-    const currentEnd = new Date(`${editingShift.date}T${editingShift.end_time}`);
+    const currentStart = new Date(`${editingShift!.date}T${editingShift!.start_time}`);
+    const currentEnd = new Date(`${editingShift!.date}T${editingShift!.end_time}`);
 
     if (currentEnd <= currentStart) {
-      addToast("O horário de término deve ser após o horário de início.", "error");
+      setErrors(new Set(['start_time', 'end_time']));
+      const msg = "O horário de término deve ser após o horário de início.";
+      setFormError(msg);
+      addToast(msg, "error");
       return;
     }
 
-    const driverShifts = shifts.filter(s => s.driver_id === editingShift.driver_id && s.id !== editingShift.id && s.date === editingShift.date);
+    setErrors(new Set());
+    setFormError(null);
+
+    const driverShifts = shifts.filter(s => s.driver_id === editingShift!.driver_id && s.id !== editingShift!.id && s.date === editingShift!.date);
     
     // Exact Overlap Check
     const hasOverlap = driverShifts.some(s => {
@@ -97,7 +119,7 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
     }
 
     // Rest Period Check (11 hours)
-    const allDriverShifts = shifts.filter(s => s.driver_id === editingShift.driver_id && s.id !== editingShift.id);
+    const allDriverShifts = shifts.filter(s => s.driver_id === editingShift!.driver_id && s.id !== editingShift!.id);
     const hasRestConflict = allDriverShifts.some(s => {
       const sEnd = new Date(`${s.date}T${s.end_time}`);
       const diff = Math.abs(currentStart.getTime() - sEnd.getTime()) / (1000 * 60 * 60);
@@ -108,16 +130,7 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
       return;
     }
 
-    // daily_hours_target validation
-    if (editingShift?.daily_hours_target) {
-        const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
-        if (!timeRegex.test(editingShift.daily_hours_target)) {
-            addToast("Formato de Meta de Horas Diárias inválido. Use HH:MM.", "error");
-            return;
-        }
-    }
-
-    if (editingShift.id) {
+    if (editingShift!.id) {
       onUpdateShift(editingShift as Shift);
     } else {
       onAddShift({
@@ -166,7 +179,9 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
             </button>
 
             <button 
-              onClick={() => { 
+              onClick={() => {
+                setErrors(new Set());
+                setFormError(null);
                 setEditingShift({ 
                   date: filterDate, 
                   start_time: '00:00', 
@@ -233,7 +248,7 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
                     </div>
                   </div>
                   <div className="flex gap-2 items-center">
-                    <button onClick={() => { setEditingShift(shift); setIsModalOpen(true); }} className="p-3 text-blue-600 hover:bg-blue-50 rounded-xl transition-all"><Clock size={20}/></button>
+                    <button onClick={() => { setErrors(new Set()); setFormError(null); setEditingShift(shift); setIsModalOpen(true); }} className="p-3 text-blue-600 hover:bg-blue-50 rounded-xl transition-all"><Clock size={20}/></button>
                     <button onClick={() => onDeleteShift(shift.id)} className="p-3 text-red-600 hover:bg-red-50 rounded-xl transition-all"><Trash2 size={20}/></button>
                   </div>
                 </div>
@@ -291,11 +306,16 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
               </div>
               
               <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1">
+              {formError && (
+                <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                  {formError}
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-4">
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase ml-2 mb-1 block">Motorista *</label>
                   <select 
-                    className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold outline-none focus:border-yellow-400 dark:text-white transition-all"
+                    className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('driver_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
                     value={editingShift?.driver_id || ''}
                     onChange={e => setEditingShift({...editingShift, driver_id: e.target.value})}
                   >
@@ -307,7 +327,7 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase ml-2 mb-1 block">Itinerário *</label>
                   <select 
-                    className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold outline-none focus:border-yellow-400 dark:text-white transition-all"
+                    className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('route_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
                     value={editingShift?.route_id || ''}
                     onChange={e => setEditingShift({...editingShift, route_id: e.target.value})}
                   >
@@ -320,7 +340,7 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
                   <label className="text-[9px] font-black text-slate-400 uppercase ml-2 mb-1 block">Data *</label>
                   <input 
                     type="date" 
-                    className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold outline-none focus:border-yellow-400 dark:text-white transition-all"
+                    className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
                     value={editingShift?.date || ''}
                     onChange={e => handleDateChange(e.target.value)}
                   />
@@ -406,8 +426,8 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
                       <Clock className="absolute left-4 top-4 text-slate-400" size={18}/>
                       <input 
                         type="time"
-                        className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold outline-none focus:border-yellow-400 dark:text-white transition-all"
-                        value={editingShift?.daily_hours_target || '08:00'}
+                        className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('daily_hours_target') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
+                        value={editingShift?.daily_hours_target || ''}
                         onChange={e => setEditingShift({...editingShift, daily_hours_target: e.target.value})}
                       />
                     </div>

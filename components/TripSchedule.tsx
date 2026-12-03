@@ -3,6 +3,7 @@ import { Trip, BusRoute, User, Vehicle, TripStatus, TicketSale, UserFine, Compan
 import { Clock, User as UserIcon, Bus, ArrowRight, Pencil, Plus, X, Save, Trash2, Calendar, Search, CheckCircle2, DollarSign, Users, Loader2, ShieldCheck, Copy, AlertTriangle, List, ShieldAlert, UserCheck, PlayCircle, Ticket, Hash, Printer, Ban, FileText, Info } from 'lucide-react';
 import { db, generateUUID } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
+import { collectMissingFields } from '../utils/validation';
 
 interface TripScheduleProps {
   trips: Trip[];
@@ -41,6 +42,15 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
   const [smsModal, setSmsModal] = useState<Trip | null>(null);
   const [smsMessage, setSmsMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isModalOpen) {
+      setErrors(new Set());
+      setFormError(null);
+    }
+  }, [isModalOpen]);
   
   const getLocalDate = () => {
     const d = new Date();
@@ -230,14 +240,29 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
       const hasManualTime = formData.departure_time && formData.departure_time.trim().length > 0 && formData.departure_time !== '00:00';
       
       const timesToRegister: { time: string; direction: 'IDA' | 'VOLTA' }[] = [...selectedTimes];
-      if (hasManualTime && !timesToRegister.some(t => t.time === formData.departure_time)) {
-          timesToRegister.push({ time: formData.departure_time, direction: (formData.direction as any) || 'IDA' });
+      if (hasManualTime && !timesToRegister.some(t => t.time === formData.departure_time.trim())) {
+          timesToRegister.push({ time: formData.departure_time.trim(), direction: (formData.direction as any) || 'IDA' });
       }
 
-      if (!formData.route_id || !formData.driver_id || !formData.bus_number || timesToRegister.length === 0 || !formData.trip_date) {
-          addToast("Erro: Preencha Data, Itinerário, Motorista, Veículo e selecione ao menos um Horário.", "error"); 
+      const result = collectMissingFields([
+          { key: 'trip_date', label: 'Data da Operação', valid: !!formData.trip_date?.trim() },
+          { key: 'route_id', label: 'Itinerário (Linha)', valid: !!formData.route_id?.trim() },
+          { key: 'times', label: 'Horário da Partida', valid: timesToRegister.length > 0 },
+          { key: 'bus_number', label: 'Veículo', valid: !!formData.bus_number?.trim() },
+          ...(availableFiscals.length > 0 ? [{ key: 'fiscal_id', label: 'Fiscal Responsável', valid: !!formData.fiscal_id?.trim() }] : []),
+          { key: 'driver_id', label: 'Motorista', valid: !!formData.driver_id?.trim() },
+      ]);
+
+      if (!result.isValid) {
+          setErrors(result.errors);
+          const msg = `Preencha todos os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+          setFormError(msg);
+          addToast(msg, "error");
           return;
       }
+
+      setErrors(new Set());
+      setFormError(null);
 
       // Trava de Vistoria
       if (formData.bus_number) {
@@ -1094,6 +1119,11 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                       <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32}/></button>
                   </div>
                   <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950 transition-colors">
+                      {formError && (
+                          <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                              {formError}
+                          </div>
+                      )}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 transition-colors">
                           <div className="col-span-full bg-slate-50 dark:bg-zinc-900 p-6 rounded-3xl border border-slate-100 dark:border-zinc-800 space-y-4">
                               <div>
@@ -1139,7 +1169,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
 
                           <div className="col-span-full">
                               <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2 transition-colors">Data da Operação *</label>
-                              <input type="date" className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 shadow-inner" value={formData.trip_date || ''} onChange={e => setFormData({...formData, trip_date: e.target.value})} />
+                              <input type="date" className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 shadow-inner outline-none ${errors.has('trip_date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`} value={formData.trip_date || ''} onChange={e => setFormData({...formData, trip_date: e.target.value})} />
                           </div>
 
                           <div className="col-span-full">
@@ -1147,7 +1177,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                               <div ref={routeRef} className="relative">
                                   <input 
                                       type="text"
-                                      className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase"
+                                      className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase outline-none ${errors.has('route_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`}
                                       placeholder="Busque por linha ou destino..."
                                       value={routes.find(r => r.id === formData.route_id)?.prefixo_linha ? `${routes.find(r => r.id === formData.route_id)?.prefixo_linha} - ${routes.find(r => r.id === formData.route_id)?.origin} x ${routes.find(r => r.id === formData.route_id)?.destination}` : (formData.route_search || '') || ''}
                                       onFocus={() => {
@@ -1260,7 +1290,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                               <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2 transition-colors">Ou digite um horário manual</label>
                               <input 
                                 type="text" 
-                                className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 shadow-inner" 
+                                className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 shadow-inner outline-none ${errors.has('times') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`} 
                                 value={formData.departure_time || ''} 
                                 placeholder="00:00"
                                 onChange={e => setFormData({...formData, departure_time: e.target.value})}
@@ -1299,7 +1329,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                               <div ref={busRef} className="relative">
                                   <input 
                                       type="text"
-                                      className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase"
+                                      className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase outline-none ${errors.has('bus_number') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`}
                                       placeholder="Busque por prefixo ou placa..."
                                       value={vehicles.find(v => v.prefix === formData.bus_number)?.prefix ? `#${vehicles.find(v => v.prefix === formData.bus_number)?.prefix} - ${vehicles.find(v => v.prefix === formData.bus_number)?.plate}` : (formData.bus_search || '')}
                                       onFocus={() => {
@@ -1354,7 +1384,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                               <div ref={fiscalRef} className="relative">
                                   <input 
                                       type="text"
-                                      className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase"
+                                      className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase outline-none ${errors.has('fiscal_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`}
                                       placeholder="Busque por nome..."
                                       value={availableFiscals.find(f => f.id === formData.fiscal_id)?.full_name ? availableFiscals.find(f => f.id === formData.fiscal_id)?.full_name : (formData.fiscal_search || '')}
                                       onFocus={() => {
@@ -1387,7 +1417,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                               <div ref={driverRef} className="relative">
                                   <input 
                                       type="text"
-                                      className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase"
+                                      className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 transition-colors shadow-inner uppercase outline-none ${errors.has('driver_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`}
                                       placeholder="Busque por nome..."
                                       value={availableDrivers.find(d => d.id === formData.driver_id)?.full_name ? availableDrivers.find(d => d.id === formData.driver_id)?.full_name : (formData.driver_search || '')}
                                       onFocus={() => {

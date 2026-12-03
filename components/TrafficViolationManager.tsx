@@ -20,6 +20,7 @@ import { db, generateUUID } from '../services/database';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatDateTime } from '../utils/dateFormatter';
 import { toNum } from '../utils/number';
+import { collectMissingFields } from '../utils/validation';
 
 interface TrafficViolationManagerProps {
   userFines: UserFine[];
@@ -47,6 +48,18 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
     status: 'PENDENTE',
     date_time: new Date().toISOString().slice(0, 16)
   });
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const clearError = (field: string) => {
+    setErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setFormError(null);
+  };
 
   const filteredViolations = useMemo(() => {
     return userFines
@@ -68,21 +81,35 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
   }, [userFines, searchTerm, statusFilter, drivers, vehicles]);
 
   const handleSave = async () => {
-    if (!formData.user_id || !formData.date_time || !formData.description || !formData.infraction_notice) {
-      addToast("Por favor, preencha todos os campos obrigatórios.", "error");
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'user_id', label: 'Colaborador', value: formData.user_id },
+      { key: 'infraction_notice', label: 'Auto de Infração', value: formData.infraction_notice },
+      { key: 'date_time', label: 'Data e Hora da Infração', value: formData.date_time },
+      { key: 'description', label: 'Descrição da Infração', value: formData.description }
+    ]);
+
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
       return;
     }
 
+    setErrors(new Set());
+    setFormError(null);
+
     const newViolation: UserFine = {
       id: generateUUID(),
-      user_id: formData.user_id,
+      user_id: formData.user_id!,
       vehicle_id: formData.vehicle_id || '',
-      infraction_notice: formData.infraction_notice || '',
-      date_time: formData.date_time,
-      description: formData.description || '',
-      amount: formData.amount || 0,
+      infraction_notice: (formData.infraction_notice || '').trim(),
+      date_time: formData.date_time!,
+      description: (formData.description || '').trim(),
+      location: (formData.location || '').trim(),
+      amount: toNum(formData.amount),
       due_date: formData.due_date || new Date().toISOString().split('T')[0],
-      points: formData.points || 0,
+      points: toNum(formData.points),
       status: formData.status as any,
       created_at: new Date().toISOString()
     };
@@ -120,7 +147,7 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
           <p className="text-slate-500 text-[10px] font-bold uppercase tracking-widest mt-1">Gestão e Relatório de Ocorrências</p>
         </div>
         <button 
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => { setErrors(new Set()); setFormError(null); setIsModalOpen(true); }}
           className="bg-slate-900 text-white px-6 py-3 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center gap-2 hover:bg-black transition-all shadow-lg shadow-slate-200 dark:shadow-none"
         >
           <Plus size={16} /> Nova Infração
@@ -278,13 +305,19 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
               </div>
 
               <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-6 overflow-y-auto custom-scrollbar">
+                {formError && (
+                  <div className="md:col-span-2 bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                    <AlertTriangle size={18} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
                 <div className="space-y-4">
                   <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Colaborador *</label>
                     <select 
-                      className="w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all"
+                      className={`w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all ${errors.has('user_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                       value={formData.user_id || ''}
-                      onChange={e => setFormData({...formData, user_id: e.target.value})}
+                      onChange={e => { clearError('user_id'); setFormData({...formData, user_id: e.target.value}); }}
                     >
                       <option value="">SELECIONE O COLABORADOR</option>
                       {drivers.map(d => (
@@ -309,19 +342,19 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Auto de Infração *</label>
                     <input 
                       type="text" 
-                      className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 shadow-inner uppercase"
+                      className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 shadow-inner uppercase outline-none ${errors.has('infraction_notice') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`}
                       placeholder="EX: A0001234"
                       value={formData.infraction_notice || ''}
-                      onChange={e => setFormData({...formData, infraction_notice: e.target.value})}
+                      onChange={e => { clearError('infraction_notice'); setFormData({...formData, infraction_notice: e.target.value}); }}
                     />
                   </div>
                   <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Data e Hora da Infração *</label>
                     <input 
                       type="datetime-local" 
-                      className="w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all"
+                      className={`w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all ${errors.has('date_time') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                       value={formData.date_time || ''}
-                      onChange={e => setFormData({...formData, date_time: e.target.value})}
+                      onChange={e => { clearError('date_time'); setFormData({...formData, date_time: e.target.value}); }}
                     />
                   </div>
                 </div>
@@ -378,9 +411,9 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
                   <textarea 
                     rows={3}
                     placeholder="Descreva os detalhes da infração..."
-                    className="w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all resize-none"
+                    className={`w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all resize-none ${errors.has('description') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                     value={formData.description || ''}
-                    onChange={e => setFormData({...formData, description: e.target.value})}
+                    onChange={e => { clearError('description'); setFormData({...formData, description: e.target.value}); }}
                   />
                 </div>
               </div>

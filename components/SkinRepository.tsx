@@ -3,14 +3,16 @@ import { Upload, Copy, Trash2, Search, Plus, CheckCircle2, AlertCircle, X, Downl
 import { motion, AnimatePresence } from 'framer-motion';
 import { db, postgresClient } from '../services/database';
 import { Skin, Company, User } from '../types';
+import { collectMissingFields, isBlank } from '../utils/validation';
 
 interface SkinRepositoryProps {
   currentUser: User | null;
   companies: Company[];
   skins: Skin[];
+  addToast?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
-export default function SkinRepository({ currentUser, companies, skins }: SkinRepositoryProps) {
+export default function SkinRepository({ currentUser, companies, skins, addToast }: SkinRepositoryProps) {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -24,12 +26,39 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
   const [editingSkin, setEditingSkin] = useState<Skin | null>(null);
   const [editingFile, setEditingFile] = useState<File | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error', message: string } | null>(null);
+  const [uploadErrors, setUploadErrors] = useState<Set<string>>(new Set());
+  const [uploadFormError, setUploadFormError] = useState<string | null>(null);
+  const [editErrors, setEditErrors] = useState<Set<string>>(new Set());
+  const [editFormError, setEditFormError] = useState<string | null>(null);
+
+  const clearUploadError = (field: string) => {
+    if (uploadErrors.has(field)) {
+      setUploadErrors(prev => {
+        const next = new Set(prev);
+        next.delete(field);
+        return next;
+      });
+    }
+    if (uploadFormError) setUploadFormError(null);
+  };
+
+  const clearEditError = (field: string) => {
+    if (editErrors.has(field)) {
+      setEditErrors(prev => {
+        const next = new Set(prev);
+        next.delete(field);
+        return next;
+      });
+    }
+    if (editFormError) setEditFormError(null);
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
       const extension = file.name.split('.').pop()?.toLowerCase();
       if (extension === 'png' || extension === 'dds') {
+        clearUploadError('selectedFile');
         setSelectedFile(file);
       } else {
         showNotification('error', 'Apenas arquivos .png ou .dds são permitidos.');
@@ -39,21 +68,34 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
   };
 
   const handleUpload = async () => {
-    if (!selectedFile || !newSkin.skin_name || !newSkin.bus_model || !newSkin.company_id) {
-      showNotification('error', 'Preencha todos os campos e selecione um arquivo.');
+    const { invalidFields, missingLabels } = collectMissingFields([
+      { key: 'skin_name', label: 'Nome da Skin', valid: !isBlank(newSkin.skin_name) },
+      { key: 'bus_model', label: 'Modelo do Ônibus', valid: !isBlank(newSkin.bus_model) },
+      { key: 'company_id', label: 'Empresa', valid: !isBlank(newSkin.company_id) },
+      { key: 'selectedFile', label: 'Arquivo (.png ou .dds)', valid: Boolean(selectedFile) }
+    ]);
+
+    if (invalidFields.size > 0) {
+      setUploadErrors(invalidFields);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setUploadFormError(msg);
+      showNotification('error', msg);
       return;
     }
 
+    setUploadErrors(new Set());
+    setUploadFormError(null);
     setUploading(true);
     try {
-      const fileExt = selectedFile.name.split('.').pop();
+      const file = selectedFile!;
+      const fileExt = file.name.split('.').pop();
       const fileName = `${Math.random()}.${fileExt}`;
       const systemPath = currentUser?.system_id ? `${currentUser.system_id}/` : '';
       const filePath = `skins/${systemPath}${fileName}`;
 
       const { data: uploadData, error: uploadError } = await postgresClient.storage
         .from('skins')
-        .upload(filePath, selectedFile);
+        .upload(filePath, file);
 
       if (uploadError) throw uploadError;
 
@@ -63,6 +105,8 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
 
       const skinData: Partial<Skin> = {
         ...newSkin,
+        skin_name: newSkin.skin_name.trim(),
+        bus_model: newSkin.bus_model.trim(),
         file_url: publicUrl
       };
 
@@ -123,6 +167,22 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
 
   const handleUpdate = async () => {
     if (!editingSkin) return;
+    const { invalidFields, missingLabels } = collectMissingFields([
+      { key: 'skin_name', label: 'Nome da Skin', valid: !isBlank(editingSkin.skin_name) },
+      { key: 'bus_model', label: 'Modelo do Ônibus', valid: !isBlank(editingSkin.bus_model) },
+      { key: 'company_id', label: 'Empresa', valid: !isBlank(editingSkin.company_id) }
+    ]);
+
+    if (invalidFields.size > 0) {
+      setEditErrors(invalidFields);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setEditFormError(msg);
+      showNotification('error', msg);
+      return;
+    }
+
+    setEditErrors(new Set());
+    setEditFormError(null);
     setUploading(true);
     try {
       let fileUrl = editingSkin.file_url;
@@ -153,7 +213,12 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
         fileUrl = publicUrl;
       }
 
-      await db.update('skins', { ...editingSkin, file_url: fileUrl });
+      await db.update('skins', {
+        ...editingSkin,
+        skin_name: editingSkin.skin_name.trim(),
+        bus_model: editingSkin.bus_model.trim(),
+        file_url: fileUrl
+      });
       showNotification('success', 'Skin atualizada com sucesso!');
       setEditingSkin(null);
       setEditingFile(null);
@@ -167,6 +232,7 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
 
   const showNotification = (type: 'success' | 'error', message: string) => {
     setNotification({ type, message });
+    addToast?.(message, type);
     setTimeout(() => setNotification(null), 3000);
   };
 
@@ -183,7 +249,11 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
           <p className="text-slate-500 dark:text-gray-400 text-xs font-bold uppercase tracking-widest">Gerencie e hospede skins para seus veículos</p>
         </div>
         <button
-          onClick={() => setShowUploadModal(true)}
+          onClick={() => {
+            setUploadErrors(new Set());
+            setUploadFormError(null);
+            setShowUploadModal(true);
+          }}
           className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors shadow-lg"
         >
           <Plus size={20} />
@@ -248,7 +318,12 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
                     <Download size={16} />
                   </button>
                   <button
-                    onClick={() => setEditingSkin(skin)}
+                    onClick={() => {
+                      setEditErrors(new Set());
+                      setEditFormError(null);
+                      setEditingFile(null);
+                      setEditingSkin(skin);
+                    }}
                     className="p-2 bg-amber-600 rounded-lg hover:bg-amber-700 text-white transition-colors"
                     title="Editar"
                   >
@@ -294,32 +369,37 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
                 </button>
               </div>
               <div className="p-6 space-y-4">
+                {uploadFormError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {uploadFormError}
+                  </div>
+                )}
                 <div>
-                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Nome da Skin</label>
+                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Nome da Skin *</label>
                   <input
                     type="text"
                     value={newSkin.skin_name}
-                    onChange={(e) => setNewSkin({ ...newSkin, skin_name: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-[#2a2a2a] border border-slate-200 dark:border-gray-700 rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    onChange={(e) => { clearUploadError('skin_name'); setNewSkin({ ...newSkin, skin_name: e.target.value }); }}
+                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${uploadErrors.has('skin_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
                     placeholder="Ex: ViaLivre Gestão Express"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Modelo do Ônibus</label>
+                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Modelo do Ônibus *</label>
                   <input
                     type="text"
                     value={newSkin.bus_model}
-                    onChange={(e) => setNewSkin({ ...newSkin, bus_model: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-[#2a2a2a] border border-slate-200 dark:border-gray-700 rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    onChange={(e) => { clearUploadError('bus_model'); setNewSkin({ ...newSkin, bus_model: e.target.value }); }}
+                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${uploadErrors.has('bus_model') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
                     placeholder="Ex: Marcopolo G8"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Empresa</label>
+                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Empresa *</label>
                   <select
                     value={newSkin.company_id}
-                    onChange={(e) => setNewSkin({ ...newSkin, company_id: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-[#2a2a2a] border border-slate-200 dark:border-gray-700 rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    onChange={(e) => { clearUploadError('company_id'); setNewSkin({ ...newSkin, company_id: e.target.value }); }}
+                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${uploadErrors.has('company_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
                   >
                     <option value="">Selecione uma empresa</option>
                     {companies.map(company => (
@@ -328,7 +408,7 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Arquivo (.png ou .dds)</label>
+                  <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Arquivo (.png ou .dds) *</label>
                   <div className="relative">
                     <input
                       type="file"
@@ -339,7 +419,7 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
                     />
                     <label
                       htmlFor="skin-file"
-                      className="flex items-center justify-center gap-2 w-full bg-slate-50 dark:bg-[#2a2a2a] border-2 border-dashed border-slate-200 dark:border-gray-700 rounded-lg px-4 py-8 hover:border-blue-500 cursor-pointer transition-colors"
+                      className={`flex items-center justify-center gap-2 w-full bg-slate-50 dark:bg-[#2a2a2a] border-2 border-dashed rounded-lg px-4 py-8 hover:border-blue-500 cursor-pointer transition-colors ${uploadErrors.has('selectedFile') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
                     >
                       <Upload size={24} className="text-slate-400" />
                       <span className="text-slate-500 dark:text-gray-400">{selectedFile ? selectedFile.name : 'Clique para selecionar'}</span>
@@ -383,30 +463,35 @@ export default function SkinRepository({ currentUser, companies, skins }: SkinRe
                 </button>
               </div>
               <div className="p-6 space-y-4">
+                {editFormError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {editFormError}
+                  </div>
+                )}
                 <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Nome da Skin</label>
+                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Nome da Skin *</label>
                   <input
                     type="text"
                     value={editingSkin.skin_name}
-                    onChange={(e) => setEditingSkin({ ...editingSkin, skin_name: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-[#2a2a2a] border border-slate-200 dark:border-gray-700 rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    onChange={(e) => { clearEditError('skin_name'); setEditingSkin({ ...editingSkin, skin_name: e.target.value }); }}
+                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${editErrors.has('skin_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Modelo do Ônibus</label>
+                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Modelo do Ônibus *</label>
                   <input
                     type="text"
                     value={editingSkin.bus_model}
-                    onChange={(e) => setEditingSkin({ ...editingSkin, bus_model: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-[#2a2a2a] border border-slate-200 dark:border-gray-700 rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    onChange={(e) => { clearEditError('bus_model'); setEditingSkin({ ...editingSkin, bus_model: e.target.value }); }}
+                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${editErrors.has('bus_model') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Empresa</label>
+                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Empresa *</label>
                   <select
                     value={editingSkin.company_id}
-                    onChange={(e) => setEditingSkin({ ...editingSkin, company_id: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-[#2a2a2a] border border-slate-200 dark:border-gray-700 rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    onChange={(e) => { clearEditError('company_id'); setEditingSkin({ ...editingSkin, company_id: e.target.value }); }}
+                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${editErrors.has('company_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
                   >
                     <option value="">Selecione uma empresa</option>
                     {companies.map(company => (

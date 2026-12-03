@@ -3,6 +3,7 @@ import { Company, User, TicketBooth } from '../types';
 import { Plus, Pencil, Trash2, X, Building2, Phone, Mail, Loader2, MapPin, Save, Search, Ticket, UserCheck, ShieldCheck, Upload, Image as ImageIcon, Copy } from 'lucide-react';
 import { fetchAddress } from '../services/cep';
 import { cnpjMask, phoneMask, cepMask, ieMask } from '../utils/masks';
+import { collectMissingFields, isValidCEPDigits, isValidCNPJDigits, isValidEmail } from '../utils/validation';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface CompanyManagerProps {
@@ -38,6 +39,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
   const [isLoadingCep, setIsLoadingCep] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
   const logoFileInputRef = useRef<HTMLInputElement>(null);
   
   const [formData, setFormData] = useState<Partial<Company>>({ 
@@ -98,6 +100,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
 
   const handleOpenModal = (item?: Company | TicketBooth) => {
     setErrors(new Set());
+    setFormError(null);
     if (activeTab === 'COMPANIES') {
         if (item) {
             setEditingId(item.id);
@@ -143,6 +146,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
     const duplicatedRazao = buildCopySuffix(baseRazao);
 
     setErrors(new Set());
+    setFormError(null);
     setDeletingId(null);
     setEditingId(null);
     setActiveTab('COMPANIES');
@@ -175,6 +179,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
     const duplicatedName = buildCopySuffix(booth.name);
 
     setErrors(new Set());
+    setFormError(null);
     setDeletingId(null);
     setEditingId(null);
     setActiveTab('BOOTHS');
@@ -216,38 +221,73 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const newErrors = new Set<string>();
 
     if (activeTab === 'COMPANIES') {
-        if (!formData.razao_social) newErrors.add('razao_social');
-        if (!formData.nome_fantasia) newErrors.add('nome_fantasia');
-        if (!formData.cnpj) newErrors.add('cnpj');
-        if (!formData.contact_phone) newErrors.add('contact_phone');
-        if (!formData.contact_email) newErrors.add('contact_email');
+        const result = collectMissingFields([
+            { key: 'razao_social', label: 'Razão Social', valid: !!formData.razao_social?.trim() },
+            { key: 'nome_fantasia', label: 'Nome Fantasia', valid: !!formData.nome_fantasia?.trim() },
+            { key: 'cnpj', label: 'CNPJ válido (14 dígitos)', valid: isValidCNPJDigits(formData.cnpj) },
+            { key: 'contact_phone', label: 'Telefone', valid: (formData.contact_phone || '').replace(/\D/g, '').length >= 8 },
+            { key: 'contact_email', label: 'Email Operacional válido', valid: isValidEmail(formData.contact_email) },
+            { key: 'cep', label: 'CEP válido (8 dígitos)', valid: isValidCEPDigits(formData.cep) },
+            { key: 'address_number', label: 'Número do endereço', valid: !!formData.address_number?.trim() },
+        ]);
 
-        if (newErrors.size === 0) {
-            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-            if (formData.contact_email && !emailRegex.test(formData.contact_email)) {
-                newErrors.add('contact_email');
-                addToast("Email inválido.", "error");
-            }
+        if (!result.isValid) {
+            setErrors(result.errors);
+            const msg = `Preencha corretamente os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+            setFormError(msg);
+            addToast(msg, "error");
+            return;
         }
 
-        if (newErrors.size > 0) { setErrors(newErrors); return; }
-        
-        const companyData = { ...formData, name: formData.nome_fantasia || '' } as Company;
+        setErrors(new Set());
+        setFormError(null);
+
+        const companyData = {
+            ...formData,
+            razao_social: formData.razao_social?.trim() || '',
+            nome_fantasia: formData.nome_fantasia?.trim() || '',
+            name: formData.nome_fantasia?.trim() || '',
+            contact_email: formData.contact_email?.trim() || '',
+            contact_phone: formData.contact_phone?.trim() || '',
+            address_number: formData.address_number?.trim() || '',
+        } as Company;
+
         if (editingId) onUpdateCompany({ ...companyData, id: editingId });
         else onAddCompany(companyData);
     } else {
-        if (!boothData.name) newErrors.add('name');
-        if (!boothData.cnpj) newErrors.add('cnpj');
-        if (!boothData.phone) newErrors.add('phone');
-        if (!boothData.email) newErrors.add('email');
+        const result = collectMissingFields([
+            { key: 'name', label: 'Nome do Guichê', valid: !!boothData.name?.trim() },
+            ...(companies.length > 0 ? [{ key: 'company_id', label: 'Empresa Vinculada', valid: !!boothData.company_id }] : []),
+            { key: 'cnpj', label: 'CNPJ válido (14 dígitos)', valid: isValidCNPJDigits(boothData.cnpj) },
+            { key: 'phone', label: 'Telefone', valid: (boothData.phone || '').replace(/\D/g, '').length >= 8 },
+            { key: 'email', label: 'Email de Venda válido', valid: isValidEmail(boothData.email) },
+            { key: 'cep', label: 'CEP válido (8 dígitos)', valid: isValidCEPDigits(boothData.cep) },
+            { key: 'address_number', label: 'Número do endereço', valid: !!boothData.address_number?.trim() },
+        ]);
 
-        if (newErrors.size > 0) { setErrors(newErrors); return; }
+        if (!result.isValid) {
+            setErrors(result.errors);
+            const msg = `Preencha corretamente os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+            setFormError(msg);
+            addToast(msg, "error");
+            return;
+        }
 
-        if (editingId) onUpdateBooth({ ...boothData, id: editingId } as TicketBooth);
-        else onAddBooth(boothData as TicketBooth);
+        setErrors(new Set());
+        setFormError(null);
+
+        const cleanBoothData = {
+            ...boothData,
+            name: boothData.name?.trim() || '',
+            email: boothData.email?.trim() || '',
+            phone: boothData.phone?.trim() || '',
+            address_number: boothData.address_number?.trim() || '',
+        };
+
+        if (editingId) onUpdateBooth({ ...cleanBoothData, id: editingId } as TicketBooth);
+        else onAddBooth(cleanBoothData as TicketBooth);
     }
     
     setIsModalOpen(false);
@@ -308,7 +348,12 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                   </h3>
                   <button onClick={() => setIsModalOpen(false)} className="text-slate-400 dark:text-zinc-500 hover:rotate-90 transition-transform"><X size={32} /></button>
               </div>
-              <form onSubmit={handleSubmit} className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950 transition-colors">
+              <form noValidate onSubmit={handleSubmit} className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950 transition-colors">
+                {formError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {formError}
+                  </div>
+                )}
                 {activeTab === 'COMPANIES' ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     {/* Logo da Empresa */}
@@ -459,7 +504,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                         <input className={inputClass('name')} value={boothData.name || ''} onChange={e => setBoothData({...boothData, name: e.target.value})} />
                     </div>
                     <div className="col-span-full">
-                        <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Empresa Vinculada</label>
+                        <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Empresa Vinculada {companies.length > 0 ? '*' : ''}</label>
                         <select className={inputClass('company_id')} value={boothData.company_id || ''} onChange={e => setBoothData({...boothData, company_id: e.target.value})}>
                             <option value="">Selecione uma Empresa</option>
                             {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>)}

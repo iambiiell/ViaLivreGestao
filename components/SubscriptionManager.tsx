@@ -33,6 +33,7 @@ import { db } from '../services/database';
 import { MockNotificationService } from '../services/MockNotificationService';
 import { formatDate } from '../utils/dateFormatter';
 import { toNum } from '../utils/number';
+import { collectMissingFields, isBlank, isPositiveNumber } from '../utils/validation';
 
 interface SubscriptionManagerProps {
   currentUser: User | null;
@@ -60,6 +61,19 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
   const [editingKey, setEditingKey] = useState<ActivationKey | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
+  const [editErrors, setEditErrors] = useState<Set<string>>(new Set());
+  const [editFormError, setEditFormError] = useState<string | null>(null);
+
+  const clearEditError = (field: string) => {
+    if (editErrors.has(field)) {
+      setEditErrors(prev => {
+        const next = new Set(prev);
+        next.delete(field);
+        return next;
+      });
+    }
+    if (editFormError) setEditFormError(null);
+  };
 
   const [deleteModalKey, setDeleteModalKey] = useState<ActivationKey | null>(null);
   const [deleteWithProfile, setDeleteWithProfile] = useState<boolean>(true);
@@ -214,12 +228,25 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
   };
 
   const generateKey = async () => {
+    const durationValue = customDurationType === 'MONTHS' ? customMonths : customDays;
+    const numericPrice = toNum(customPrice);
+    const { invalidFields, missingLabels } = collectMissingFields([
+      { key: 'plan_type', label: 'Plano', valid: !isBlank(selectedPlan) },
+      { key: 'duration', label: customDurationType === 'MONTHS' ? 'Duração em Meses (> 0)' : 'Duração em Dias (> 0)', valid: isPositiveNumber(durationValue) },
+      { key: 'price', label: 'Valor (R$ >= 0)', valid: Number.isFinite(numericPrice) && numericPrice >= 0 }
+    ]);
+
+    if (invalidFields.size > 0) {
+      addToast(`Corrija os campos obrigatórios: ${missingLabels.join(', ')}.`, 'error');
+      return;
+    }
+
     setIsGenerating(true);
     try {
       const newKey: Partial<ActivationKey> = {
         key_code: `VL-${Math.random().toString(36).substring(2, 10).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
         plan_type: selectedPlan,
-        price: customPrice,
+        price: numericPrice,
         duration_months: customDurationType === 'MONTHS' ? customMonths : 0,
         duration_type: customDurationType,
         duration_days: customDurationType === 'DAYS' ? customDays : undefined,
@@ -247,9 +274,34 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
 
   const handleUpdateKey = async () => {
     if (!editingKey) return;
+    const durationType = editingKey.duration_type || 'MONTHS';
+    const durationVal = durationType === 'MONTHS' ? editingKey.duration_months : editingKey.duration_days;
+    const numericPrice = toNum(editingKey.price);
+
+    const { invalidFields, missingLabels } = collectMissingFields([
+      { key: 'key_code', label: 'Código da Chave', valid: !isBlank(editingKey.key_code) },
+      { key: 'plan_type', label: 'Plano', valid: !isBlank(editingKey.plan_type) },
+      { key: 'duration', label: durationType === 'MONTHS' ? 'Duração em Meses (> 0)' : 'Duração em Dias (> 0)', valid: isPositiveNumber(durationVal) },
+      { key: 'price', label: 'Valor (R$ >= 0)', valid: Number.isFinite(numericPrice) && numericPrice >= 0 }
+    ]);
+
+    if (invalidFields.size > 0) {
+      setEditErrors(invalidFields);
+      const msg = `Preencha corretamente os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setEditFormError(msg);
+      addToast(msg, 'error');
+      return;
+    }
+
+    setEditErrors(new Set());
+    setEditFormError(null);
     setIsUpdating(true);
     try {
-      await db.update('activation_keys', editingKey);
+      await db.update('activation_keys', {
+        ...editingKey,
+        key_code: editingKey.key_code.trim().toUpperCase(),
+        price: numericPrice
+      });
       addToast('Chave atualizada com sucesso!', 'success');
       setEditingKey(null);
       fetchData();
@@ -719,7 +771,11 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                             {copiedKey === key.key_code ? <Check size={18} className="text-emerald-500" /> : <Copy size={18} />}
                           </button>
                           <button 
-                            onClick={() => setEditingKey(key)}
+                            onClick={() => {
+                              setEditErrors(new Set());
+                              setEditFormError(null);
+                              setEditingKey(key);
+                            }}
                             className="p-2 text-slate-400 hover:text-blue-600 transition-colors"
                             title="Editar Chave"
                           >
@@ -854,22 +910,29 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
               </div>
 
               <div className="p-8 space-y-6">
+                {editFormError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {editFormError}
+                  </div>
+                )}
                 <div className="space-y-2">
-                  <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Código da Chave</label>
+                  <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Código da Chave *</label>
                   <input 
                     type="text"
                     value={editingKey.key_code}
-                    onChange={e => setEditingKey({...editingKey, key_code: e.target.value.toUpperCase()})}
-                    className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 border-none rounded-2xl font-mono font-bold outline-none focus:ring-2 ring-blue-400 transition-all"
+                    onChange={e => { clearEditError('key_code'); setEditingKey({...editingKey, key_code: e.target.value.toUpperCase()}); }}
+                    className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-mono font-bold outline-none focus:ring-2 ring-blue-400 transition-all border-2 ${editErrors.has('key_code') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                   />
                 </div>
 
                 <div className="grid grid-cols-3 gap-4">
                   <div className="space-y-2">
-                    <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Plano</label>
+                    <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Plano *</label>
                     <select 
                       value={editingKey.plan_type}
                       onChange={e => {
+                        clearEditError('plan_type');
+                        clearEditError('duration');
                         const type = e.target.value as ActivationKey['plan_type'];
                         const plan = PLANS.find(p => p.type === type);
                         setEditingKey({
@@ -881,7 +944,7 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                           duration_days: type === 'TRIAL' ? 7 : undefined
                         });
                       }}
-                      className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 border-none rounded-2xl font-bold outline-none focus:ring-2 ring-blue-400 transition-all appearance-none"
+                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-bold outline-none focus:ring-2 ring-blue-400 transition-all appearance-none border-2 ${editErrors.has('plan_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                     >
                       {PLANS.map(p => (
                         <option key={p.type} value={p.type}>{p.label}</option>
@@ -893,6 +956,7 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                     <select 
                       value={editingKey.duration_type || 'MONTHS'}
                       onChange={e => {
+                        clearEditError('duration');
                         const type = e.target.value as 'MONTHS' | 'DAYS';
                         setEditingKey({
                           ...editingKey, 
@@ -908,12 +972,13 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                   </div>
                   <div className="space-y-2">
                     <label className="text-[10px] font-black uppercase text-slate-400 ml-2">
-                      {(editingKey.duration_type || 'MONTHS') === 'MONTHS' ? 'Duração (Meses)' : 'Duração (Dias)'}
+                      {(editingKey.duration_type || 'MONTHS') === 'MONTHS' ? 'Duração (Meses) *' : 'Duração (Dias) *'}
                     </label>
                     <input 
                       type="number"
                       value={(editingKey.duration_type || 'MONTHS') === 'MONTHS' ? (editingKey.duration_months || 0) : (editingKey.duration_days || 0)}
                       onChange={e => {
+                        clearEditError('duration');
                         const val = parseInt(e.target.value) || 0;
                         if ((editingKey.duration_type || 'MONTHS') === 'MONTHS') {
                           setEditingKey({...editingKey, duration_months: val, duration_days: undefined});
@@ -921,18 +986,18 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                           setEditingKey({...editingKey, duration_days: val, duration_months: 0});
                         }
                       }}
-                      className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 border-none rounded-2xl font-bold outline-none focus:ring-2 ring-blue-400 transition-all"
+                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-bold outline-none focus:ring-2 ring-blue-400 transition-all border-2 ${editErrors.has('duration') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                     />
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Valor (R$)</label>
+                  <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Valor (R$) *</label>
                   <input 
                     type="text"
                     value={toNum(editingKey.price).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                    onChange={e => handlePriceChange(e, (val) => setEditingKey({...editingKey, price: val}))}
-                    className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 border-none rounded-2xl font-bold text-right outline-none focus:ring-2 ring-blue-400 transition-all"
+                    onChange={e => { clearEditError('price'); handlePriceChange(e, (val) => setEditingKey({...editingKey, price: val})); }}
+                    className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-bold text-right outline-none focus:ring-2 ring-blue-400 transition-all border-2 ${editErrors.has('price') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                   />
                 </div>
 

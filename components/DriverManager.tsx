@@ -2,11 +2,12 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { User, City, UserRole, RoleConfig, Company, UserFine, Trip, Vehicle } from '../types';
 import { UserCircle, Pencil, Plus, X, Save, Trash2, Search, Timer, Eye, EyeOff, MapPin, Calendar, Heart, Camera, CreditCard, Loader2, Upload, Clock, Briefcase, Hash, QrCode, Phone, Droplet, UserCheck, RefreshCw, Mail, AlertTriangle, User as UserIcon, BusFront } from 'lucide-react';
-import { phoneMask, cpfMask, cepMask } from '../utils/masks';
+import { phoneMask, cpfMask, cepMask, validateCPF } from '../utils/masks';
 import { fetchAddress } from '../services/cep';
 import { VIEW_LABELS } from '../constants';
 import { generateUUID, db } from '../services/database';
 import { formatFixed } from '../utils/number';
+import { collectMissingFields, isBlank, isValidEmail } from '../utils/validation';
 
 interface DriverManagerProps {
   drivers: User[];
@@ -25,6 +26,7 @@ interface DriverManagerProps {
   trips?: Trip[];
   vehicles?: Vehicle[];
   onAddFine?: (fine: UserFine) => void;
+  addToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 const SHIFTS = ['6x1', '5x1', '5x2', '12x36'];
@@ -150,7 +152,7 @@ const IDCard: React.FC<{ user: User; companies: Company[]; onClose: () => void }
     );
 };
 
-const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = [], companies = [], currentUser, roleConfigs = [], registrationPattern, registrationTemplate, onAddDriver, onUpdateDriver, onDeleteDriver, initialUserData, onClearInitialData, userFines = [], trips = [], vehicles = [], onAddFine }) => {
+const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = [], companies = [], currentUser, roleConfigs = [], registrationPattern, registrationTemplate, onAddDriver, onUpdateDriver, onDeleteDriver, initialUserData, onClearInitialData, userFines = [], trips = [], vehicles = [], onAddFine, addToast }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -159,8 +161,14 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
   const [isLoadingCep, setIsLoadingCep] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [validationAttempted, setValidationAttempted] = useState(false);
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
   const [selectedForID, setSelectedForID] = useState<User | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const notify = (msg: string, type: 'success' | 'error' | 'warning' | 'info' = 'error') => {
+    if (addToast) addToast(msg, type);
+  };
 
   const [isFineModalOpen, setIsFineModalOpen] = useState(false);
   const [fineFormData, setFineFormData] = useState<Partial<UserFine>>({
@@ -194,14 +202,18 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
   };
 
   const handleSaveFine = () => {
-    if (!fineFormData.infraction_notice || !fineFormData.date_time) {
-        alert("Preencha os campos obrigatórios da multa.");
+    if (isBlank(fineFormData.date_time) || isBlank(fineFormData.infraction_notice)) {
+        const msg = "Preencha os campos obrigatórios da multa (Data/Hora e Auto de Infração).";
+        setFormError(msg);
+        notify(msg, "error");
         return;
     }
+    setFormError(null);
     if (onAddFine && editingId) {
         onAddFine({
             due_date: new Date().toISOString().split('T')[0], // Default due date
             ...fineFormData,
+            infraction_notice: fineFormData.infraction_notice?.trim(),
             id: generateUUID(),
             user_id: editingId,
             created_at: new Date().toISOString()
@@ -277,7 +289,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
 
   const handleFile = (file: File) => {
     if (!file.type.startsWith('image/')) {
-        alert("Por favor, selecione apenas arquivos de imagem.");
+        notify("Por favor, selecione apenas arquivos de imagem.", "warning");
         return;
     }
     const reader = new FileReader();
@@ -306,6 +318,9 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
     setEditingOccurrenceId(null);
     setNewOccurrence({ type: 'FALTA', date: new Date().toISOString().split('T')[0], description: '', hours_lost: '00:00', is_justified: false });
     setValidationAttempted(false);
+    setErrors(new Set());
+    setFormError(null);
+    setActiveTab('BASIC');
     setIsModalOpen(true);
   };
 
@@ -320,6 +335,9 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
     setEditingOccurrenceId(null);
     setNewOccurrence({ type: 'FALTA', date: new Date().toISOString().split('T')[0], description: '', hours_lost: '00:00', is_justified: false });
     setValidationAttempted(false);
+    setErrors(new Set());
+    setFormError(null);
+    setActiveTab('BASIC');
     setIsModalOpen(true);
   };
 
@@ -350,13 +368,44 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
     setValidationAttempted(true);
 
     const isDriverRole = formData.job_title === 'Motorista Urbano' || formData.job_title === 'Motorista Rodoviário';
-    
-    if (isDriverRole) {
-      if (!formData.license_type || !formData.license_validity) {
-        alert("Para motoristas, os campos Tipo CNH e Validade CNH são obrigatórios.");
-        return;
-      }
+    const rules = [
+      { key: 'full_name', label: 'Nome Completo', value: formData.full_name },
+      { key: 'cpf', label: 'CPF válido', value: formData.cpf, validator: (v: unknown) => typeof v === 'string' && !isBlank(v) && validateCPF(v) },
+      { key: 'job_title', label: 'Cargo', value: formData.job_title },
+      ...(companies.length > 0 ? [{ key: 'company_id', label: 'Empresa Atuante', value: formData.company_id }] : []),
+      ...(cities.length > 0 ? [{ key: 'work_municipality_id', label: 'Cidade de Atuação', value: formData.work_municipality_id }] : []),
+      { key: 'email', label: 'E-mail Corporativo válido', value: formData.email, validator: isValidEmail },
+      { key: 'phone', label: 'Telefone Pessoal', value: formData.phone },
+      ...(isDriverRole ? [
+        { key: 'license_type', label: 'Categoria CNH', value: formData.license_type },
+        { key: 'license_validity', label: 'Validade CNH', value: formData.license_validity }
+      ] : [])
+    ];
+
+    const { missingKeys, missingLabels } = collectMissingFields(rules);
+
+    const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
+    if (isBlank(formData.daily_hours_target) || !timeRegex.test(String(formData.daily_hours_target))) {
+      missingKeys.add('daily_hours_target');
+      missingLabels.push('Carga Horária Diária Meta (HH:MM)');
     }
+
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const hasBasicMissing = ['full_name', 'cpf', 'job_title', 'company_id', 'work_municipality_id', 'email', 'phone', 'license_type', 'license_validity'].some(k => missingKeys.has(k));
+      if (hasBasicMissing && activeTab !== 'BASIC') {
+        setActiveTab('BASIC');
+      } else if (missingKeys.has('daily_hours_target') && !hasBasicMissing && activeTab !== 'SHIFT') {
+        setActiveTab('SHIFT');
+      }
+      const msg = `Preencha os campos obrigatórios (*): ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      notify(msg, "error");
+      return;
+    }
+
+    setErrors(new Set());
+    setFormError(null);
 
     const selectedRole = roleConfigs.find(r => r.name === formData.job_title);
     let role: UserRole = selectedRole?.base_role || 'DRIVER';
@@ -375,19 +424,13 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
 
     const payload = { 
       ...formData, 
+      full_name: formData.full_name?.trim(),
+      email: formData.email?.trim(),
+      phone: formData.phone?.trim(),
       role, 
       occurrences,
       system_id: currentUser?.system_id || formData.system_id || db.getSystemId() || '44d472ca-9311-45e1-9297-c442e016e1a6'
     } as User;
-    
-    // daily_hours_target validation
-    if (payload.daily_hours_target) {
-        const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
-        if (!timeRegex.test(payload.daily_hours_target)) {
-            alert("Formato de Carga Horária Diária Meta inválido. Use HH:MM.");
-            return;
-        }
-    }
     
     if (editingId) onUpdateDriver({ ...payload, id: editingId });
     else onAddDriver({ ...payload, id: generateUUID() });
@@ -396,13 +439,9 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
   };
 
   const inputClass = (field: string) => {
-    const isDriverRole = formData.job_title === 'Motorista Urbano' || formData.job_title === 'Motorista Rodoviário';
-    const isRequiredDriverField = isDriverRole && (field === 'license_type' || field === 'license_validity');
-    const value = formData[field as keyof User];
-    const isMissing = !value || (typeof value === 'string' && value.trim() === '');
-
+    const hasError = validationAttempted && errors.has(field);
     return `w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl font-bold dark:text-zinc-100 outline-none transition-all border-2 ${
-      validationAttempted && isMissing && isRequiredDriverField ? 'border-red-500 animate-shake' : 'border-slate-50 dark:border-zinc-800 focus:border-yellow-400'
+      hasError ? 'border-red-500 animate-shake' : 'border-slate-50 dark:border-zinc-800 focus:border-yellow-400'
     }`;
   };
 
@@ -538,16 +577,22 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
             </div>
             
             <div className="p-8 space-y-8 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950 transition-colors">
+                {formError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-900/20 border-2 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-black uppercase flex items-center gap-3">
+                    <AlertTriangle size={18} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
                 {activeTab === 'BASIC' && (
                 <div className="animate-in fade-in slide-in-from-bottom-4 duration-300">
                   <h4 className="text-[10px] font-black text-yellow-600 uppercase tracking-widest mb-4 flex items-center gap-2"><UserCircle size={16}/> Dados Básicos & Documentação</h4>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                       <div className="md:col-span-2">
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Nome Completo</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Nome Completo *</label>
                           <input className={inputClass('full_name')} value={formData.full_name || ''} onChange={e => setFormData({...formData, full_name: e.target.value})} placeholder="Ex: Ana Souza" />
                       </div>
                       <div className="row-span-3">
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Foto de Perfil</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Foto de Perfil</label>
                           <div 
                             onDragOver={handleDragOver}
                             onDragLeave={() => setIsDragging(false)}
@@ -581,7 +626,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                           </div>
                       </div>
                       <div>
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">CPF</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">CPF *</label>
                           <input 
                             className={inputClass('cpf')} 
                             value={formData.cpf || ''} 
@@ -595,7 +640,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                           />
                       </div>
                       <div>
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Cargo</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Cargo *</label>
                           <div className="relative group">
                             <Briefcase className="absolute left-4 top-4 text-slate-400 group-focus-within:text-yellow-500 transition-colors" size={18} />
                             <select 
@@ -680,7 +725,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                           <input type="date" className={inputClass('resignation_date')} value={formData.resignation_date || ''} onChange={e => setFormData({...formData, resignation_date: e.target.value})} />
                       </div>
                       <div>
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Empresa Atuante</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Empresa Atuante *</label>
                           <select 
                             className={inputClass('company_id')} 
                             value={formData.company_id || ''} 
@@ -700,7 +745,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                           </select>
                       </div>
                       <div>
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Cidade de Atuação</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Cidade de Atuação *</label>
                           <select 
                             className={inputClass('work_municipality_id')} 
                             value={formData.work_municipality_id || ''} 
@@ -713,14 +758,14 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                           </select>
                       </div>
                       <div>
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">E-mail Corporativo</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">E-mail Corporativo *</label>
                           <div className="relative">
                             <Mail className="absolute left-4 top-4 text-slate-400" size={18} />
                             <input className={`${inputClass('email')} pl-12`} value={formData.email || ''} onChange={e => setFormData({...formData, email: e.target.value})} placeholder="email@empresa.com" />
                           </div>
                       </div>
                       <div>
-                          <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Telefone Pessoal</label>
+                          <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Telefone Pessoal *</label>
                           <div className="relative">
                             <Phone className="absolute left-4 top-4 text-slate-400" size={18} />
                             <input className={`${inputClass('phone')} pl-12`} value={formData.phone || ''} onChange={e => setFormData({...formData, phone: phoneMask(e.target.value)})} placeholder="(00) 0 0000-0000" />
@@ -908,7 +953,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                                 </div>
 
                                 <div className="col-span-1 md:col-span-3 pt-4 border-t border-slate-200 dark:border-zinc-800">
-                                    <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Carga Horária Diária Meta</label>
+                                    <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Carga Horária Diária Meta *</label>
                                     <input type="time" className={inputClass('daily_hours_target')} value={formData.daily_hours_target || ''} onChange={e => setFormData({...formData, daily_hours_target: e.target.value})} />
                                 </div>
                             </div>
@@ -925,7 +970,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                       <div>
-                        <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Tipo</label>
+                        <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Tipo *</label>
                         <select 
                           className="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 border-slate-100 dark:border-zinc-700 focus:border-yellow-400"
                           value={newOccurrence.type}
@@ -940,7 +985,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Data</label>
+                        <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Data *</label>
                         <input 
                           type="date" 
                           className="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 border-slate-100 dark:border-zinc-700 focus:border-yellow-400"
@@ -949,7 +994,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                         />
                       </div>
                       <div className="md:col-span-2">
-                        <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Descrição / Motivo</label>
+                        <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Descrição / Motivo *</label>
                         <input 
                           type="text" 
                           className="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 border-slate-100 dark:border-zinc-700 focus:border-yellow-400"
@@ -995,11 +1040,17 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                         )}
                         <button 
                           onClick={() => {
-                            if (!newOccurrence.description) return alert("Preencha a descrição.");
+                            if (isBlank(newOccurrence.date) || isBlank(newOccurrence.description)) {
+                              const msg = "Preencha a data e a descrição da ocorrência.";
+                              setFormError(msg);
+                              notify(msg, "error");
+                              return;
+                            }
+                            setFormError(null);
                             if (editingOccurrenceId) {
-                              setOccurrences(occurrences.map(o => o.id === editingOccurrenceId ? { ...o, ...newOccurrence } : o));
+                              setOccurrences(occurrences.map(o => o.id === editingOccurrenceId ? { ...o, ...newOccurrence, description: newOccurrence.description.trim() } : o));
                             } else {
-                              setOccurrences([...occurrences, { ...newOccurrence, id: Date.now().toString() }]);
+                              setOccurrences([...occurrences, { ...newOccurrence, description: newOccurrence.description.trim(), id: Date.now().toString() }]);
                             }
                             setNewOccurrence({ type: 'FALTA', date: new Date().toISOString().split('T')[0], description: '', hours_lost: '00:00', is_justified: false });
                             setEditingOccurrenceId(null);

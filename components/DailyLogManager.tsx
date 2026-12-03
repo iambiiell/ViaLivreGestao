@@ -4,6 +4,7 @@ import { Trip, BusRoute, TicketSale, PassengerDetails, Company, City, RoleConfig
 import { Bus, CheckCircle2, AlertTriangle, Fuel, Gauge, FileText, DollarSign, Droplets, Lightbulb, Disc, Sparkles, Save, Loader2, Plus, UserPlus, X, Briefcase, Hash, MapPin, Building2, Info, UserCheck, Users, PlayCircle, Clock, Zap, Armchair, Send, Printer, Layout, ArrowRight } from 'lucide-react';
 import { useTicketSales } from '../hooks/useTicketSales';
 import { formatFixed } from '../utils/number';
+import { collectMissingFields } from '../utils/validation';
 
 interface DailyLogManagerProps {
   currentUser: User | null;
@@ -49,6 +50,18 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState(currentUser?.id || '');
   const [selectedFiscalId, setSelectedFiscalId] = useState('');
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const clearError = (field: string) => {
+    setErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setFormError(null);
+  };
 
   // Operation View State
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
@@ -218,11 +231,26 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
   }, [selectedVehicleId, activeTab, vehicles]);
 
   const handleDepartureSubmit = async () => {
-    if (!selectedDriverId || selectedDriverId === '') return addToast("Selecione um motorista.", "error");
-    if (!selectedVehicleId || selectedVehicleId === '') return addToast("Selecione um veículo.", "error");
-    if (!selectedFiscalId || selectedFiscalId === '') return addToast("Selecione o fiscal de pátio.", "error");
-    if (isVehicleConfirmed === false && !rejectionReason) return addToast("Informe o motivo da divergência do veículo.", "warning");
-    if (odometerStart === '' || odometerStart < 0) return addToast("Informe o KM inicial válido.", "warning");
+    const rules: any[] = [
+      { key: 'driver_id', label: 'Motorista', value: selectedDriverId },
+      { key: 'vehicle_id', label: 'Veículo', value: selectedVehicleId },
+      { key: 'fiscal_id', label: 'Fiscal de Pátio', value: selectedFiscalId },
+      { key: 'vehicle_confirmed', label: 'Confirmação de Veículo', value: isVehicleConfirmed === null ? '' : String(isVehicleConfirmed) },
+      { key: 'odometer_start', label: 'KM Inicial válido', value: odometerStart, validator: (v: unknown) => v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0 }
+    ];
+    if (isVehicleConfirmed === false) {
+      rules.push({ key: 'rejection_reason', label: 'Motivo da Divergência', value: rejectionReason });
+    }
+    const { missingKeys, missingLabels } = collectMissingFields(rules);
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
+      return;
+    }
+    setErrors(new Set());
+    setFormError(null);
 
     setIsLoading(true);
     try {
@@ -294,14 +322,27 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
   };
 
   const handleArrivalSubmit = async () => {
-    if (!selectedDriverId || selectedDriverId === '') return addToast("Selecione um motorista.", "error");
-    if (!selectedVehicleId || selectedVehicleId === '') return addToast("Selecione um veículo.", "error");
-    if (odometerEnd === '' || odometerEnd < 0) return addToast("Informe o KM final válido.", "warning");
-    
-    if (odometerStart !== '' && Number(odometerEnd) < Number(odometerStart)) {
-        return addToast("KM Final não pode ser menor que o KM Inicial.", "error");
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'driver_id', label: 'Motorista', value: selectedDriverId },
+      { key: 'vehicle_id', label: 'Veículo', value: selectedVehicleId },
+      { key: 'odometer_end', label: 'KM Final válido', value: odometerEnd, validator: (v: unknown) => v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0 }
+    ]);
+
+    if (odometerStart !== '' && odometerEnd !== '' && Number(odometerEnd) < Number(odometerStart)) {
+      missingKeys.add('odometer_end');
+      missingLabels.push('KM Final (não pode ser menor que KM Inicial)');
     }
 
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
+      return;
+    }
+
+    setErrors(new Set());
+    setFormError(null);
     setIsLoading(true);
     try {
       const payload: any = {
@@ -372,15 +413,21 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
         </div>
 
         <div className="bg-white dark:bg-zinc-900 p-6 md:p-8 rounded-[2.5rem] shadow-xl border-2 border-slate-100 dark:border-zinc-800">
+            {formError && (
+              <div className="mb-6 bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                <AlertTriangle size={18} className="shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Motorista</label>
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Motorista *</label>
                     <div className="relative">
                         <FileText className="absolute left-4 top-4 text-slate-400" size={20}/>
                         <select 
                             value={selectedDriverId || ''} 
-                            onChange={e => setSelectedDriverId(e.target.value)}
-                            className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none"
+                            onChange={e => { clearError('driver_id'); setSelectedDriverId(e.target.value); }}
+                            className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none ${errors.has('driver_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                         >
                             <option value="">Selecione o Colaborador...</option>
                             {drivers.filter(d => d.role === 'DRIVER' || d.role === 'CONDUCTOR' || d.job_title?.includes('Motorista') || d.job_title?.includes('Cobrador')).map(d => (
@@ -391,13 +438,13 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                 </div>
 
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo</label>
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo *</label>
                     <div className="relative">
                         <Bus className="absolute left-4 top-4 text-slate-400" size={20}/>
                         <select 
                             value={selectedVehicleId || ''} 
-                            onChange={e => setSelectedVehicleId(e.target.value)}
-                            className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none"
+                            onChange={e => { clearError('vehicle_id'); setSelectedVehicleId(e.target.value); }}
+                            className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                         >
                             <option value="">Selecione o Veículo...</option>
                             {vehicles.map(v => (
@@ -408,13 +455,13 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                 </div>
 
                 <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Fiscal de Pátio</label>
+                    <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Fiscal de Pátio *</label>
                     <div className="relative">
                         <UserCheck className="absolute left-4 top-4 text-slate-400" size={20}/>
                         <select 
                             value={selectedFiscalId || ''} 
-                            onChange={e => setSelectedFiscalId(e.target.value)}
-                            className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none"
+                            onChange={e => { clearError('fiscal_id'); setSelectedFiscalId(e.target.value); }}
+                            className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none ${errors.has('fiscal_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                         >
                             <option value="">Selecione o Fiscal...</option>
                             {drivers.filter(d => d.role === 'FISCAL' || d.job_title?.includes('Fiscal')).map(d => (
@@ -632,19 +679,19 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                 </div>
             ) : activeTab === 'departure' ? (
                 <div className="space-y-6 animate-in slide-in-from-left-4 duration-300">
-                    <div className="bg-slate-50 dark:bg-zinc-950 p-6 rounded-3xl border-2 border-dashed border-slate-200 dark:border-zinc-800 mb-6">
-                        <h4 className="text-[10px] font-black text-slate-400 uppercase mb-4 text-center tracking-widest">Confirmação de Veículo</h4>
+                    <div className={`bg-slate-50 dark:bg-zinc-950 p-6 rounded-3xl border-2 border-dashed mb-6 ${errors.has('vehicle_confirmed') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-800'}`}>
+                        <h4 className="text-[10px] font-black text-slate-400 uppercase mb-4 text-center tracking-widest">Confirmação de Veículo *</h4>
                         <div className="flex flex-col items-center gap-4">
                             <p className="text-xs font-bold text-slate-600 dark:text-zinc-300">Você confirma a saída com o veículo selecionado acima?</p>
                             <div className="flex gap-4">
                                 <button 
-                                  onClick={() => setIsVehicleConfirmed(true)}
+                                  onClick={() => { clearError('vehicle_confirmed'); clearError('rejection_reason'); setIsVehicleConfirmed(true); }}
                                   className={`px-8 py-3 rounded-xl font-black uppercase text-[10px] transition-all ${isVehicleConfirmed === true ? 'bg-emerald-500 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
                                 >
                                   Sim, Confirmar
                                 </button>
                                 <button 
-                                  onClick={() => setIsVehicleConfirmed(false)}
+                                  onClick={() => { clearError('vehicle_confirmed'); setIsVehicleConfirmed(false); }}
                                   className={`px-8 py-3 rounded-xl font-black uppercase text-[10px] transition-all ${isVehicleConfirmed === false ? 'bg-red-500 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
                                 >
                                   Não, Divergência
@@ -652,11 +699,11 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                             </div>
                             {isVehicleConfirmed === false && (
                                 <div className="w-full mt-4 animate-in zoom-in duration-300">
-                                    <label className="block text-[10px] font-black text-red-500 uppercase mb-2 ml-2">Motivo da Divergência / Ocorrência</label>
+                                    <label className="block text-[10px] font-black text-red-500 uppercase mb-2 ml-2">Motivo da Divergência / Ocorrência *</label>
                                     <textarea 
-                                      value={rejectionReason || ''}
-                                      onChange={e => setRejectionReason(e.target.value)}
-                                      className="w-full p-4 bg-white dark:bg-zinc-900 border-2 border-red-200 rounded-2xl font-bold outline-none focus:border-red-500 transition-all dark:text-white resize-none h-24"
+                                      value={rejectionReason || ''} 
+                                      onChange={e => { clearError('rejection_reason'); setRejectionReason(e.target.value); }}
+                                      className={`w-full p-4 bg-white dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none focus:border-red-500 transition-all dark:text-white resize-none h-24 ${errors.has('rejection_reason') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-red-200'}`}
                                       placeholder="Descreva o motivo da troca ou problema..."
                                     />
                                     <p className="text-[8px] text-red-400 mt-2 italic font-bold uppercase tracking-widest">* O despachante será notificado automaticamente para liberação de novo veículo.</p>
@@ -674,14 +721,14 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div>
-                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">KM Inicial</label>
+                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">KM Inicial *</label>
                             <div className="relative">
                                 <Gauge className="absolute left-4 top-4 text-slate-400" size={20}/>
                                 <input 
                                     type="number" 
-                                    value={odometerStart || ''} 
-                                    onChange={e => setOdometerStart(e.target.value === '' ? '' : Number(e.target.value))}
-                                    className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-bold outline-none focus:border-yellow-400 transition-all dark:text-white"
+                                    value={odometerStart ?? ''} 
+                                    onChange={e => { clearError('odometer_start'); setOdometerStart(e.target.value === '' ? '' : Number(e.target.value)); }}
+                                    className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold outline-none focus:border-yellow-400 transition-all dark:text-white ${errors.has('odometer_start') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                                     placeholder="000000"
                                 />
                             </div>
@@ -784,19 +831,19 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div>
-                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">KM Final</label>
+                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">KM Final *</label>
                             <div className="relative">
                                 <Gauge className="absolute left-4 top-4 text-slate-400" size={20}/>
                                 <input 
                                     type="number" 
-                                    value={odometerEnd || ''} 
-                                    onChange={e => setOdometerEnd(e.target.value === '' ? '' : Number(e.target.value))}
+                                    value={odometerEnd ?? ''} 
+                                    onChange={e => { clearError('odometer_end'); setOdometerEnd(e.target.value === '' ? '' : Number(e.target.value)); }}
                                     onBlur={() => {
                                         if (odometerStart !== '' && odometerEnd !== '' && Number(odometerEnd) < Number(odometerStart)) {
                                             addToast(`Atenção: KM Final (${odometerEnd}) menor que Inicial (${odometerStart})`, "warning");
                                         }
                                     }}
-                                    className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold outline-none transition-all dark:text-white ${odometerStart !== '' && odometerEnd !== '' && Number(odometerEnd) < Number(odometerStart) ? 'border-red-500 animate-shake' : 'border-slate-200 dark:border-zinc-700 focus:border-yellow-400'}`}
+                                    className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold outline-none transition-all dark:text-white ${(errors.has('odometer_end') || (odometerStart !== '' && odometerEnd !== '' && Number(odometerEnd) < Number(odometerStart))) ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700 focus:border-yellow-400'}`}
                                     placeholder="000000"
                                 />
                                 {odometerStart !== '' && (

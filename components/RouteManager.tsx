@@ -9,6 +9,7 @@ import TimetableExportModal, { TimeLegendEntry } from './TimetableExportModal';
 import BatchTimetableExportModal from './BatchTimetableExportModal';
 import LegendSymbolSelectorModal, { OperationDayKey } from './LegendSymbolSelectorModal';
 import { toNum, formatFixed } from '../utils/number';
+import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -79,6 +80,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ModalTab>('geral');
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedAutuanteFilter, setSelectedAutuanteFilter] = useState<string>('');
   const [panelLedColor, setPanelLedColor] = useState<string>(() => {
@@ -826,7 +829,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const originInput = document.getElementById('sec-origin') as HTMLInputElement;
     const destInput = document.getElementById('sec-dest') as HTMLInputElement;
     
-    const name = nameInput?.value.toUpperCase();
+    const name = nameInput?.value.trim().toUpperCase();
     if (!name) {
         addToast("Informe o nome da seção", "warning");
         return;
@@ -834,8 +837,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     
     const newSection: RouteSection = {
         name,
-        origin: originInput?.value.toUpperCase() || formData.origin || '',
-        destination: destInput?.value.toUpperCase() || formData.destination || '',
+        origin: originInput?.value.trim().toUpperCase() || formData.origin?.trim() || '',
+        destination: destInput?.value.trim().toUpperCase() || formData.destination?.trim() || '',
         price: toNum(formData.price)
     };
     
@@ -863,6 +866,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   };
 
   const handleOpenModal = (route?: BusRoute, defaultTab: ModalTab = 'geral') => {
+    setErrors(new Set());
+    setFormError(null);
     setSelectedScope('');
     setShowAllScopes(false);
     if (route) {
@@ -1167,21 +1172,52 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     handleRemoveLegendFromSingleTime(dayType, time, direction, section_name);
   };
 
+  const fieldClass = (field: string, defaultBorder = 'border-yellow-400') =>
+    `w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none transition-all ${
+      errors.has(field) ? 'border-red-500 ring-2 ring-red-500/20' : defaultBorder
+    }`;
+
   const handleSave = () => {
-    if (!formData.prefixo_linha || !formData.company_id || !formData.origin || !formData.destination) {
-      addToast("Preencha todos os campos obrigatórios.", "error");
+    const isInterOrRoad = formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL';
+    const result = collectMissingFields([
+      ...(companies.length > 0 ? [
+        { key: 'company_id', label: 'Empresa Operadora', valid: !!formData.company_id },
+        { key: 'empresa_autuante_id', label: 'Empresa Autuante na Rota', valid: !!(formData.empresa_autuante_id || formData.company_id) },
+      ] : []),
+      { key: 'prefixo_linha', label: 'Cód. Linha', valid: !!formData.prefixo_linha?.trim() },
+      { key: 'route_type', label: 'Tipo de Estrada/Serviço', valid: !!formData.route_type?.trim() },
+      { key: 'origin', label: 'Ponto de Origem', valid: !!formData.origin?.trim() },
+      { key: 'destination', label: 'Ponto de Destino', valid: !!formData.destination?.trim() },
+      { key: 'price', label: 'Tarifa Base R$ (maior que R$ 0,00)', valid: isPositiveNumber(formData.price) },
+      ...(isInterOrRoad ? [
+        { key: 'origin_station_id', label: 'Rodoviária de Origem', valid: !!formData.origin_station_id?.trim() },
+        { key: 'origin_station_platform', label: 'Plataforma Origem', valid: !!formData.origin_station_platform?.trim() },
+        { key: 'destination_station_id', label: 'Rodoviária de Destino', valid: !!formData.destination_station_id?.trim() },
+        { key: 'destination_station_platform', label: 'Plataforma Destino', valid: !!formData.destination_station_platform?.trim() },
+      ] : [])
+    ]);
+
+    if (!result.isValid) {
+      setErrors(result.errors);
+      const msg = `Preencha todos os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+      setFormError(msg);
+      setActiveTab('geral');
+      addToast(msg, "error");
       return;
     }
-    if ((formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL') && 
-        (!formData.origin_station_id || !formData.origin_station_platform || !formData.destination_station_id || !formData.destination_station_platform)) {
-      addToast("Os campos de Rodoviária e Plataforma são obrigatórios para rotas rodoviárias/intermunicipais.", "error");
-      return;
-    }
+
+    setErrors(new Set());
+    setFormError(null);
+
     const selectedAutuante = companies.find(c => c.id === (formData.empresa_autuante_id || formData.company_id));
     const autuanteName = selectedAutuante?.nome_fantasia || selectedAutuante?.name || formData.empresa_autuante || '';
     const cleanSections = (formData.sections || []).filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination));
     const route = { 
       ...formData,
+      prefixo_linha: formData.prefixo_linha?.trim() || '',
+      origin: formData.origin?.trim() || '',
+      destination: formData.destination?.trim() || '',
+      estimated_travel_time_text: formData.estimated_travel_time_text?.trim() || '',
       letreiro_cor: panelLedColor,
       display_main_color: panelLedColor,
       letreiro_principal_cor: panelLedColor,
@@ -1628,6 +1664,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             </div>
 
             <div className="p-4 sm:p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950">
+                {formError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {formError}
+                  </div>
+                )}
                 {activeTab === 'geral' && (
                     <div className="space-y-6 animate-in fade-in">
                         {/* primeira linha: Empresa Operadora e Empresa Autuante na Rota */}
@@ -1635,7 +1676,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Empresa Operadora *</label>
                                 <select 
-                                    className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-white outline-none focus:ring-2 ring-yellow-400" 
+                                    className={fieldClass('company_id')} 
                                     value={formData.company_id || ''} 
                                     onChange={e => {
                                         const cId = e.target.value;
@@ -1660,7 +1701,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-tight">Fiscalização / Responsável</span>
                                 </div>
                                 <select 
-                                    className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-white outline-none focus:ring-2 ring-yellow-400" 
+                                    className={fieldClass('empresa_autuante_id')} 
                                     value={formData.empresa_autuante_id || formData.company_id || ''} 
                                     onChange={e => {
                                         const autuanteId = e.target.value;
@@ -1686,12 +1727,12 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Cód. Linha *</label>
-                                <input className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" value={formData.prefixo_linha || ''} onChange={e => setFormData({...formData, prefixo_linha: e.target.value})} placeholder="501" />
+                                <input className={fieldClass('prefixo_linha')} value={formData.prefixo_linha || ''} onChange={e => setFormData({...formData, prefixo_linha: e.target.value})} placeholder="501" />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Tipo de Estrada/Serviço *</label>
                                 <select 
-                                    className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-white" 
+                                    className={fieldClass('route_type')} 
                                     value={formData.route_type || 'URBANO'} 
                                     onChange={e => setFormData({
                                         ...formData, 
@@ -1722,14 +1763,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Ponto de Origem *</label>
-                                <input className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" value={formData.origin || ''} onChange={e => setFormData({...formData, origin: e.target.value})} placeholder="ORIGEM" />
+                                <input className={fieldClass('origin')} value={formData.origin || ''} onChange={e => setFormData({...formData, origin: e.target.value})} placeholder="ORIGEM" />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-yellow-500 uppercase mb-1 ml-2">
                                   Rodoviária de Origem {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
                                 <select 
-                                    className="w-full px-5 py-4 border-2 border-yellow-500 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-white" 
+                                    className={fieldClass('origin_station_id', 'border-yellow-500')} 
                                     value={formData.origin_station_id || ''} 
                                     onChange={e => {
                                         const statId = e.target.value;
@@ -1749,7 +1790,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   Plataforma Origem {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
                                 <select 
-                                    className="w-full px-5 py-4 border-2 border-yellow-500 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-white pb-3" 
+                                    className={`${fieldClass('origin_station_platform', 'border-yellow-500')} pb-3`} 
                                     value={formData.origin_station_platform || ''} 
                                     onChange={e => setFormData({...formData, origin_station_platform: e.target.value})}
                                 >
@@ -1767,14 +1808,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Ponto de Destino *</label>
-                                <input className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" value={formData.destination || ''} onChange={e => setFormData({...formData, destination: e.target.value})} placeholder="DESTINO" />
+                                <input className={fieldClass('destination')} value={formData.destination || ''} onChange={e => setFormData({...formData, destination: e.target.value})} placeholder="DESTINO" />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-yellow-500 uppercase mb-1 ml-2">
                                   Rodoviária de Destino {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
                                 <select 
-                                    className="w-full px-5 py-4 border-2 border-yellow-500 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-white" 
+                                    className={fieldClass('destination_station_id', 'border-yellow-500')} 
                                     value={formData.destination_station_id || ''} 
                                     onChange={e => {
                                         const statId = e.target.value;
@@ -1794,7 +1835,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   Plataforma Destino {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
                                 <select 
-                                    className="w-full px-5 py-4 border-2 border-yellow-500 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-white pb-3" 
+                                    className={`${fieldClass('destination_station_platform', 'border-yellow-500')} pb-3`} 
                                     value={formData.destination_station_platform || ''} 
                                     onChange={e => setFormData({...formData, destination_station_platform: e.target.value})}
                                 >
@@ -1812,7 +1853,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Tarifa Base R$ *</label>
-                                <input type="text" className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100" value={formatCurrencyValue(formData.price)} onChange={e => handleCurrencyChange(e.target.value, 'price')} />
+                                <input type="text" className={fieldClass('price')} value={formatCurrencyValue(formData.price)} onChange={e => handleCurrencyChange(e.target.value, 'price')} />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Pedágio R$</label>

@@ -8,6 +8,7 @@ import { formatDate } from '../utils/dateFormatter';
 import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
 import { VehiclePdfReportModal } from './VehiclePdfReportModal';
 import { toNum } from '../utils/number';
+import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 
 interface VehicleManagerProps {
   vehicles: Vehicle[];
@@ -61,6 +62,8 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [maintenanceCosts, setMaintenanceCosts] = useState<Record<string, number>>({});
   const [maintenanceRecords, setMaintenanceRecords] = useState<MaintenanceRecord[]>([]);
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
 
   const { isOpen: isConfirmOpen, options: confirmOptions, confirm, handleClose: handleConfirmClose } = useConfirmDialog();
 
@@ -194,41 +197,78 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
       return vehicleInspections.length > 0 ? vehicleInspections[0].date : 'Nenhuma';
   };
 
+  const fieldClass = (field: string, extra = 'rounded-xl') =>
+    `w-full px-4 py-3 border-2 ${extra} bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold outline-none transition-all ${
+      errors.has(field) ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'
+    }`;
+
   const handleSaveVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!formData.prefix || !formData.plate || !formData.chassis || !formData.model) {
-        addToast("Preencha todos os campos obrigatórios (*)", "warning");
-        return;
+
+    const capacity = Number(formData.capacity) || 0;
+    const result = collectMissingFields([
+      { key: 'prefix', label: 'Prefixo', valid: !!formData.prefix?.trim() },
+      { key: 'plate', label: 'Placa', valid: !!formData.plate?.trim() },
+      { key: 'model', label: 'Modelo Comercial', valid: !!formData.model?.trim() },
+      ...(companies.length > 0 ? [{ key: 'company_id', label: 'Empresa Operadora', valid: !!formData.company_id }] : []),
+      { key: 'capacity', label: 'Capacidade de Assentos (maior que 0)', valid: isPositiveNumber(capacity) },
+      { key: 'chassis', label: 'Número do Chassi', valid: !!formData.chassis?.trim() },
+      ...(!editingId ? [
+        { key: 'last_inspection', label: 'Data da Inspeção Inicial', valid: !!formData.last_inspection?.trim() },
+        { key: 'inspection_status', label: 'Status da Vistoria Inicial', valid: !!formData.inspection_status?.trim() },
+      ] : [])
+    ]);
+
+    if (!result.isValid) {
+      setErrors(result.errors);
+      const msg = `Preencha todos os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
+      return;
     }
 
+    setErrors(new Set());
+    setFormError(null);
+
+    const cleanPlate = formData.plate.trim().toUpperCase();
     const existingVehicleWithPlate = vehicles.find(v => 
-        v.plate.toUpperCase() === formData.plate.toUpperCase() && v.id !== editingId
+        v.plate.trim().toUpperCase() === cleanPlate && v.id !== editingId
     );
 
     if (existingVehicleWithPlate) {
-        const confirmUpdate = window.confirm(
-            `A placa ${formData.plate} já está cadastrada no veículo #${existingVehicleWithPlate.prefix}. Deseja atualizar o cadastro existente em vez de criar um novo?`
-        );
+        const confirmUpdate = await confirm({
+            title: 'Placa já Cadastrada',
+            message: `A placa ${cleanPlate} já está cadastrada no veículo #${existingVehicleWithPlate.prefix}. Deseja atualizar o cadastro existente em vez de criar um novo?`,
+            confirmText: 'Atualizar Existente',
+            type: 'warning'
+        });
         
         if (confirmUpdate) {
-            onUpdateVehicle({ ...formData, id: existingVehicleWithPlate.id } as Vehicle);
+            onUpdateVehicle({
+              ...formData,
+              prefix: formData.prefix.trim(),
+              plate: cleanPlate,
+              model: formData.model.trim(),
+              chassis: formData.chassis.trim(),
+              id: existingVehicleWithPlate.id
+            } as Vehicle);
             setIsModalOpen(false);
             return;
         } else {
-            addToast(`Veículo com placa ${formData.plate} já existe.`, "error");
+            setErrors(new Set(['plate']));
+            const msg = `Veículo com placa ${cleanPlate} já existe.`;
+            setFormError(msg);
+            addToast(msg, "error");
             return;
         }
     }
 
-    const capacity = Number(formData.capacity) || 0;
-    if (capacity <= 0) {
-        addToast("A capacidade deve ser um número maior que zero.", "warning");
-        return;
-    }
-
     const payload = { 
-      ...formData, 
+      ...formData,
+      prefix: formData.prefix.trim(),
+      plate: cleanPlate,
+      model: formData.model.trim(),
+      chassis: formData.chassis.trim(),
       route_id: formData.route_id || null,
       default_route_id: formData.route_id || null,
       conductor_id: formData.conductor_id || null,
@@ -265,6 +305,8 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
       newPrefix = oldPrefix + " 2";
     }
     
+    setErrors(new Set());
+    setFormError(null);
     setEditingId(null);
     setFormData({
       ...vehicle,
@@ -308,7 +350,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
           </button>
           <button 
               type="button"
-              onClick={() => { setFormData({...initialFormState}); setEditingId(null); setIsModalOpen(true); }} 
+              onClick={() => { setFormData({...initialFormState}); setEditingId(null); setErrors(new Set()); setFormError(null); setIsModalOpen(true); }} 
               className="flex-1 md:flex-none bg-blue-600 text-white px-8 py-4 rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl hover:bg-blue-700 active:scale-95 transition-all flex items-center justify-center gap-2"
           >
               <Plus size={18} /> Novo Ativo
@@ -464,7 +506,9 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                           conductor_id: vehicle.conductor_id || (vehicle as any).default_conductor_id || '',
                           conductor_name: vehicle.conductor_name || (vehicle as any).default_conductor_name || ''
                         }); 
-                        setEditingId(vehicle.id); 
+                        setEditingId(vehicle.id);
+                        setErrors(new Set());
+                        setFormError(null);
                         setIsModalOpen(true); 
                       }} 
                       className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"
@@ -498,7 +542,12 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                 <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32} /></button>
             </div>
             
-            <form onSubmit={handleSaveVehicle} className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950 transition-colors">
+            <form noValidate onSubmit={handleSaveVehicle} className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950 transition-colors">
+                {formError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {formError}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="col-span-full flex justify-between items-center bg-slate-50 dark:bg-zinc-900 p-4 rounded-2xl border-2 border-dashed border-yellow-400">
                         <label className="text-[10px] font-black text-black uppercase">Status Operacional</label>
@@ -517,24 +566,23 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                     </div>
 
                     <div>
-                        <label className="block text-[10px] font-black text-black uppercase mb-1 ml-2">Prefixo *</label>
-                        <input required className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold outline-none" value={formData.prefix || ''} onChange={e => setFormData({...formData, prefix: e.target.value})} placeholder="Ex: 4001" />
+                        <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Prefixo *</label>
+                        <input className={fieldClass('prefix')} value={formData.prefix || ''} onChange={e => setFormData({...formData, prefix: e.target.value})} placeholder="Ex: 4001" />
                     </div>
                     <div>
-                        <label className="block text-[10px] font-black text-black uppercase mb-1 ml-2">Placa *</label>
-                        <input required className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" value={formData.plate || ''} onChange={e => setFormData({...formData, plate: e.target.value})} placeholder="ABC1D23" />
+                        <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Placa *</label>
+                        <input className={fieldClass('plate')} value={formData.plate || ''} onChange={e => setFormData({...formData, plate: e.target.value})} placeholder="ABC1D23" />
                     </div>
                     
                     <div className="col-span-full">
-                        <label className="block text-[10px] font-black text-black uppercase mb-1 ml-2">Modelo Comercial *</label>
-                        <input required className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" value={formData.model || ''} onChange={e => setFormData({...formData, model: e.target.value})} placeholder="Ex: Marcopolo Paradiso G8 1200" />
+                        <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Modelo Comercial *</label>
+                        <input className={fieldClass('model')} value={formData.model || ''} onChange={e => setFormData({...formData, model: e.target.value})} placeholder="Ex: Marcopolo Paradiso G8 1200" />
                     </div>
 
                     <div>
-                        <label className="block text-[10px] font-black text-black uppercase mb-1 ml-2">Empresa Operadora *</label>
+                        <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Empresa Operadora *</label>
                         <select 
-                            required 
-                            className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" 
+                            className={fieldClass('company_id')} 
                             value={formData.company_id || ''} 
                             onChange={e => {
                                 const company = companies.find(c => c.id === e.target.value);
@@ -568,8 +616,8 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                     </div>
 
                     <div>
-                        <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Capacidade de Assentos</label>
-                        <input type="number" className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" value={formData.capacity ?? ''} onChange={e => setFormData({...formData, capacity: parseInt(e.target.value)})} />
+                        <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Capacidade de Assentos *</label>
+                        <input type="number" className={fieldClass('capacity')} value={formData.capacity ?? ''} onChange={e => setFormData({...formData, capacity: parseInt(e.target.value, 10) || 0})} />
                     </div>
 
                     <div className="col-span-full">
@@ -672,7 +720,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
 
                     <div className="col-span-full">
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Número do Chassi *</label>
-                        <input required className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" value={formData.chassis || ''} onChange={e => setFormData({...formData, chassis: e.target.value})} placeholder="17 caracteres..." />
+                        <input className={fieldClass('chassis')} value={formData.chassis || ''} onChange={e => setFormData({...formData, chassis: e.target.value})} placeholder="17 caracteres..." />
                     </div>
 
                     {!editingId && (
@@ -689,8 +737,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                             <label className="block text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase mb-1 ml-2">Data da Inspeção *</label>
                             <input 
                               type="date" 
-                              required 
-                              className="w-full px-4 py-3 border-2 border-red-500 rounded-xl bg-white dark:bg-zinc-900 dark:text-zinc-100 font-bold outline-none" 
+                              className={`w-full px-4 py-3 border-2 rounded-xl bg-white dark:bg-zinc-900 dark:text-zinc-100 font-bold outline-none transition-all ${errors.has('last_inspection') ? 'border-red-600 ring-2 ring-red-500/30' : 'border-red-500'}`} 
                               value={formData.last_inspection || ''} 
                               onChange={e => setFormData({...formData, last_inspection: e.target.value})} 
                             />
@@ -698,8 +745,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                           <div>
                             <label className="block text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase mb-1 ml-2">Status da Vistoria *</label>
                             <select 
-                              required
-                              className="w-full px-4 py-3 border-2 border-red-500 rounded-xl bg-white dark:bg-zinc-900 dark:text-zinc-100 font-bold outline-none" 
+                              className={`w-full px-4 py-3 border-2 rounded-xl bg-white dark:bg-zinc-900 dark:text-zinc-100 font-bold outline-none transition-all ${errors.has('inspection_status') ? 'border-red-600 ring-2 ring-red-500/30' : 'border-red-500'}`} 
                               value={formData.inspection_status || ''} 
                               onChange={e => setFormData({...formData, inspection_status: e.target.value})}
                             >

@@ -5,6 +5,7 @@ import { VIEW_LABELS } from '../constants';
 import { UserCircle, Pencil, X, Trash2, ArrowUpDown, UserPlus, Mail, Phone, Shield, KeyRound, UserCheck, Briefcase, Building2, Search, Save, AlertCircle, Eye, EyeOff, MapPin } from 'lucide-react';
 import { phoneMask, cpfMask, cepMask } from '../utils/masks';
 import { db } from '../services/database';
+import { collectMissingFields, isValidEmail } from '../utils/validation';
 
 interface UserManagerProps {
   users: User[];
@@ -16,13 +17,15 @@ interface UserManagerProps {
   onDeleteUser: (id: string) => void;
   initialUserData?: Partial<User> | null;
   onClearInitialData?: () => void;
+  addToast?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
-const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, roleConfigs = [], companies = [], onAddUser, onUpdateUser, onDeleteUser, initialUserData, onClearInitialData }) => {
+const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, roleConfigs = [], companies = [], onAddUser, onUpdateUser, onDeleteUser, initialUserData, onClearInitialData, addToast }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   
   const initialFormState: Partial<User> = { 
@@ -79,24 +82,37 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
         setFormData(initialFormState); 
     }
     setErrors(new Set());
+    setFormError(null);
     setIsModalOpen(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const newErrors = new Set<string>();
-    if (!formData.full_name?.trim()) newErrors.add('full_name');
-    if (!formData.email?.trim()) newErrors.add('email');
-    if (!formData.login_acesso?.trim()) newErrors.add('login_acesso');
-    if (!editingId && !formData.senha_acesso?.trim()) newErrors.add('senha_acesso');
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'full_name', label: 'Nome Completo', value: formData.full_name },
+      { key: 'email', label: 'E-mail Corporativo válido', value: formData.email, validator: isValidEmail },
+      { key: 'login_acesso', label: 'Usuário', value: formData.login_acesso },
+      ...(!editingId ? [{ key: 'senha_acesso', label: 'Senha', value: formData.senha_acesso }] : []),
+      ...(companies.length > 0 ? [{ key: 'company_id', label: 'Unidade operacional', value: formData.company_id }] : []),
+      { key: 'job_title', label: 'Cargo', value: formData.job_title }
+    ]);
 
-    if (newErrors.size > 0) {
-        setErrors(newErrors);
+    if (missingKeys.size > 0) {
+        setErrors(missingKeys);
+        const msg = `Preencha os campos obrigatórios (*): ${missingLabels.join(', ')}.`;
+        setFormError(msg);
+        addToast?.(msg, 'error');
         return;
     }
 
+    setErrors(new Set());
+    setFormError(null);
+
     const userToSave: User = {
       ...formData,
+      full_name: formData.full_name?.trim(),
+      email: formData.email?.trim(),
+      login_acesso: formData.login_acesso?.trim(),
       system_id: currentUser?.system_id || formData.system_id || db.getSystemId() || '44d472ca-9311-45e1-9297-c442e016e1a6'
     } as User;
 
@@ -294,10 +310,16 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
                 <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic leading-none">{editingId ? 'Editar Acesso' : 'Criar Novo Acesso'}</h3>
                 <button onClick={handleCloseModal} className="text-slate-400 dark:text-zinc-500 hover:rotate-90 transition-transform"><X size={32} /></button>
             </div>
-            <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
+            <form noValidate onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
                 <div className="p-6 md:p-8 space-y-4 md:space-y-6 bg-white dark:bg-zinc-950 transition-colors overflow-y-auto flex-1 custom-scrollbar">
+                {formError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-900/20 border-2 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-black uppercase flex items-center gap-3">
+                    <AlertCircle size={18} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
                 <div>
-                   <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Nome Completo *</label>
+                   <label className="block text-[9px] font-black text-black dark:text-white uppercase mb-1 ml-2">Nome Completo *</label>
                    <input className={inputClass('full_name')} value={formData.full_name || ''} onChange={e => setFormData({...formData, full_name: e.target.value})} placeholder="Ex: Ana Souza" />
                 </div>
                 <div>
@@ -394,9 +416,9 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
                 </div>
 
                 <div className="col-span-full">
-                    <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Nível de Acesso (Cargo)</label>
+                    <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Nível de Acesso (Cargo) *</label>
                     <select 
-                      className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 outline-none" 
+                      className={inputClass('job_title')} 
                       value={formData.job_title || ''} 
                       onChange={e => {
                         const selectedRole = roleConfigs.find(r => r.name === e.target.value);

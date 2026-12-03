@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { AuditLog, AuditActionType, AuditSeverity, User } from '../types';
 import { AuditLogService } from '../services/auditLogService';
+import { isBlank } from '../utils/validation';
 
 interface AuditLogManagerProps {
   currentUser: User | null;
@@ -46,6 +47,7 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
   const [manualDetails, setManualDetails] = useState('');
   const [manualActionType, setManualActionType] = useState<AuditActionType>('OPERATIONAL_OVERRIDE');
   const [manualSeverity, setManualSeverity] = useState<AuditSeverity>('WARNING');
+  const [manualError, setManualError] = useState(false);
 
   const fetchLogs = async () => {
     setIsLoading(true);
@@ -168,10 +170,12 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
 
   const handleCreateManualLog = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualDescription.trim()) {
-      addToast('Descreva a ocorrência ou ação realizada.', 'warning');
+    if (isBlank(manualDescription)) {
+      setManualError(true);
+      addToast('Descreva a ocorrência ou ação realizada.', 'error');
       return;
     }
+    setManualError(false);
 
     try {
       await AuditLogService.logAction({
@@ -293,7 +297,7 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
             </button>
 
             <button
-              onClick={() => setIsManualModalOpen(true)}
+              onClick={() => { setManualError(false); setIsManualModalOpen(true); }}
               className="w-full sm:w-auto px-6 py-3.5 bg-yellow-400 hover:bg-yellow-500 text-slate-950 rounded-2xl font-black uppercase text-[10px] tracking-widest transition-all flex items-center justify-center gap-2 shadow-lg border-2 border-slate-950 active:scale-95"
             >
               <PlusCircle size={15} />
@@ -694,6 +698,7 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
       {isManualModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
           <form 
+            noValidate
             onSubmit={handleCreateManualLog}
             className="bg-white dark:bg-zinc-900 rounded-[2.5rem] w-full max-w-lg overflow-hidden flex flex-col border border-slate-100 dark:border-zinc-800 shadow-2xl animate-in zoom-in-95 duration-200"
           >
@@ -773,8 +778,8 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
                   required
                   placeholder="Ex: Viagem 104 cancelada por bloqueio na via"
                   value={manualDescription}
-                  onChange={(e) => setManualDescription(e.target.value)}
-                  className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-bold outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white"
+                  onChange={(e) => { setManualError(false); setManualDescription(e.target.value); }}
+                  className={`w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl border-2 ${manualError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} text-xs font-bold outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white`}
                 />
               </div>
 

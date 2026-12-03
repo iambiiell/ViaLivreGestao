@@ -87,6 +87,7 @@ import { SubscriptionExpirationAlert } from './SubscriptionExpirationAlert';
 import { ThemeDesignModal } from './ThemeDesignModal';
 import { startMobileGuidedTour, isTourCompleted } from '../services/guidedTour';
 import { toNum, formatFixed } from '../utils/number';
+import { isBlank } from '../utils/validation';
 
 export type MobileTab = 'dashboard' | 'operations' | 'timetracking' | 'inspection';
 export type MobileSubView = 'none' | 'occurrences' | 'routes' | 'notices' | 'notifications' | 'new-trip' | 'new-occurrence' | 'ticket-scanner';
@@ -297,6 +298,7 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
   });
   const [inspectionNotes, setInspectionNotes] = useState('');
   const [inspectionSaving, setInspectionSaving] = useState(false);
+  const [inspectionErrors, setInspectionErrors] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (vehicles.length > 0 && !inspectionVehicle) {
@@ -309,12 +311,14 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
   const [occSeverity, setOccSeverity] = useState<'BAIXA' | 'MEDIA' | 'ALTA'>('MEDIA');
   const [occDescription, setOccDescription] = useState('');
   const [occSaving, setOccSaving] = useState(false);
+  const [occError, setOccError] = useState(false);
 
   // New Trip modal state
   const [newTripRoute, setNewTripRoute] = useState('');
   const [newTripBus, setNewTripBus] = useState('');
   const [newTripTime, setNewTripTime] = useState('08:00');
   const [newTripDirection, setNewTripDirection] = useState<'IDA' | 'VOLTA'>('IDA');
+  const [tripErrors, setTripErrors] = useState<Set<string>>(new Set());
 
   // Search filter in routes
   const [routeSearch, setRouteSearch] = useState('');
@@ -1088,10 +1092,16 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
   };
 
   const handleSaveInspection = async () => {
-    if (!inspectionVehicle) {
-      addToast('Selecione o veículo inspecionado', 'warning');
+    const nextErrors = new Set<string>();
+    if (isBlank(inspectionVehicle)) nextErrors.add('vehicle');
+    const odoVal = Number(inspectionOdometer);
+    if (isBlank(inspectionOdometer) || !Number.isFinite(odoVal) || odoVal < 0) nextErrors.add('odometer');
+    if (nextErrors.size > 0) {
+      setInspectionErrors(nextErrors);
+      addToast('Selecione o veículo e informe um odômetro válido.', 'error');
       return;
     }
+    setInspectionErrors(new Set());
     setInspectionSaving(true);
     try {
       const isAprovado = Object.values(checklistItems).every(v => v === 'OK');
@@ -1135,10 +1145,12 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
   };
 
   const handleSaveOccurrence = async () => {
-    if (!occDescription.trim()) {
-      addToast('Descreva a ocorrência', 'warning');
+    if (isBlank(occDescription)) {
+      setOccError(true);
+      addToast('Descreva a ocorrência.', 'error');
       return;
     }
+    setOccError(false);
     setOccSaving(true);
     try {
       const occPayload: Partial<IssueReport> = {
@@ -1152,7 +1164,7 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
         category: occCategory,
         severity: occSeverity,
         status: 'ABERTA',
-        description: occDescription,
+        description: occDescription.trim(),
         suggested_action: 'Avaliar equipe de tráfego/CCO',
         timestamp: new Date().toISOString()
       };
@@ -1194,10 +1206,16 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
   };
 
   const handleCreateTripQuick = async () => {
-    if (!newTripRoute || !newTripBus) {
-      addToast('Informe a rota e o veículo', 'warning');
+    const nextErrors = new Set<string>();
+    if (isBlank(newTripRoute)) nextErrors.add('route');
+    if (isBlank(newTripBus)) nextErrors.add('bus');
+    if (isBlank(newTripTime)) nextErrors.add('time');
+    if (nextErrors.size > 0) {
+      setTripErrors(nextErrors);
+      addToast('Preencha rota, veículo e horário de partida.', 'error');
       return;
     }
+    setTripErrors(new Set());
     try {
       const tripPayload: Partial<Trip> = {
         id: `trip-mob-${Date.now()}`,
@@ -1682,11 +1700,11 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
             
             <div className="space-y-3 text-left">
               <div>
-                <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Linha / Rota</label>
+                <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Linha / Rota *</label>
                 <select
                   value={newTripRoute}
-                  onChange={(e) => setNewTripRoute(e.target.value)}
-                  className="w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400"
+                  onChange={(e) => { setTripErrors(prev => { const n = new Set(prev); n.delete('route'); return n; }); setNewTripRoute(e.target.value); }}
+                  className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${tripErrors.has('route') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400`}
                 >
                   <option value="" className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">Selecione uma rota...</option>
                   {routes.map(r => (
@@ -1699,11 +1717,11 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
 
               <div className="flex flex-col gap-3 w-full">
                 <div>
-                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Carro / Prefixo</label>
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Carro / Prefixo *</label>
                   <select
                     value={newTripBus}
-                    onChange={(e) => setNewTripBus(e.target.value)}
-                    className="w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400"
+                    onChange={(e) => { setTripErrors(prev => { const n = new Set(prev); n.delete('bus'); return n; }); setNewTripBus(e.target.value); }}
+                    className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${tripErrors.has('bus') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400`}
                   >
                     <option value="" className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">Selecione...</option>
                     {vehicles.map(v => (
@@ -1714,12 +1732,12 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Horário Partida</label>
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Horário Partida *</label>
                   <input
                     type="time"
                     value={newTripTime}
-                    onChange={(e) => setNewTripTime(e.target.value)}
-                    className="w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl text-sm font-bold outline-none focus:border-yellow-400"
+                    onChange={(e) => { setTripErrors(prev => { const n = new Set(prev); n.delete('time'); return n; }); setNewTripTime(e.target.value); }}
+                    className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${tripErrors.has('time') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-sm font-bold outline-none focus:border-yellow-400`}
                   />
                 </div>
               </div>
@@ -1823,13 +1841,13 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
               </div>
 
               <div>
-                <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Descrição do Ocorrido</label>
+                <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Descrição do Ocorrido *</label>
                 <textarea
                   value={occDescription}
-                  onChange={(e) => setOccDescription(e.target.value)}
+                  onChange={(e) => { setOccError(false); setOccDescription(e.target.value); }}
                   placeholder="Informe local, motivo (ex: pane mecânica, trânsito lento, colisão)..."
                   rows={3}
-                  className="w-full p-3 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl text-xs font-medium outline-none focus:border-red-500 placeholder-slate-400 dark:placeholder-zinc-500"
+                  className={`w-full p-3 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${occError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-medium outline-none focus:border-red-500 placeholder-slate-400 dark:placeholder-zinc-500`}
                 />
               </div>
 
@@ -2492,11 +2510,11 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
               {/* Vehicle Selection & Odometer (Vertical Layout) */}
               <div className="flex flex-col gap-3 w-full">
                 <div>
-                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Veículo</label>
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Veículo *</label>
                   <select
                     value={inspectionVehicle}
-                    onChange={(e) => setInspectionVehicle(e.target.value)}
-                    className="w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl text-xs font-bold outline-none uppercase focus:border-blue-400"
+                    onChange={(e) => { setInspectionErrors(prev => { const n = new Set(prev); n.delete('vehicle'); return n; }); setInspectionVehicle(e.target.value); }}
+                    className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${inspectionErrors.has('vehicle') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-blue-400`}
                   >
                     {vehicles.map(v => (
                       <option key={v.id} value={v.plate || v.id} className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">
@@ -2507,12 +2525,12 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Odômetro Saída</label>
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Odômetro Saída *</label>
                   <input
                     type="number"
                     value={inspectionOdometer}
-                    onChange={(e) => setInspectionOdometer(e.target.value)}
-                    className="w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl text-xs font-bold font-mono outline-none focus:border-blue-400"
+                    onChange={(e) => { setInspectionErrors(prev => { const n = new Set(prev); n.delete('odometer'); return n; }); setInspectionOdometer(e.target.value); }}
+                    className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${inspectionErrors.has('odometer') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-bold font-mono outline-none focus:border-blue-400`}
                   />
                 </div>
               </div>

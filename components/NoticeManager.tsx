@@ -6,12 +6,14 @@ import { db, generateUUID } from '../services/database';
 import { MockNotificationService } from '../services/MockNotificationService';
 import { NotificationService } from '../services/NotificationService';
 import { formatDate } from '../utils/dateFormatter';
+import { collectMissingFields } from '../utils/validation';
 
 interface NoticeManagerProps {
   notices: Notice[];
   currentUser: User | null;
   onAddNotice: (notice: Partial<Notice>) => void;
   onDeleteNotice: (id: string) => void;
+  addToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 const CATEGORIES = [
@@ -21,7 +23,7 @@ const CATEGORIES = [
     { id: 'SEGURANCA', label: 'Segurança', color: 'bg-emerald-100 dark:bg-emerald-900/10 text-emerald-700 dark:text-emerald-500' },
 ];
 
-const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser, onAddNotice, onDeleteNotice }) => {
+const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser, onAddNotice, onDeleteNotice, addToast }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedNotice, setSelectedNotice] = useState<Notice | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -35,6 +37,18 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
     target_role: 'ALL',
     is_active: true,
   });
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const clearError = (field: string) => {
+    setErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setFormError(null);
+  };
 
   const filteredNotices = useMemo(() => {
     return (notices || []).filter(n => 
@@ -45,12 +59,32 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.title?.trim() || !formData.content?.trim()) return;
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'title', label: 'Título do Alerta', value: formData.title },
+      { key: 'category', label: 'Categoria', value: formData.category },
+      { key: 'target_role', label: 'Público-Alvo', value: formData.target_role },
+      { key: 'content', label: 'Mensagem Completa', value: formData.content }
+    ]);
+
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast?.(msg, 'error');
+      return;
+    }
+
+    setErrors(new Set());
+    setFormError(null);
+    const trimmedTitle = (formData.title || '').trim();
+    const trimmedContent = (formData.content || '').trim();
     
     setIsSending(true);
     try {
         const newNotice = {
           ...formData,
+          title: trimmedTitle,
+          content: trimmedContent,
           protocol: `NTC-${Date.now().toString().slice(-6)}`,
           created_at: new Date().toISOString(),
         };
@@ -128,7 +162,7 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
                 <input type="text" placeholder="Pesquisar mensagens..." className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 text-[10px] font-black outline-none dark:text-zinc-300 shadow-inner transition-all" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
             </div>
         </div>
-        <button onClick={() => setIsModalOpen(true)} className="w-full sm:w-auto bg-yellow-400 text-slate-900 px-8 py-4 rounded-2xl hover:bg-yellow-500 transition-all font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl border-2 border-slate-900"><Plus size={18} /> Novo Alerta</button>
+        <button onClick={() => { setErrors(new Set()); setFormError(null); setIsModalOpen(true); }} className="w-full sm:w-auto bg-yellow-400 text-slate-900 px-8 py-4 rounded-2xl hover:bg-yellow-500 transition-all font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl border-2 border-slate-900"><Plus size={18} /> Novo Alerta</button>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -179,20 +213,26 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
                 <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic">Novo Comunicado</h3>
                 <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32}/></button>
             </div>
-            <form onSubmit={handleSubmit} className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+            <form noValidate onSubmit={handleSubmit} className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+                {formError && (
+                  <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                    <AlertCircle size={18} className="shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
                 <div>
-                    <label className="block text-[10px] font-black text-black uppercase mb-2 ml-2 transition-colors">Título do Alerta</label>
-                    <input className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={formData.title} onChange={e => setFormData({...formData, title: e.target.value})} placeholder="Ex: Manutenção na Via Dutra" />
+                    <label className="block text-[10px] font-black text-black dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Título do Alerta *</label>
+                    <input className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('title') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`} value={formData.title} onChange={e => { clearError('title'); setFormData({...formData, title: e.target.value}); }} placeholder="Ex: Manutenção na Via Dutra" />
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-black uppercase mb-2 ml-2 transition-colors">Categoria</label>
-                    <select className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={formData.category} onChange={e => setFormData({...formData, category: e.target.value})}>
+                    <label className="block text-[10px] font-black text-black dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Categoria *</label>
+                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('category') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`} value={formData.category} onChange={e => { clearError('category'); setFormData({...formData, category: e.target.value}); }}>
                         {CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
                     </select>
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-black uppercase mb-2 ml-2 transition-colors">Público-Alvo</label>
-                    <select className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={formData.target_role} onChange={e => setFormData({...formData, target_role: e.target.value})}>
+                    <label className="block text-[10px] font-black text-black dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Público-Alvo *</label>
+                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('target_role') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`} value={formData.target_role} onChange={e => { clearError('target_role'); setFormData({...formData, target_role: e.target.value}); }}>
                         <option value="ALL">Todos os Usuários</option>
                         <option value="PASSENGER">Passageiro</option>
                         <option value="DRIVER">Motoristas</option>
@@ -204,8 +244,8 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
                     </select>
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-black uppercase mb-2 ml-2 transition-colors">Mensagem Completa</label>
-                    <textarea rows={4} className="w-full px-5 py-4 border-2 border-yellow-400 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={formData.content || ''} onChange={e => setFormData({...formData, content: e.target.value})} placeholder="Escreva os detalhes aqui..." />
+                    <label className="block text-[10px] font-black text-black dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Mensagem Completa *</label>
+                    <textarea rows={4} className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('content') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`} value={formData.content || ''} onChange={e => { clearError('content'); setFormData({...formData, content: e.target.value}); }} placeholder="Escreva os detalhes aqui..." />
                 </div>
                 <div className="bg-slate-50 dark:bg-zinc-900 p-4 rounded-2xl border-2 border-dashed border-indigo-400/30 flex items-center justify-between">
                     <div className="flex items-center gap-3 text-indigo-500">

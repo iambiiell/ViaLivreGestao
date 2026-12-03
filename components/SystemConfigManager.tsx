@@ -8,6 +8,7 @@ import { KeyActivationHistoryModal } from './KeyActivationHistoryModal';
 import BackupSchedulePanel from './BackupSchedulePanel';
 import SubscriptionExpirationAlert from './SubscriptionExpirationAlert';
 import { formatActivationKey, isValidActivationKey, ACTIVATION_KEY_PLACEHOLDER, ACTIVATION_KEY_ERROR_MESSAGE } from '../utils/activationKey';
+import { isBlank } from '../utils/validation';
 
 interface SystemConfigManagerProps {
   currentUser?: User | null;
@@ -26,6 +27,8 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [activationKey, setActivationKey] = useState('');
   const [isActivating, setIsActivating] = useState(false);
+  const [keyError, setKeyError] = useState(false);
+  const [systemNameError, setSystemNameError] = useState(false);
   const [systemSettings, setSystemSettings] = useState<SystemSettings | null>(null);
   const logoInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -76,6 +79,7 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
   };
 
   const handleUpdateSystemSetting = (field: keyof SystemSettings, value: any) => {
+    if (field === 'system_name') setSystemNameError(false);
     if (!systemSettings) return;
     const updated = { ...systemSettings, [field]: value };
     setSystemSettings(updated);
@@ -143,13 +147,19 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
   };
 
   const handleActivateKey = async () => {
-    if (!activationKey.trim()) return;
+    if (isBlank(activationKey)) {
+      setKeyError(true);
+      addToast('Informe uma chave de ativação.', 'error');
+      return;
+    }
 
     const keyCode = activationKey.trim().toUpperCase();
     if (!isValidActivationKey(keyCode)) {
-      addToast(ACTIVATION_KEY_ERROR_MESSAGE, 'warning');
+      setKeyError(true);
+      addToast(ACTIVATION_KEY_ERROR_MESSAGE, 'error');
       return;
     }
+    setKeyError(false);
 
     setIsActivating(true);
     try {
@@ -287,14 +297,27 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
   };
 
   const handleSaveAll = async () => {
+    if (systemSettings && isBlank(systemSettings.system_name)) {
+      setSystemNameError(true);
+      setActiveTab('general');
+      addToast("O nome do sistema na interface é obrigatório.", "error");
+      return;
+    }
+    setSystemNameError(false);
     setIsSaving(true);
     try {
       if (systemSettings) {
-        await db.update('system_settings', systemSettings);
+        const cleanedSettings: SystemSettings = {
+          ...systemSettings,
+          system_name: (systemSettings.system_name || '').trim(),
+          system_url: (systemSettings.system_url || '').trim()
+        };
+        await db.update('system_settings', cleanedSettings);
+        setSystemSettings(cleanedSettings);
         try {
-          localStorage.setItem('vialivre_system_settings', JSON.stringify(systemSettings));
+          localStorage.setItem('vialivre_system_settings', JSON.stringify(cleanedSettings));
         } catch (e) {}
-        applyThemeVariables(systemSettings.theme_color);
+        applyThemeVariables(cleanedSettings.theme_color);
       }
       await Promise.all(roles.map(role => db.update('role_configs', role)));
       window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
@@ -425,11 +448,11 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
             </div>
             <div className="space-y-4">
                <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-2 tracking-widest leading-none">Nome do Sistema na Interface</label>
+                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-2 tracking-widest leading-none">Nome do Sistema na Interface *</label>
                   <input 
                     type="text" 
                     placeholder="Nome do Sistema" 
-                    className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-700 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-indigo-400 transition-all dark:text-white"
+                    className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 ${systemNameError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-700'} rounded-2xl text-xs font-black outline-none focus:ring-2 ring-indigo-400 transition-all dark:text-white`}
                     value={systemSettings?.system_name || ''}
                     onChange={e => handleUpdateSystemSetting('system_name', e.target.value)}
                   />
@@ -830,9 +853,9 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
                   <input 
                     type="text" 
                     placeholder={ACTIVATION_KEY_PLACEHOLDER} 
-                    className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-slate-100 dark:border-zinc-700 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all dark:text-white"
+                    className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 ${keyError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-700'} rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-400 transition-all dark:text-white`}
                     value={activationKey}
-                    onChange={e => setActivationKey(formatActivationKey(e.target.value))}
+                    onChange={e => { setKeyError(false); setActivationKey(formatActivationKey(e.target.value)); }}
                     autoCapitalize="characters"
                     autoCorrect="off"
                     spellCheck={false}
@@ -840,7 +863,7 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
                 </div>
                 <button 
                   onClick={handleActivateKey}
-                  disabled={isActivating || !activationKey}
+                  disabled={isActivating}
                   className="px-6 py-4 bg-blue-600 text-white rounded-2xl font-black uppercase text-[10px] shadow-lg active:scale-95 transition-all disabled:opacity-50 flex items-center gap-2"
                 >
                   {isActivating ? <RefreshCw className="animate-spin" size={16} /> : 'Ativar'}

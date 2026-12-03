@@ -4,6 +4,7 @@ import { AlertTriangle, Clock, MapPin, Bus, UserCircle, CheckCircle, Trash2, X, 
 import { estimateMaintenanceCost } from '../services/geminiService';
 import { db } from '../services/database';
 import { formatDate, formatDateTime } from '../utils/dateFormatter';
+import { collectMissingFields, isBlank } from '../utils/validation';
 
 interface ObservationManagerProps {
   reports: IssueReport[];
@@ -15,15 +16,29 @@ interface ObservationManagerProps {
   onDeleteReport: (id: string) => void;
   currentUser: User;
   initialOccurrenceId?: string;
+  addToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
-const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], trips = [], routes = [], vehicles = [], users = [], onResolveReport, onDeleteReport, currentUser, initialOccurrenceId }) => {
+const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], trips = [], routes = [], vehicles = [], users = [], onResolveReport, onDeleteReport, currentUser, initialOccurrenceId, addToast }) => {
   const [isProcessing, setIsProcessing] = useState<string | null>(null);
   const [techReport, setTechReport] = useState('');
   const [activeReportId, setActiveReportId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   
   const [editingReport, setEditingReport] = useState<IssueReport | null>(null);
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+  const [techReportError, setTechReportError] = useState<string | null>(null);
+
+  const clearError = (field: string) => {
+    setErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setFormError(null);
+  };
 
   React.useEffect(() => {
     if (initialOccurrenceId && reports.length > 0) {
@@ -70,7 +85,15 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
   };
 
   const handleFinishMaintenance = async () => {
-      if (!activeReportId || !techReport) return;
+      if (!activeReportId) return;
+      if (isBlank(techReport)) {
+          const msg = 'Descreva o serviço realizado antes de enviar o laudo.';
+          setTechReportError(msg);
+          addToast?.(msg, 'error');
+          return;
+      }
+      setTechReportError(null);
+      const trimmedReport = techReport.trim();
       setIsProcessing(activeReportId);
       const now = new Date().toISOString();
       const originalReport = reports.find(r => r.id === activeReportId);
@@ -78,9 +101,9 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
       const vehicle = vehicles.find(v => v.prefix === trip?.bus_number);
 
       try {
-          const aiResult = await estimateMaintenanceCost(techReport);
+          const aiResult = await estimateMaintenanceCost(trimmedReport);
           const startAt = originalReport?.technician_report?.match(/EM: (.*?)]/)?.[1] || 'N/A';
-          const finalReport = `[INÍCIO: ${startAt}]\n[FIM: ${new Date(now).toLocaleString('pt-BR')}]\n[MECÂNICO: ${currentUser.full_name}]\n[IA_DEDUZIU: ${aiResult?.partDetails || 'Sem peças identificadas'}]\n------------------\nDETALHES: ${techReport}`;
+          const finalReport = `[INÍCIO: ${startAt}]\n[FIM: ${new Date(now).toLocaleString('pt-BR')}]\n[MECÂNICO: ${currentUser.full_name}]\n[IA_DEDUZIU: ${aiResult?.partDetails || 'Sem peças identificadas'}]\n------------------\nDETALHES: ${trimmedReport}`;
 
           await db.update('occurrences', { 
               id: activeReportId, status: 'Concluído', technician_report: finalReport, estimated_cost_web: aiResult?.cost || 0
@@ -89,7 +112,7 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
           if (vehicle) {
               await db.create<MaintenanceRecord>('maintenance' as any, {
                 vehicle_id: vehicle.id,
-                description: techReport,
+                description: trimmedReport,
                 cost: aiResult?.cost || 0,
                 date: now.split('T')[0],
                 performed_by: currentUser.full_name || 'Mecânico',
@@ -100,19 +123,42 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
           }
 
           setActiveReportId(null); setTechReport('');
+          addToast?.('Laudo técnico registrado com sucesso!', 'success');
       } catch (e) { 
           console.error("[IA_WORKSHOP_ERROR]", e);
+          addToast?.('Erro ao finalizar manutenção.', 'error');
       } finally { setIsProcessing(null); }
   };
 
   const handleSaveEdit = async () => {
       if (!editingReport) return;
+      const { missingKeys, missingLabels } = collectMissingFields([
+        { key: 'category', label: 'Categoria', value: editingReport.category },
+        { key: 'severity', label: 'Severidade', value: editingReport.severity },
+        { key: 'description', label: 'Relato do Problema', value: editingReport.description }
+      ]);
+
+      if (missingKeys.size > 0) {
+        setErrors(missingKeys);
+        const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+        setFormError(msg);
+        addToast?.(msg, 'error');
+        return;
+      }
+
+      setErrors(new Set());
+      setFormError(null);
       setIsProcessing(editingReport.id);
       try {
-          await db.update('occurrences', editingReport);
+          await db.update('occurrences', {
+            ...editingReport,
+            description: editingReport.description.trim()
+          });
           setEditingReport(null);
+          addToast?.('Ocorrência atualizada com sucesso!', 'success');
       } catch (e) {
           console.error("[PATIO_EDIT_ERROR]", e);
+          addToast?.('Erro ao atualizar ocorrência.', 'error');
       } finally { setIsProcessing(null); }
   };
 
@@ -153,7 +199,7 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
                                 <span className="text-[8px] font-black uppercase text-slate-400 tracking-widest">{formatDate(item.timestamp)}</span>
                             </div>
                             <div className="flex gap-1 items-center">
-                                <button onClick={() => setEditingReport(item)} className="p-2 text-slate-300 hover:text-indigo-500"><Edit3 size={16}/></button>
+                                <button onClick={() => { setErrors(new Set()); setFormError(null); setEditingReport(item); }} className="p-2 text-slate-300 hover:text-indigo-500"><Edit3 size={16}/></button>
                                 <button onClick={() => onDeleteReport(item.id)} className="p-2 text-slate-300 hover:text-red-500"><Trash2 size={16}/></button>
                             </div>
                         </div>
@@ -173,7 +219,7 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
                                       {isProcessing === item.id ? <Loader2 className="animate-spin" size={16}/> : <Wrench size={16}/>} Abrir Ordem de Serviço
                                     </button>
                                 ) : (
-                                    <button onClick={() => setActiveReportId(item.id)} className="w-full bg-emerald-600 text-white py-4 rounded-xl text-[10px] font-black uppercase shadow-lg active:scale-95 flex items-center justify-center gap-2"><Check size={16}/> Laudar e Fechar</button>
+                                    <button onClick={() => { setTechReportError(null); setActiveReportId(item.id); }} className="w-full bg-emerald-600 text-white py-4 rounded-xl text-[10px] font-black uppercase shadow-lg active:scale-95 flex items-center justify-center gap-2"><Check size={16}/> Laudar e Fechar</button>
                                 )}
                             </div>
                         )}
@@ -191,10 +237,16 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
                       <button onClick={() => setEditingReport(null)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32}/></button>
                   </div>
                   <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+                      {formError && (
+                        <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                          <AlertTriangle size={18} className="shrink-0" />
+                          <span>{formError}</span>
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 gap-4">
                           <div>
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Categoria</label>
-                              <select className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={editingReport.category} onChange={e => setEditingReport({...editingReport, category: e.target.value as any})}>
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Categoria *</label>
+                              <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('category') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`} value={editingReport.category} onChange={e => { clearError('category'); setEditingReport({...editingReport, category: e.target.value as any}); }}>
                                   <option value="MECANICA">MECÂNICA</option>
                                   <option value="TRANSITO">TRÂNSITO</option>
                                   <option value="PASSAGEIRO">PASSAGEIRO</option>
@@ -203,8 +255,8 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
                               </select>
                           </div>
                           <div>
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Severidade</label>
-                              <select className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={editingReport.severity} onChange={e => setEditingReport({...editingReport, severity: e.target.value as any})}>
+                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Severidade *</label>
+                              <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('severity') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`} value={editingReport.severity} onChange={e => { clearError('severity'); setEditingReport({...editingReport, severity: e.target.value as any}); }}>
                                   <option value="BAIXA">BAIXA</option>
                                   <option value="MEDIA">MÉDIA</option>
                                   <option value="ALTA">ALTA</option>
@@ -212,8 +264,8 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
                           </div>
                       </div>
                       <div>
-                          <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Relato do Problema</label>
-                          <textarea rows={4} className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none resize-none" value={editingReport.description || ''} onChange={e => setEditingReport({...editingReport, description: e.target.value})} />
+                          <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Relato do Problema *</label>
+                          <textarea rows={4} className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none resize-none ${errors.has('description') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`} value={editingReport.description || ''} onChange={e => { clearError('description'); setEditingReport({...editingReport, description: e.target.value}); }} />
                       </div>
                       <div className="flex gap-4">
                           <button onClick={() => setEditingReport(null)} className="flex-1 py-4 text-slate-400 font-black uppercase text-[10px]">Cancelar</button>
@@ -234,11 +286,17 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
                       <button onClick={() => setActiveReportId(null)} className="absolute top-6 right-6 text-emerald-200"><X size={24}/></button>
                   </div>
                   <div className="p-8 space-y-6 bg-white dark:bg-zinc-950">
-                      <p className="text-[10px] font-black text-slate-400 uppercase text-center leading-relaxed">Descreva o serviço para análise de custos e peças via IA.</p>
-                      <textarea rows={5} className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-900 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-white font-bold outline-none focus:border-emerald-500 shadow-inner" value={techReport || ''} onChange={e => setTechReport(e.target.value)} placeholder="Ex: Substituição da mangueira do turbo..." />
+                      {techReportError && (
+                        <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                          <AlertTriangle size={18} className="shrink-0" />
+                          <span>{techReportError}</span>
+                        </div>
+                      )}
+                      <p className="text-[10px] font-black text-slate-400 uppercase text-center leading-relaxed">Descreva o serviço para análise de custos e peças via IA. *</p>
+                      <textarea rows={5} className={`w-full px-5 py-4 border-2 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-white font-bold outline-none focus:border-emerald-500 shadow-inner ${techReportError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-900'}`} value={techReport || ''} onChange={e => { setTechReportError(null); setTechReport(e.target.value); }} placeholder="Ex: Substituição da mangueira do turbo..." />
                       <div className="flex gap-3">
                           <button onClick={() => setActiveReportId(null)} className="flex-1 py-5 text-[10px] font-black uppercase text-slate-400">Voltar</button>
-                          <button disabled={!techReport.trim() || isProcessing === activeReportId} onClick={handleFinishMaintenance} className="flex-[2] py-5 bg-emerald-600 text-white rounded-2xl font-black uppercase text-[10px] shadow-xl active:scale-95 flex items-center justify-center gap-2">
+                          <button disabled={isProcessing === activeReportId} onClick={handleFinishMaintenance} className="flex-[2] py-5 bg-emerald-600 text-white rounded-2xl font-black uppercase text-[10px] shadow-xl active:scale-95 flex items-center justify-center gap-2">
                               {isProcessing === activeReportId ? <Loader2 className="animate-spin" size={16}/> : <Sparkles size={16}/>} Enviar para IA
                           </button>
                       </div>

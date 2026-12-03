@@ -15,6 +15,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { cepMask } from '../utils/masks';
 import { fetchAddress } from '../services/cep';
+import { collectMissingFields, isValidCEPDigits } from '../utils/validation';
 
 interface BusStationManagerProps {
   busStations?: BusStation[];
@@ -50,6 +51,8 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
   const [complement, setComplement] = useState('');
   const [isLoadingCep, setIsLoadingCep] = useState(false);
   const [platforms, setPlatforms] = useState('');
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -112,6 +115,8 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
 
   // Station Handlers
   const handleOpenStationModal = (station?: BusStation) => {
+    setErrors(new Set());
+    setFormError(null);
     if (station) { 
       setEditingStationId(station.id); 
       setName(station.name); 
@@ -171,17 +176,35 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
     addToast(`Rodoviária ${newStatus ? 'ativada' : 'inativada'} com sucesso!`, 'success');
   };
 
+  const fieldClass = (field: string) =>
+    `w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none transition-all text-xs ${
+      errors.has(field) ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-800 focus:border-yellow-400'
+    }`;
+
   const handleSaveStation = () => {
-    if (!name.trim() || !platforms.trim()) {
-      addToast("Preencha o Nome e ao menos uma Plataforma.", "error");
+    const result = collectMissingFields([
+      { key: 'name', label: 'Nome Comercial', valid: !!name.trim() },
+      { key: 'cep', label: 'CEP válido (8 dígitos)', valid: isValidCEPDigits(cep) },
+      { key: 'estado', label: 'UF / Estado', valid: !!estado.trim() },
+      { key: 'logradouro', label: 'Logradouro', valid: !!logradouro.trim() },
+      { key: 'number', label: 'Número', valid: !!number.trim() },
+      { key: 'bairro', label: 'Bairro', valid: !!bairro.trim() },
+      { key: 'cidade', label: 'Cidade', valid: !!cidade.trim() },
+      { key: 'platforms', label: 'Plataformas', valid: platforms.split(',').map(p => p.trim()).filter(Boolean).length > 0 },
+    ]);
+
+    if (!result.isValid) {
+      setErrors(result.errors);
+      const msg = `Preencha todos os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
       return;
     }
-    if (!cep.trim() || !logradouro.trim() || !bairro.trim() || !cidade.trim() || !estado.trim() || !number.trim()) {
-      addToast("Preencha todos os campos obrigatórios do endereço (CEP, Logradouro, Número, Bairro, Cidade e Estado).", "error");
-      return;
-    }
+
+    setErrors(new Set());
+    setFormError(null);
     
-    const combinedAddress = `${logradouro}, ${number}${complement ? ` - ${complement}` : ''} - ${bairro}, ${cidade} - ${estado}, CEP: ${cep}`;
+    const combinedAddress = `${logradouro.trim()}, ${number.trim()}${complement.trim() ? ` - ${complement.trim()}` : ''} - ${bairro.trim()}, ${cidade.trim()} - ${estado.trim()}, CEP: ${cep.trim()}`;
     
     const existingStation = busStations.find(s => s.id === editingStationId);
     const stationData: Partial<BusStation> = { 
@@ -367,6 +390,11 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
               </div>
 
               <div className="p-8 space-y-6 overflow-y-auto max-h-[70vh]">
+                {formError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {formError}
+                  </div>
+                )}
                 <div>
                   <label className="block text-[10px] font-black text-slate-400 dark:text-zinc-500 uppercase mb-1 ml-2">Nome Comercial *</label>
                   <input 
@@ -374,7 +402,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                     placeholder="Ex: Rodoviária Central" 
                     value={name} 
                     onChange={e => setName(e.target.value)}
-                    className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                    className={fieldClass('name')}
                   />
                 </div>
 
@@ -389,7 +417,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                       placeholder="00000-000" 
                       value={cep} 
                       onChange={handleStationCepChange}
-                      className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                      className={fieldClass('cep')}
                     />
                   </div>
 
@@ -400,7 +428,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                       placeholder="Ex: GO" 
                       value={estado} 
                       onChange={e => setEstado(e.target.value)}
-                      className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                      className={fieldClass('estado')}
                     />
                   </div>
                 </div>
@@ -413,7 +441,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                       placeholder="Ex: Avenida Goiás" 
                       value={logradouro} 
                       onChange={e => setLogradouro(e.target.value)}
-                      className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                      className={fieldClass('logradouro')}
                     />
                   </div>
 
@@ -424,7 +452,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                       placeholder="Ex: 1000" 
                       value={number} 
                       onChange={e => setNumber(e.target.value)}
-                      className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                      className={fieldClass('number')}
                     />
                   </div>
                 </div>
@@ -448,7 +476,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                       placeholder="Ex: Centro" 
                       value={bairro} 
                       onChange={e => setBairro(e.target.value)}
-                      className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                      className={fieldClass('bairro')}
                     />
                   </div>
 
@@ -459,7 +487,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                       placeholder="Ex: Goiânia" 
                       value={cidade} 
                       onChange={e => setCidade(e.target.value)}
-                      className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                      className={fieldClass('cidade')}
                     />
                   </div>
                 </div>
@@ -471,7 +499,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                     placeholder="Ex: Plataforma 1, Plataforma 2, Plataforma 3" 
                     value={platforms} 
                     onChange={e => setPlatforms(e.target.value)}
-                    className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 placeholder:text-slate-300 outline-none focus:border-yellow-400 transition-all text-xs"
+                    className={fieldClass('platforms')}
                   />
                 </div>
               </div>

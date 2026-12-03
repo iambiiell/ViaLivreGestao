@@ -6,6 +6,7 @@ import { db } from '../services/database';
 import { WebPushConfig } from './WebPushConfig';
 import { NotificationService } from '../services/NotificationService';
 import { EmailService } from '../services/emailService';
+import { isBlank } from '../utils/validation';
 
 interface NotificationManagerProps {
   notifications: AppNotification[];
@@ -63,23 +64,35 @@ const NotificationManager: React.FC<NotificationManagerProps> = ({ notifications
   const [editTitle, setEditTitle] = useState('');
   const [editMessage, setEditMessage] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [editErrors, setEditErrors] = useState<Set<string>>(new Set());
+  const [rulesErrors, setRulesErrors] = useState<Set<string>>(new Set());
   const [selectedDetailAlert, setSelectedDetailAlert] = useState<AppNotification | null>(null);
 
   const handleOpenEditModal = (notif: AppNotification) => {
     setEditingNotification(notif);
     setEditTitle(notif.title);
     setEditMessage(notif.message);
+    setEditErrors(new Set());
     setIsEditModalOpen(true);
   };
 
   const handleSaveEdit = async () => {
     if (!editingNotification) return;
+    const nextErrors = new Set<string>();
+    if (isBlank(editTitle)) nextErrors.add('title');
+    if (isBlank(editMessage)) nextErrors.add('message');
+    if (nextErrors.size > 0) {
+      setEditErrors(nextErrors);
+      addToast("Preencha o título e a mensagem do alerta.", "error");
+      return;
+    }
+    setEditErrors(new Set());
     setIsSavingEdit(true);
     try {
       await db.update('notifications', {
         id: editingNotification.id,
-        title: editTitle,
-        message: editMessage
+        title: editTitle.trim(),
+        message: editMessage.trim()
       });
       addToast("Notificação atualizada com sucesso!", "success");
       setIsEditModalOpen(false);
@@ -669,24 +682,30 @@ const NotificationManager: React.FC<NotificationManagerProps> = ({ notifications
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="p-5 bg-slate-50 dark:bg-zinc-805 rounded-2xl border border-slate-100 dark:border-zinc-800/50 space-y-2">
-              <label className="block text-[10px] font-black uppercase text-slate-500">Limiar de Tempo (Dias)</label>
+              <label className="block text-[10px] font-black uppercase text-slate-500">Limiar de Tempo (Dias) *</label>
               <input 
                 type="number" 
-                className="w-full p-4 bg-white dark:bg-zinc-950 border-2 border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs"
+                className={`w-full p-4 bg-white dark:bg-zinc-950 border-2 ${rulesErrors.has('days') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-800'} rounded-xl font-bold text-xs`}
                 value={rulesConfig.preventiveDays}
-                onChange={e => setRulesConfig({ ...rulesConfig, preventiveDays: parseInt(e.target.value) || 0 })}
+                onChange={e => {
+                  setRulesErrors(prev => { const n = new Set(prev); n.delete('days'); return n; });
+                  setRulesConfig({ ...rulesConfig, preventiveDays: parseInt(e.target.value) || 0 });
+                }}
                 placeholder="Ex: 180"
               />
               <p className="text-[8px] font-bold text-slate-400 uppercase tracking-wide">Frequência recomendada de preventiva em dias.</p>
             </div>
 
             <div className="p-5 bg-slate-50 dark:bg-zinc-805 rounded-2xl border border-slate-100 dark:border-zinc-800/50 space-y-2">
-              <label className="block text-[10px] font-black uppercase text-slate-500">Limiar de Quilometragem (KM)</label>
+              <label className="block text-[10px] font-black uppercase text-slate-500">Limiar de Quilometragem (KM) *</label>
               <input 
                 type="number" 
-                className="w-full p-4 bg-white dark:bg-zinc-950 border-2 border-slate-200 dark:border-zinc-800 rounded-xl font-bold text-xs"
+                className={`w-full p-4 bg-white dark:bg-zinc-950 border-2 ${rulesErrors.has('km') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-800'} rounded-xl font-bold text-xs`}
                 value={rulesConfig.preventiveKm}
-                onChange={e => setRulesConfig({ ...rulesConfig, preventiveKm: parseInt(e.target.value) || 0 })}
+                onChange={e => {
+                  setRulesErrors(prev => { const n = new Set(prev); n.delete('km'); return n; });
+                  setRulesConfig({ ...rulesConfig, preventiveKm: parseInt(e.target.value) || 0 });
+                }}
                 placeholder="Ex: 10000"
               />
               <p className="text-[8px] font-bold text-slate-400 uppercase tracking-wide">Distância máxima percorrida recomendada em quilômetros.</p>
@@ -718,6 +737,15 @@ const NotificationManager: React.FC<NotificationManagerProps> = ({ notifications
 
             <button 
               onClick={async () => {
+                const nextErrors = new Set<string>();
+                if (!Number.isFinite(Number(rulesConfig.preventiveDays)) || Number(rulesConfig.preventiveDays) <= 0) nextErrors.add('days');
+                if (!Number.isFinite(Number(rulesConfig.preventiveKm)) || Number(rulesConfig.preventiveKm) <= 0) nextErrors.add('km');
+                if (nextErrors.size > 0) {
+                  setRulesErrors(nextErrors);
+                  addToast("Informe valores maiores que zero para dias e quilometragem preventiva.", "error");
+                  return;
+                }
+                setRulesErrors(new Set());
                 localStorage.setItem('maintenance_rules_thresholds', JSON.stringify(rulesConfig));
                 addToast("Configurações de regras salvas! Reavaliando a frota...", "success");
                 await runAutomationRules();
@@ -996,29 +1024,35 @@ const NotificationManager: React.FC<NotificationManagerProps> = ({ notifications
             <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
               <div className="space-y-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-500">Título do Alerta</label>
+                  <label className="text-[10px] font-black uppercase text-slate-500">Título do Alerta *</label>
                   <input 
                     type="text" 
                     value={editTitle}
-                    onChange={e => setEditTitle(e.target.value)}
-                    className="w-full p-4 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-500 transition-all dark:text-white"
+                    onChange={e => {
+                      setEditErrors(prev => { const n = new Set(prev); n.delete('title'); return n; });
+                      setEditTitle(e.target.value);
+                    }}
+                    className={`w-full p-4 bg-slate-50 dark:bg-zinc-900 border-2 ${editErrors.has('title') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'} rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-blue-500 transition-all dark:text-white`}
                   />
                 </div>
                 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-500">Mensagem</label>
+                  <label className="text-[10px] font-black uppercase text-slate-500">Mensagem *</label>
                   <textarea 
                     value={editMessage}
-                    onChange={e => setEditMessage(e.target.value)}
+                    onChange={e => {
+                      setEditErrors(prev => { const n = new Set(prev); n.delete('message'); return n; });
+                      setEditMessage(e.target.value);
+                    }}
                     rows={4}
-                    className="w-full p-4 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl text-xs font-bold outline-none focus:ring-2 ring-blue-500 transition-all dark:text-white"
+                    className={`w-full p-4 bg-slate-50 dark:bg-zinc-900 border-2 ${editErrors.has('message') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'} rounded-2xl text-xs font-bold outline-none focus:ring-2 ring-blue-500 transition-all dark:text-white`}
                   />
                 </div>
               </div>
 
               <button 
                 onClick={handleSaveEdit}
-                disabled={isSavingEdit || !editTitle || !editMessage}
+                disabled={isSavingEdit}
                 className="w-full py-4 bg-blue-600 text-white rounded-2xl font-black uppercase text-xs shadow-xl active:scale-95 border-2 border-slate-950 transition-all flex items-center justify-center gap-2"
               >
                 {isSavingEdit ? <Loader2 className="animate-spin" size={18}/> : 'Salvar Alterações'}

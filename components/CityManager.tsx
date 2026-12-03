@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { City, User } from '../types';
 import { Plus, Trash2, MapPin, AlertTriangle, Loader2, X, Pencil, Binary, Search, Save, Globe } from 'lucide-react';
+import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 
 interface CityManagerProps {
   cities: City[];
@@ -25,6 +26,8 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
   const [availableCities, setAvailableCities] = useState<string[]>([]);
   const [isLoadingCities, setIsLoadingCities] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
 
   const filteredCities = useMemo(() => {
     return (cities || [])
@@ -51,6 +54,8 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
   }, [newState, isIntermunicipal]);
 
   const handleOpenModal = (city?: City) => {
+      setErrors(new Set());
+      setFormError(null);
       if (city) { 
           setEditingId(city.id); 
           setNewState(city.state); 
@@ -69,13 +74,25 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
   };
 
   const handleSave = () => {
-    if (!newState || !manualCode || (!isIntermunicipal && !newCityName)) {
-        addToast("Preencha o Estado e a Cidade (ou marque Intermunicipal).", "error");
+    const result = collectMissingFields([
+      { key: 'state', label: 'Estado (UF)', valid: !!newState.trim() },
+      ...(!isIntermunicipal ? [{ key: 'city', label: 'Cidade', valid: !!newCityName.trim() }] : []),
+      { key: 'code', label: 'Cód. Operacional (maior que 0)', valid: isPositiveNumber(manualCode) },
+    ]);
+
+    if (!result.isValid) {
+        setErrors(result.errors);
+        const msg = `Preencha todos os campos obrigatórios: ${result.missingLabels.join(', ')}.`;
+        setFormError(msg);
+        addToast(msg, "error");
         return;
     }
+
+    setErrors(new Set());
+    setFormError(null);
     
-    const cityName = isIntermunicipal ? `INTERMUNICIPAL (${newState})` : newCityName;
-    const cityData: any = { name: cityName, state: newState, code: Number(manualCode) };
+    const cityName = isIntermunicipal ? `INTERMUNICIPAL (${newState.trim()})` : newCityName.trim();
+    const cityData: any = { name: cityName, state: newState.trim(), code: Number(manualCode) };
     
     if (editingId) {
         onUpdateCity({ ...cityData, id: editingId });
@@ -157,6 +174,11 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
             </div>
             
             <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+                {formError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {formError}
+                  </div>
+                )}
                 <div className="flex items-center gap-3 p-4 bg-blue-50 dark:bg-zinc-900 rounded-2xl border-2 border-dashed border-blue-400">
                     <Globe className="text-blue-500" size={24}/>
                     <div className="flex-1">
@@ -166,17 +188,17 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
                     <input type="checkbox" className="w-6 h-6 rounded-lg accent-blue-600" checked={isIntermunicipal} onChange={e => setIsIntermunicipal(e.target.checked)} />
                 </div>
                 <div>
-                    <label className="block text-[10px] font-black text-black uppercase mb-2 ml-2">Estado (UF) *</label>
-                    <select className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={newState} onChange={e => setNewState(e.target.value)}>
+                    <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-2 ml-2">Estado (UF) *</label>
+                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('state') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={newState} onChange={e => setNewState(e.target.value)}>
                         <option value="">Selecione...</option>
                         {BRAZIL_STATES.map(st => <option key={st} value={st}>{st}</option>)}
                     </select>
                 </div>
                 {!isIntermunicipal && (
                   <div className="animate-in fade-in duration-300">
-                      <label className="block text-[10px] font-black text-black uppercase mb-2 ml-2">Cidade *</label>
+                      <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-2 ml-2">Cidade *</label>
                       <div className="relative">
-                          <select disabled={!newState || isLoadingCities} className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 appearance-none outline-none" value={newCityName} onChange={e => setNewCityName(e.target.value)}>
+                          <select disabled={!newState || isLoadingCities} className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 appearance-none outline-none ${errors.has('city') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={newCityName} onChange={e => setNewCityName(e.target.value)}>
                               <option value="">{isLoadingCities ? 'Carregando cidades...' : 'Selecione...'}</option>
                               {availableCities.map(c => <option key={c} value={c}>{c}</option>)}
                           </select>
@@ -186,7 +208,7 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
                 )}
                 <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Cód. Operacional *</label>
-                    <input type="number" className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none" value={manualCode} onChange={e => setManualCode(e.target.value)} />
+                    <input type="number" className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('code') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={manualCode} onChange={e => setManualCode(e.target.value)} />
                 </div>
                 <div className="flex gap-4 pt-6">
                     <button onClick={() => setIsModalOpen(false)} className="flex-1 py-4 text-slate-400 font-black uppercase text-[10px] tracking-widest border-none transition-colors">Cancelar</button>

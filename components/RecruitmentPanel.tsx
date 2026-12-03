@@ -27,6 +27,7 @@ import { CommonLoader } from './CommonLoader';
 import { JobApplication, JobVacancy, Company, User } from '../types';
 import { db } from '../services/database';
 import { formatDate } from '../utils/dateFormatter';
+import { collectMissingFields, isBlank } from '../utils/validation';
 
 interface RecruitmentPanelProps {
   addToast: (message: string, type: 'success' | 'error' | 'warning') => void;
@@ -59,6 +60,19 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
     contact_info: '',
     is_active: true
   });
+  const [vacancyErrors, setVacancyErrors] = useState<Set<string>>(new Set());
+  const [vacancyFormError, setVacancyFormError] = useState<string | null>(null);
+
+  const clearVacancyError = (field: string) => {
+    if (vacancyErrors.has(field)) {
+      setVacancyErrors(prev => {
+        const next = new Set(prev);
+        next.delete(field);
+        return next;
+      });
+    }
+    if (vacancyFormError) setVacancyFormError(null);
+  };
 
   useEffect(() => {
     fetchApplications();
@@ -120,19 +134,41 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
   };
 
   const handleSaveVacancy = async () => {
-    if (!vacancyForm.job_title) {
-      addToast('Nome do cargo é obrigatório', 'error');
+    const { invalidFields, missingLabels } = collectMissingFields([
+      { key: 'job_title', label: 'Nome do Cargo', valid: !isBlank(vacancyForm.job_title) },
+      { key: 'company_name', label: 'Empresa Contratante', valid: !isBlank(vacancyForm.company_name) },
+      { key: 'requirements', label: 'Requisitos', valid: !isBlank(vacancyForm.requirements) },
+      { key: 'activities', label: 'Atividades', valid: !isBlank(vacancyForm.activities) },
+      { key: 'contact_info', label: 'Contato', valid: !isBlank(vacancyForm.contact_info) }
+    ]);
+
+    if (invalidFields.size > 0) {
+      setVacancyErrors(invalidFields);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setVacancyFormError(msg);
+      addToast(msg, 'error');
       return;
     }
 
+    setVacancyErrors(new Set());
+    setVacancyFormError(null);
     setIsSavingVacancy(true);
     try {
+      const payload = {
+        ...vacancyForm,
+        job_title: (vacancyForm.job_title || '').trim(),
+        company_name: (vacancyForm.company_name || '').trim(),
+        requirements: (vacancyForm.requirements || '').trim(),
+        activities: (vacancyForm.activities || '').trim(),
+        benefits: (vacancyForm.benefits || '').trim(),
+        contact_info: (vacancyForm.contact_info || '').trim()
+      };
       if (editingVacancy) {
-        await db.update('job_vacancies', { ...editingVacancy, ...vacancyForm } as JobVacancy);
+        await db.update('job_vacancies', { ...editingVacancy, ...payload } as JobVacancy);
         addToast('Vaga atualizada com sucesso!', 'success');
       } else {
         await db.create('job_vacancies', {
-          ...vacancyForm,
+          ...payload,
           created_at: new Date().toISOString()
         });
         addToast('Vaga cadastrada com sucesso!', 'success');
@@ -412,6 +448,8 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
             <button 
               onClick={() => {
                 setEditingVacancy(null);
+                setVacancyErrors(new Set());
+                setVacancyFormError(null);
                 setVacancyForm({
                   job_title: '',
                   company_name: '',
@@ -446,6 +484,8 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
                         onClick={() => {
                           setEditingVacancy(vacancy);
                           setVacancyForm(vacancy);
+                          setVacancyErrors(new Set());
+                          setVacancyFormError(null);
                           setShowVacancyModal(true);
                         }}
                         className="p-2 bg-slate-100 dark:bg-zinc-800 text-slate-400 hover:text-blue-500 rounded-xl transition-colors"
@@ -503,24 +543,30 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
               </div>
 
               <div className="p-10 space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar">
+                {vacancyFormError && (
+                  <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+                    {vacancyFormError}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-4">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Nome do Cargo</label>
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Nome do Cargo *</label>
                     <input 
                       type="text" 
                       placeholder="Ex: Motorista Urbano"
-                      className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400"
+                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 border-2 ${vacancyErrors.has('job_title') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                       value={vacancyForm.job_title}
-                      onChange={e => setVacancyForm({...vacancyForm, job_title: e.target.value})}
+                      onChange={e => { clearVacancyError('job_title'); setVacancyForm({...vacancyForm, job_title: e.target.value}); }}
                     />
                   </div>
 
                   <div className="space-y-4">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Empresa Contratante</label>
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Empresa Contratante *</label>
                     <select 
-                      className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 appearance-none"
+                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 appearance-none border-2 ${vacancyErrors.has('company_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                       value={vacancyForm.company_name}
-                      onChange={e => setVacancyForm({...vacancyForm, company_name: e.target.value})}
+                      onChange={e => { clearVacancyError('company_name'); setVacancyForm({...vacancyForm, company_name: e.target.value}); }}
                     >
                       <option value="">Selecione a Empresa</option>
                       {companies.map(c => (
@@ -531,24 +577,24 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
                 </div>
 
                 <div className="space-y-4">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Requisitos</label>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Requisitos *</label>
                   <textarea 
                     placeholder="Descreva os requisitos necessários..."
                     rows={3}
-                    className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 resize-none"
+                    className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 resize-none border-2 ${vacancyErrors.has('requirements') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                     value={vacancyForm.requirements || ''}
-                    onChange={e => setVacancyForm({...vacancyForm, requirements: e.target.value})}
+                    onChange={e => { clearVacancyError('requirements'); setVacancyForm({...vacancyForm, requirements: e.target.value}); }}
                   />
                 </div>
 
                 <div className="space-y-4">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Atividades</label>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Atividades *</label>
                   <textarea 
                     placeholder="Descreva as principais atividades..."
                     rows={3}
-                    className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 resize-none"
+                    className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 resize-none border-2 ${vacancyErrors.has('activities') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                     value={vacancyForm.activities || ''}
-                    onChange={e => setVacancyForm({...vacancyForm, activities: e.target.value})}
+                    onChange={e => { clearVacancyError('activities'); setVacancyForm({...vacancyForm, activities: e.target.value}); }}
                   />
                 </div>
 
@@ -564,13 +610,13 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
                 </div>
 
                 <div className="space-y-4">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Contate-nos</label>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Contate-nos *</label>
                   <input 
                     type="text" 
                     placeholder="E-mail ou Telefone para contato"
-                    className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400"
+                    className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 border-2 ${vacancyErrors.has('contact_info') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                     value={vacancyForm.contact_info}
-                    onChange={e => setVacancyForm({...vacancyForm, contact_info: e.target.value})}
+                    onChange={e => { clearVacancyError('contact_info'); setVacancyForm({...vacancyForm, contact_info: e.target.value}); }}
                   />
                 </div>
 

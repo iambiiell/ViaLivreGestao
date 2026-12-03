@@ -254,7 +254,7 @@ const ViewContent: React.FC<{
         return <SubscriptionManager currentUser={currentUser} addToast={addToast} />;
       case 'my-subscription': return <UserSubscription currentUser={currentUser} addToast={addToast} />;
       case 'system-config': return <SystemConfigManager currentUser={currentUser} addToast={addToast} />;
-      case 'skins': return <SkinRepository currentUser={currentUser} companies={companies} skins={skins} />;
+      case 'skins': return <SkinRepository currentUser={currentUser} companies={companies} skins={skins} addToast={addToast} />;
       case 'recruitment': 
         return <RecruitmentPanel 
           addToast={addToast} 

@@ -11,6 +11,7 @@ import { db } from '../services/database';
 import { NotificationService } from '../services/NotificationService';
 import { pontoIndexedDB } from '../services/pontoIndexedDB';
 import { formatFixed } from '../utils/number';
+import { collectMissingFields } from '../utils/validation';
 
 interface TimeTrackingManagerProps {
   currentUser: User | null;
@@ -59,6 +60,8 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
   // Modal para lançamento/edição manual (Admin/RH)
   const [showManualModal, setShowManualModal] = useState(false);
   const [editingEntry, setEditingEntry] = useState<Partial<TimeEntry> | null>(null);
+  const [manualErrors, setManualErrors] = useState<Set<string>>(new Set());
+  const [manualFormError, setManualFormError] = useState<string | null>(null);
 
   // Modal para Solicitação de Justificativa de Falta/Erro
   const [showJustificationModal, setShowJustificationModal] = useState(false);
@@ -69,6 +72,28 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
   const [justificationProposedBreakStart, setJustificationProposedBreakStart] = useState<string>('12:00');
   const [justificationProposedBreakEnd, setJustificationProposedBreakEnd] = useState<string>('13:00');
   const [justificationProposedOut, setJustificationProposedOut] = useState<string>('17:00');
+  const [justErrors, setJustErrors] = useState<Set<string>>(new Set());
+  const [justFormError, setJustFormError] = useState<string | null>(null);
+
+  const clearManualError = (field: string) => {
+    setManualErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setManualFormError(null);
+  };
+
+  const clearJustError = (field: string) => {
+    setJustErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setJustFormError(null);
+  };
 
   const isAdminOrRH = useMemo(() => {
     const role = (currentUser?.role || '').toUpperCase();
@@ -403,11 +428,22 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
   // Salvar registro manual (Admin/RH)
   const handleSaveManualEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEntry || !editingEntry.user_id || !editingEntry.date) {
-      addToast("Selecione o colaborador e a data.", "warning");
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'user_id', label: 'Colaborador', value: editingEntry?.user_id },
+      { key: 'date', label: 'Data do Ponto', value: editingEntry?.date },
+      { key: 'clock_in', label: 'Entrada (HH:mm)', value: editingEntry?.clock_in }
+    ]);
+
+    if (missingKeys.size > 0 || !editingEntry) {
+      setManualErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setManualFormError(msg);
+      addToast(msg, "error");
       return;
     }
 
+    setManualErrors(new Set());
+    setManualFormError(null);
     setIsProcessing(true);
     try {
       let total_daily_hours: number | undefined = undefined;
@@ -468,6 +504,22 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
     e.preventDefault();
     if (!targetUser) return;
 
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'date', label: 'Data do Ocorrido', value: justificationTargetDate },
+      { key: 'reason', label: 'Motivo Principal', value: justificationReason },
+      { key: 'notes', label: 'Explicação / Detalhes da Justificativa', value: justificationNotes }
+    ]);
+
+    if (missingKeys.size > 0) {
+      setJustErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setJustFormError(msg);
+      addToast(msg, "error");
+      return;
+    }
+
+    setJustErrors(new Set());
+    setJustFormError(null);
     setIsProcessing(true);
     try {
       const allDbEntries = await db.fetchAll<TimeEntry>('time_tracking' as any);
@@ -1088,6 +1140,8 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
                 <button
                   onClick={() => {
                     setJustificationTargetDate(todayStr);
+                    setJustErrors(new Set());
+                    setJustFormError(null);
                     setShowJustificationModal(true);
                   }}
                   className="flex items-center gap-1.5 px-4 py-2.5 bg-yellow-400 hover:bg-yellow-500 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-sm transition-all cursor-pointer"
@@ -1471,6 +1525,8 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
                                   setJustificationProposedBreakStart(e?.break_start || '12:00');
                                   setJustificationProposedBreakEnd(e?.break_end || '13:00');
                                   setJustificationProposedOut(e?.clock_out || '17:00');
+                                  setJustErrors(new Set());
+                                  setJustFormError(null);
                                   setShowJustificationModal(true);
                                 }}
                                 className="px-2.5 py-1 bg-yellow-400/10 hover:bg-yellow-400 text-slate-900 dark:text-yellow-400 dark:hover:text-slate-950 hover:font-black border border-yellow-400/40 rounded-lg text-[9px] font-bold uppercase transition-all cursor-pointer"
@@ -1505,6 +1561,8 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
                                   <button
                                     onClick={() => {
                                       setEditingEntry(e);
+                                      setManualErrors(new Set());
+                                      setManualFormError(null);
                                       setShowManualModal(true);
                                     }}
                                     className="p-1 text-slate-500 hover:text-yellow-600 dark:hover:text-yellow-400 hover:bg-yellow-50 dark:hover:bg-zinc-800 rounded-lg transition-all cursor-pointer"
@@ -1558,25 +1616,28 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
               </button>
             </div>
 
-            <form onSubmit={handleSubmitJustification} className="p-6 space-y-4">
+            <form noValidate onSubmit={handleSubmitJustification} className="p-6 space-y-4">
+              {justFormError && (
+                <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-3">
+                  {justFormError}
+                </div>
+              )}
               <div>
-                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Data do Ocorrido</label>
+                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Data do Ocorrido *</label>
                 <input
                   type="date"
                   value={justificationTargetDate}
-                  onChange={e => setJustificationTargetDate(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none"
-                  required
+                  onChange={e => { clearJustError('date'); setJustificationTargetDate(e.target.value); }}
+                  className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border outline-none ${justErrors.has('date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                 />
               </div>
 
               <div>
-                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Motivo Principal</label>
+                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Motivo Principal *</label>
                 <select
                   value={justificationReason}
-                  onChange={e => setJustificationReason(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none"
-                  required
+                  onChange={e => { clearJustError('reason'); setJustificationReason(e.target.value); }}
+                  className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border outline-none ${justErrors.has('reason') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                 >
                   <option value="Esquecimento de Ponto">Esquecimento de Registro</option>
                   <option value="Falha no Sistema / Dispositivo">Problema Técnico no Dispositivo / Sistema</option>
@@ -1631,14 +1692,13 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
               </div>
 
               <div>
-                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Explicação / Detalhes da Justificativa</label>
+                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Explicação / Detalhes da Justificativa *</label>
                 <textarea
-                  required
                   rows={3}
                   placeholder="Descreva detalhadamente o ocorrido (ex: Esqueci de registrar a saída devido a atendimento urgente)..."
                   value={justificationNotes}
-                  onChange={e => setJustificationNotes(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-medium text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none resize-none"
+                  onChange={e => { clearJustError('notes'); setJustificationNotes(e.target.value); }}
+                  className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-medium text-xs p-3 rounded-2xl border outline-none resize-none ${justErrors.has('notes') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                 />
               </div>
 
@@ -1652,7 +1712,7 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
                 </button>
                 <button
                   type="submit"
-                  disabled={isProcessing || !justificationNotes.trim()}
+                  disabled={isProcessing}
                   className="flex-1 py-3 bg-yellow-400 hover:bg-yellow-500 text-slate-950 font-black text-xs rounded-2xl uppercase flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
                 >
                   {isProcessing ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
@@ -1688,15 +1748,19 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
               </button>
             </div>
 
-            <form onSubmit={handleSaveManualEntry} className="p-6 space-y-4">
+            <form noValidate onSubmit={handleSaveManualEntry} className="p-6 space-y-4">
+              {manualFormError && (
+                <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-3">
+                  {manualFormError}
+                </div>
+              )}
               <div>
-                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Colaborador</label>
+                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Colaborador *</label>
                 <select
                   disabled={!!editingEntry.id}
                   value={editingEntry.user_id || ''}
-                  onChange={e => setEditingEntry({ ...editingEntry, user_id: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none"
-                  required
+                  onChange={e => { clearManualError('user_id'); setEditingEntry({ ...editingEntry, user_id: e.target.value }); }}
+                  className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border outline-none ${manualErrors.has('user_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                 >
                   <option value="">Selecione o colaborador...</option>
                   {users.map(u => (
@@ -1708,24 +1772,23 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
               </div>
 
               <div>
-                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Data do Ponto</label>
+                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Data do Ponto *</label>
                 <input
                   type="date"
                   value={editingEntry.date || todayStr}
-                  onChange={e => setEditingEntry({ ...editingEntry, date: e.target.value })}
-                  className="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none"
-                  required
+                  onChange={e => { clearManualError('date'); setEditingEntry({ ...editingEntry, date: e.target.value }); }}
+                  className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border outline-none ${manualErrors.has('date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Entrada (HH:mm)</label>
+                  <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Entrada (HH:mm) *</label>
                   <input
                     type="time"
                     value={editingEntry.clock_in || ''}
-                    onChange={e => setEditingEntry({ ...editingEntry, clock_in: e.target.value })}
-                    className="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-mono font-bold text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none"
+                    onChange={e => { clearManualError('clock_in'); setEditingEntry({ ...editingEntry, clock_in: e.target.value }); }}
+                    className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-mono font-bold text-xs p-3 rounded-2xl border outline-none ${manualErrors.has('clock_in') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
                   />
                 </div>
                 <div>

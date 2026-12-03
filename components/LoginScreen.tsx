@@ -41,6 +41,7 @@ import { formatActivationKey, isValidActivationKey, ACTIVATION_KEY_PLACEHOLDER, 
 import { EmailService } from '../services/emailService';
 import VerificationCodeModal from './VerificationCodeModal';
 import { apiUrl, parseApiError, parseJsonResponse } from '../utils/api';
+import { collectMissingFields, isBlank, isValidEmail } from '../utils/validation';
 
 interface LoginScreenProps {
   onLogin: (user: User) => void;
@@ -100,6 +101,19 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
   const [newResetPass, setNewResetPass] = useState('');
   const [confirmResetPass, setConfirmResetPass] = useState('');
   const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [loginErrors, setLoginErrors] = useState<Set<string>>(new Set());
+  const [regErrors, setRegErrors] = useState<Set<string>>(new Set());
+
+  const clearRegError = (field: string) => {
+    if (regErrors.has(field)) {
+      setRegErrors(prev => {
+        const next = new Set(prev);
+        next.delete(field);
+        return next;
+      });
+    }
+    if (errorModal) setErrorModal(null);
+  };
 
   useEffect(() => {
     // Check if device supports WebAuthn / Biometrics
@@ -170,10 +184,15 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanInput = loginInput.trim();
-    if (!cleanInput || !password.trim()) { 
-        setErrorModal("Identifique-se para continuar."); 
+    const loginInvalid = new Set<string>();
+    if (!cleanInput) loginInvalid.add('loginInput');
+    if (!password.trim()) loginInvalid.add('password');
+    if (loginInvalid.size > 0) {
+        setLoginErrors(loginInvalid);
+        setErrorModal("Informe usuário/e-mail/CPF e senha para continuar."); 
         return; 
     }
+    setLoginErrors(new Set());
     
     setIsLoading(true);
     setErrorModal(null);
@@ -263,16 +282,28 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
 
   const handleRegister = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!regName.trim() || !regEmail.trim() || !regLogin.trim() || !regPass.trim() || !regUnidade.trim() || !regActivationKey.trim()) {
-          setErrorModal("Preencha todos os campos obrigatórios.");
+      const keyCode = regActivationKey.trim().toUpperCase();
+      const { invalidFields, missingLabels } = collectMissingFields([
+        { key: 'regActivationKey', label: 'Chave de Ativação', valid: !isBlank(regActivationKey) },
+        { key: 'regName', label: 'Nome Completo', valid: !isBlank(regName) },
+        { key: 'regEmail', label: 'E-mail válido', valid: !isBlank(regEmail) && isValidEmail(regEmail) },
+        { key: 'regUnidade', label: 'Unidade / Empresa', valid: !isBlank(regUnidade) },
+        { key: 'regLogin', label: 'Login', valid: !isBlank(regLogin) },
+        { key: 'regPass', label: 'Senha (mín. 4 caracteres)', valid: regPass.trim().length >= 4 }
+      ]);
+
+      if (invalidFields.size > 0) {
+          setRegErrors(invalidFields);
+          setErrorModal(`Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`);
           return;
       }
 
-      const keyCode = regActivationKey.trim().toUpperCase();
       if (!isValidActivationKey(keyCode)) {
+          setRegErrors(new Set(['regActivationKey']));
           setErrorModal(ACTIVATION_KEY_ERROR_MESSAGE);
           return;
       }
+      setRegErrors(new Set());
 
       setIsLoading(true);
       setErrorModal(null);
@@ -608,11 +639,11 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
 
   const handleSaveResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newResetPass || newResetPass.length < 4) {
+    if (!newResetPass.trim() || newResetPass.trim().length < 4) {
       setErrorModal("A senha deve ter no mínimo 4 caracteres.");
       return;
     }
-    if (newResetPass !== confirmResetPass) {
+    if (newResetPass.trim() !== confirmResetPass.trim()) {
       setErrorModal("As senhas digitadas não coincidem.");
       return;
     }
@@ -719,13 +750,14 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
           </div>
 
           {!isRegisterMode ? (
-            <form id="login-form-main" onSubmit={handleLogin} className="space-y-6">
+            <form id="login-form-main" noValidate onSubmit={handleLogin} className="space-y-6">
                 <div className="relative">
                     <UserCircle className="absolute left-5 top-5 text-slate-300 dark:text-zinc-700 transition-colors" size={20} />
                     <input 
                       type="text" 
                       value={loginInput || ''} 
                       onChange={(e) => {
+                        if (loginErrors.has('loginInput')) setLoginErrors(prev => { const n = new Set(prev); n.delete('loginInput'); return n; });
                         const val = e.target.value;
                         if (/^\d+$/.test(val.replace(/\D/g, '')) && val.replace(/\D/g, '').length <= 11) {
                           setLoginInput(cpfMask(val));
@@ -741,7 +773,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
                         }
                       }}
                       placeholder="E-mail, Usuário ou CPF" 
-                      className="w-full pl-14 pr-4 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl focus:border-yellow-400 bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 outline-none transition-all font-bold text-base" 
+                      className={`w-full pl-14 pr-4 py-4 border-2 rounded-2xl focus:border-yellow-400 bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 outline-none transition-all font-bold text-base ${loginErrors.has('loginInput') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} 
                     />
                 </div>
                 <div className="relative">
@@ -749,14 +781,17 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
                     <input 
                       type={showPassword ? "text" : "password"} 
                       value={password || ''} 
-                      onChange={(e) => setPassword(e.target.value)} 
+                      onChange={(e) => {
+                        if (loginErrors.has('password')) setLoginErrors(prev => { const n = new Set(prev); n.delete('password'); return n; });
+                        setPassword(e.target.value);
+                      }} 
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && password && loginInput) {
                           handleLogin(e);
                         }
                       }}
                       placeholder="Senha" 
-                      className="w-full pl-14 pr-14 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl focus:border-yellow-400 bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 outline-none transition-all font-mono text-base" 
+                      className={`w-full pl-14 pr-14 py-4 border-2 rounded-2xl focus:border-yellow-400 bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 outline-none transition-all font-mono text-base ${loginErrors.has('password') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} 
                     />
                     <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-5 top-4 text-slate-300 dark:text-zinc-600 hover:text-yellow-600 transition-colors">
                     {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
@@ -856,39 +891,38 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
                 )}
             </form>
           ) : (
-            <form onSubmit={handleRegister} className="space-y-4 max-h-[60vh] overflow-y-auto no-scrollbar pr-1">
+            <form noValidate onSubmit={handleRegister} className="space-y-4 max-h-[60vh] overflow-y-auto no-scrollbar pr-1">
                 <div className="relative">
                     <KeyRound className="absolute left-5 top-5 text-slate-300 dark:text-zinc-700" size={20} />
                     <input 
-                      required 
                       type="text"
                       placeholder={ACTIVATION_KEY_PLACEHOLDER}
                       value={regActivationKey || ''} 
-                      onChange={e => setRegActivationKey(formatActivationKey(e.target.value))} 
+                      onChange={e => { clearRegError('regActivationKey'); setRegActivationKey(formatActivationKey(e.target.value)); }} 
                       autoCapitalize="characters"
                       autoCorrect="off"
                       spellCheck={false}
-                      className="w-full pl-14 pr-4 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all text-[1.2rem] uppercase tracking-wider" 
+                      className={`w-full pl-14 pr-4 py-4 border-2 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all text-[1.2rem] uppercase tracking-wider ${regErrors.has('regActivationKey') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} 
                     />
                 </div>
-                <input required placeholder="Nome Completo" value={regName || ''} onChange={e => setRegName(e.target.value)} className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all transition-colors" />
-                <input required type="email" placeholder="E-mail" value={regEmail || ''} onChange={e => setRegEmail(e.target.value)} className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all transition-colors" />
+                <input placeholder="Nome Completo *" value={regName || ''} onChange={e => { clearRegError('regName'); setRegName(e.target.value); }} className={`w-full px-5 py-4 border-2 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all transition-colors ${regErrors.has('regName') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} />
+                <input type="email" placeholder="E-mail *" value={regEmail || ''} onChange={e => { clearRegError('regEmail'); setRegEmail(e.target.value); }} className={`w-full px-5 py-4 border-2 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all transition-colors ${regErrors.has('regEmail') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} />
                 
-                <input required placeholder="Unidade / Empresa" value={regUnidade || ''} onChange={e => setRegUnidade(e.target.value)} className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all transition-colors" />
+                <input placeholder="Unidade / Empresa *" value={regUnidade || ''} onChange={e => { clearRegError('regUnidade'); setRegUnidade(e.target.value); }} className={`w-full px-5 py-4 border-2 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none focus:border-yellow-400 transition-all transition-colors ${regErrors.has('regUnidade') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} />
                 <div className="grid grid-cols-2 gap-3">
-                    <input required placeholder="Login" value={regLogin || ''} onChange={e => setRegLogin(e.target.value)} className="w-full px-5 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none transition-colors" />
+                    <input placeholder="Login *" value={regLogin || ''} onChange={e => { clearRegError('regLogin'); setRegLogin(e.target.value); }} className={`w-full px-5 py-4 border-2 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none transition-colors ${regErrors.has('regLogin') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} />
                     <div className="relative">
-                        <input required type={showRegPassword ? "text" : "password"} placeholder="Senha" value={regPass || ''} onChange={e => setRegPass(e.target.value)} className="w-full px-5 pr-12 py-4 border-2 border-slate-50 dark:border-zinc-800 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none transition-colors" />
+                        <input type={showRegPassword ? "text" : "password"} placeholder="Senha *" value={regPass || ''} onChange={e => { clearRegError('regPass'); setRegPass(e.target.value); }} className={`w-full px-5 pr-12 py-4 border-2 rounded-2xl bg-slate-50 dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-bold outline-none transition-colors ${regErrors.has('regPass') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} />
                         <button type="button" onClick={() => setShowRegPassword(!showRegPassword)} className="absolute right-4 top-4 text-slate-300 dark:text-zinc-600 hover:text-yellow-600 transition-colors">
                             {showRegPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                         </button>
                     </div>
                 </div>
-                <button disabled={isLoading || !regActivationKey.trim()} type="submit" className="w-full py-5 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] tracking-[0.2em] shadow-xl flex items-center justify-center gap-3 active:scale-95 transition-all transition-colors disabled:opacity-50">
+                <button disabled={isLoading} type="submit" className="w-full py-5 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] tracking-[0.2em] shadow-xl flex items-center justify-center gap-3 active:scale-95 transition-all transition-colors disabled:opacity-50">
                     {isLoading ? <Loader2 className="animate-spin" size={18}/> : <UserPlus size={18}/>}
                     CRIAR ACESSO
                 </button>
-                <button onClick={() => setIsRegisterMode(false)} className="w-full py-3 text-slate-400 font-black uppercase text-[10px] tracking-widest transition-colors">Voltar para Login</button>
+                <button type="button" onClick={() => { setRegErrors(new Set()); setErrorModal(null); setIsRegisterMode(false); }} className="w-full py-3 text-slate-400 font-black uppercase text-[10px] tracking-widest transition-colors">Voltar para Login</button>
             </form>
           )}
 
@@ -1128,7 +1162,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
               Informe seu e-mail cadastrado, login de acesso ou CPF para enviarmos um código numérico de 6 dígitos para redefinir sua senha.
             </p>
 
-            <form onSubmit={handleStartForgotPassword} className="space-y-4">
+            <form noValidate onSubmit={handleStartForgotPassword} className="space-y-4">
               <div>
                 <label className="text-[10px] font-black uppercase text-slate-400 ml-2 block mb-1">
                   E-mail, Usuário ou CPF:
@@ -1193,7 +1227,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
               </p>
             </div>
 
-            <form onSubmit={handleSaveResetPassword} className="space-y-4">
+            <form noValidate onSubmit={handleSaveResetPassword} className="space-y-4">
               <div>
                 <label className="text-[10px] font-black uppercase text-slate-400 ml-2 block mb-1">
                   Nova Senha:

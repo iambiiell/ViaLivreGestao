@@ -24,20 +24,24 @@ const SubscriptionExpired: React.FC<SubscriptionExpiredProps> = ({
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [activationKey, setActivationKey] = useState('');
   const [isActivating, setIsActivating] = useState(false);
+  const [keyError, setKeyError] = useState(false);
 
   const handleActivateKey = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activationKey.trim()) {
-      addToast('Por favor, insira uma chave de ativação.', 'warning');
+      setKeyError(true);
+      addToast('Por favor, insira uma chave de ativação.', 'error');
       return;
     }
 
     const keyCode = activationKey.trim().toUpperCase();
 
     if (!isValidActivationKey(keyCode)) {
-      addToast(ACTIVATION_KEY_ERROR_MESSAGE, "warning");
+      setKeyError(true);
+      addToast(ACTIVATION_KEY_ERROR_MESSAGE, "error");
       return;
     }
+    setKeyError(false);
 
     setIsActivating(true);
     try {
@@ -223,17 +227,17 @@ const SubscriptionExpired: React.FC<SubscriptionExpiredProps> = ({
                 </p>
               </div>
 
-              <form onSubmit={handleActivateKey} className="space-y-4">
+              <form noValidate onSubmit={handleActivateKey} className="space-y-4">
                 <input 
                   type="text"
                   autoFocus
                   placeholder={ACTIVATION_KEY_PLACEHOLDER}
                   value={activationKey}
-                  onChange={(e) => setActivationKey(formatActivationKey(e.target.value))}
+                  onChange={(e) => { setKeyError(false); setActivationKey(formatActivationKey(e.target.value)); }}
                   autoCapitalize="characters"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="w-full px-6 py-5 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-center text-slate-900 dark:text-white border-2 border-yellow-400 outline-none uppercase font-mono"
+                  className={`w-full px-6 py-5 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-center text-slate-900 dark:text-white border-2 ${keyError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'} outline-none uppercase font-mono`}
                   disabled={isActivating}
                 />
 
@@ -243,6 +247,7 @@ const SubscriptionExpired: React.FC<SubscriptionExpiredProps> = ({
                     onClick={() => {
                       setShowKeyModal(false);
                       setActivationKey('');
+                      setKeyError(false);
                     }}
                     className="flex-1 py-4 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-500 rounded-2xl font-black uppercase text-[10px]"
                     disabled={isActivating}

@@ -171,6 +171,8 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
   });
 
   const [customInputTime, setCustomInputTime] = useState('');
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -228,6 +230,8 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
       if (initialMap.sunday.length > 0 || targetDay === 'sunday') activeDays.push('sunday');
       if (activeDays.length === 0) activeDays.push('weekdays', 'saturday');
       setActiveDayTabs(activeDays);
+      setErrors(new Set());
+      setFormError(null);
     }
   }, [isOpen, initialSymbol, initialText, targetTime, targetDay, initialSelectedTimesByDay, symbolTimesMap, existingLegends]);
 
@@ -257,6 +261,8 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
 
   // Alterna a seleção de um horário específico no dia corrente
   const toggleTimeForDay = (day: OperationDayKey, time: string) => {
+    setErrors(prev => { const n = new Set(prev); n.delete('times'); return n; });
+    setFormError(null);
     setSelectedTimesByDay(prev => {
       const currentList = prev[day] || [];
       const updated = currentList.includes(time)
@@ -350,11 +356,14 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
 
   const handleManualSymbolChange = (val: string) => {
     setSymbol(val);
+    setErrors(prev => { const n = new Set(prev); n.delete('symbol'); return n; });
+    setFormError(null);
     const cleanSym = val.trim().toLowerCase();
     if (cleanSym) {
       const matched = existingLegends.find(l => l.symbol.trim().toLowerCase() === cleanSym && l.text && l.text.trim());
       if (matched) {
         setText(matched.text.trim());
+        setErrors(prev => { const n = new Set(prev); n.delete('text'); return n; });
       }
       const mapped = symbolTimesMap?.[cleanSym];
       if (mapped) {
@@ -376,9 +385,32 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const finalSym = symbol.trim() || '*';
-    const finalText = text.trim() || `Observação para o símbolo ${finalSym}`;
+    const finalSym = symbol.trim();
+    const finalText = text.trim();
 
+    const nextErrors = new Set<string>();
+    const missing: string[] = [];
+    if (!finalSym) {
+      nextErrors.add('symbol');
+      missing.push('Símbolo / Sigla');
+    }
+    if (!finalText) {
+      nextErrors.add('text');
+      missing.push('Descrição / Variação de Itinerário');
+    }
+    if (totalSelectedTimesCount === 0) {
+      nextErrors.add('times');
+      missing.push('ao menos um horário selecionado');
+    }
+
+    if (nextErrors.size > 0) {
+      setErrors(nextErrors);
+      setFormError(`Preencha os campos obrigatórios: ${missing.join(', ')}.`);
+      return;
+    }
+
+    setErrors(new Set());
+    setFormError(null);
     onSave({ 
       symbol: finalSym, 
       text: finalText,
@@ -425,10 +457,15 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
         </div>
 
         {/* Modal Body */}
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 overflow-y-auto max-h-[78vh] custom-scrollbar">
+        <form noValidate onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 overflow-y-auto max-h-[78vh] custom-scrollbar">
+          {formError && (
+            <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
+              {formError}
+            </div>
+          )}
           
           {/* SEÇÃO 1: SELEÇÃO DE MÚLTIPLOS DIAS E HORÁRIOS */}
-          <div className="bg-amber-50/60 dark:bg-zinc-800/40 p-4.5 rounded-2xl border-2 border-amber-300 dark:border-amber-500/40 space-y-3.5">
+          <div className={`bg-amber-50/60 dark:bg-zinc-800/40 p-4.5 rounded-2xl border-2 ${errors.has('times') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-amber-300 dark:border-amber-500/40'} space-y-3.5`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-200 dark:border-zinc-700 pb-2.5">
               <div className="flex items-center gap-2">
                 <Calendar size={17} className="text-amber-600 dark:text-amber-400" />
@@ -590,7 +627,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
               <div>
                 <label className="block text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400 mb-1">
-                  2. Símbolo / Sigla (até 6 carac.)
+                  2. Símbolo / Sigla (até 6 carac.) *
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -599,7 +636,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                     value={symbol}
                     onChange={(e) => handleManualSymbolChange(e.target.value)}
                     placeholder="Ex: *, (1), CTR"
-                    className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border-2 border-amber-400 rounded-xl text-sm font-mono font-black text-slate-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-amber-500"
+                    className={`w-full px-3 py-2 bg-white dark:bg-zinc-900 border-2 ${errors.has('symbol') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-amber-400'} rounded-xl text-sm font-mono font-black text-slate-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-amber-500`}
                   />
                   <div className="w-12 h-10 bg-amber-400 rounded-xl flex items-center justify-center font-mono font-black text-slate-950 text-base shadow-xs shrink-0">
                     {symbol || '*'}
@@ -609,14 +646,18 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
 
               <div className="sm:col-span-2">
                 <label className="block text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400 mb-1">
-                  3. Descrição / Variação de Itinerário
+                  3. Descrição / Variação de Itinerário *
                 </label>
                 <input
                   type="text"
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    setErrors(prev => { const n = new Set(prev); n.delete('text'); return n; });
+                    setFormError(null);
+                  }}
                   placeholder="Ex: Passa pelo Centro Comercial / Via Expressa"
-                  className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border-2 border-slate-300 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-500"
+                  className={`w-full px-3 py-2 bg-white dark:bg-zinc-900 border-2 ${errors.has('text') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-300 dark:border-zinc-700'} rounded-xl text-xs font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-500`}
                 />
               </div>
             </div>

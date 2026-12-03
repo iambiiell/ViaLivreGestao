@@ -3,6 +3,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Inspection, Vehicle, User, DriverLog } from '../types';
 import { ClipboardCheck, Plus, X, Bus, CheckCircle, AlertTriangle, Search, Save, Calendar, MapPin, Building2, FileText, User as UserIcon, Clock, ArrowRight } from 'lucide-react';
 import { db, generateUUID } from '../services/database';
+import { collectMissingFields } from '../utils/validation';
 
 interface InspectionManagerProps {
   inspections: Inspection[];
@@ -30,6 +31,18 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
     checklist: { pneus: true, freios: true, luzes: true, limpeza: true, documentos: true, ar_condicionado: true },
     date: new Date().toISOString().split('T')[0]
   });
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const clearError = (field: string) => {
+    setErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setFormError(null);
+  };
 
   useEffect(() => {
     if (activeTab === 'guides') {
@@ -78,6 +91,8 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
       date: new Date().toISOString().split('T')[0],
       notes: ''
     });
+    setErrors(new Set());
+    setFormError(null);
     setEditingId(null);
     setIsModalOpen(true);
   };
@@ -92,19 +107,40 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
       date: insp.date,
       notes: insp.notes?.replace(/\[Vistoria: .*?\]/, '').trim() || ''
     });
+    setErrors(new Set());
+    setFormError(null);
     setEditingId(insp.id);
     setIsModalOpen(true);
   };
 
   const handleSave = () => {
-    if (!formData.vehicle_id || !formData.location || !formData.agency) {
-      addToast("Preencha todos os campos obrigatórios.", "error");
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'vehicle_id', label: 'Veículo', value: formData.vehicle_id },
+      { key: 'date', label: 'Data da Vistoria', value: formData.date },
+      { key: 'location', label: 'Local / Unidade', value: formData.location },
+      { key: 'agency', label: 'Órgão Vistoriador', value: formData.agency },
+      { key: 'status', label: 'Parecer Técnico', value: formData.status },
+    ]);
+
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast(msg, "error");
       return;
     }
+
+    setErrors(new Set());
+    setFormError(null);
+    const trimmedLocation = (formData.location || '').trim();
+    const trimmedAgency = (formData.agency || '').trim();
+    const trimmedNotes = (formData.notes || '').trim();
 
     if (editingId) {
       const inspectionPayload = {
         ...formData,
+        location: trimmedLocation,
+        agency: trimmedAgency,
         id: editingId,
         driver_id: currentUser?.id || 'sys',
         user_id: currentUser?.id,
@@ -112,7 +148,7 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
         system_id: currentUser?.system_id || db.getSystemId(),
         updated_at: new Date().toISOString(),
         damage_reported: formData.status === 'REPROVADO',
-        notes: `${formData.notes || ''} [Vistoria: ${formData.agency} em ${formData.location}]`.trim(),
+        notes: `${trimmedNotes} [Vistoria: ${trimmedAgency} em ${trimmedLocation}]`.trim(),
         tire_condition_ok: formData.checklist?.pneus,
         lights_condition_ok: formData.checklist?.luzes,
         internal_cleaning_ok: formData.checklist?.limpeza,
@@ -129,6 +165,8 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
     } else {
       const inspectionPayload = {
         ...formData,
+        location: trimmedLocation,
+        agency: trimmedAgency,
         id: generateUUID(),
         driver_id: currentUser?.id || 'sys',
         user_id: currentUser?.id,
@@ -136,7 +174,7 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
         system_id: currentUser?.system_id || db.getSystemId(),
         created_at: new Date().toISOString(),
         damage_reported: formData.status === 'REPROVADO',
-        notes: `${formData.notes || ''} [Vistoria: ${formData.agency} em ${formData.location}]`.trim(),
+        notes: `${trimmedNotes} [Vistoria: ${trimmedAgency} em ${trimmedLocation}]`.trim(),
         tire_condition_ok: formData.checklist?.pneus,
         lights_condition_ok: formData.checklist?.luzes,
         internal_cleaning_ok: formData.checklist?.limpeza,
@@ -293,25 +331,31 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
                     <button onClick={() => setIsModalOpen(false)} className="text-slate-400"><X size={32} /></button>
                 </div>
                 <div className="p-8 space-y-6 overflow-y-auto">
+                    {formError && (
+                      <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                        <AlertTriangle size={18} className="shrink-0" />
+                        <span>{formError}</span>
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo</label>
-                            <select className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold" value={formData.vehicle_id || ''} onChange={e => setFormData({...formData, vehicle_id: e.target.value})}>
+                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo *</label>
+                            <select className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`} value={formData.vehicle_id || ''} onChange={e => { clearError('vehicle_id'); setFormData({...formData, vehicle_id: e.target.value}); }}>
                                 <option value="">Selecione...</option>
                                 {vehicles.map(v => <option key={v.id} value={v.id}>#{v.prefix} - {v.plate}</option>)}
                             </select>
                         </div>
                         <div>
-                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Data da Vistoria</label>
-                            <input type="date" className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold" value={formData.date || ''} onChange={e => setFormData({...formData, date: e.target.value})} />
+                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Data da Vistoria *</label>
+                            <input type="date" className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('date') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`} value={formData.date || ''} onChange={e => { clearError('date'); setFormData({...formData, date: e.target.value}); }} />
                         </div>
                         <div>
-                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Local / Unidade</label>
-                            <input className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold" placeholder="Ex: Pátio Central" value={formData.location || ''} onChange={e => setFormData({...formData, location: e.target.value})} />
+                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Local / Unidade *</label>
+                            <input className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('location') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`} placeholder="Ex: Pátio Central" value={formData.location || ''} onChange={e => { clearError('location'); setFormData({...formData, location: e.target.value}); }} />
                         </div>
                         <div>
-                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Órgão Vistoriador</label>
-                            <input className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold" placeholder="Ex: ANTT / Interno" value={formData.agency || ''} onChange={e => setFormData({...formData, agency: e.target.value})} />
+                            <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Órgão Vistoriador *</label>
+                            <input className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('agency') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`} placeholder="Ex: ANTT / Interno" value={formData.agency || ''} onChange={e => { clearError('agency'); setFormData({...formData, agency: e.target.value}); }} />
                         </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -323,8 +367,8 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
                         ))}
                     </div>
                     <div>
-                        <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Parecer Técnico</label>
-                        <select className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold" value={formData.status || ''} onChange={e => setFormData({...formData, status: e.target.value as any})}>
+                        <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Parecer Técnico *</label>
+                        <select className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('status') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`} value={formData.status || ''} onChange={e => { clearError('status'); setFormData({...formData, status: e.target.value as any}); }}>
                             <option value="APROVADO">APROVADO (LIBERADO)</option>
                             <option value="RESTRICAO">APROVADO COM RESTRIÇÃO</option>
                             <option value="REPROVADO">REPROVADO (BLOQUEADO)</option>

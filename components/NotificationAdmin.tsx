@@ -3,9 +3,11 @@ import React, { useState, useEffect } from 'react';
 import { Bell, Send, Trash2, Users, ShieldCheck, Loader2, Plus, X, Globe, Truck, Settings, AlertTriangle } from 'lucide-react';
 import { db } from '../services/database';
 import { Notice, UserRole, User } from '../types';
+import { collectMissingFields } from '../utils/validation';
 
 interface NotificationAdminProps {
   currentUser: User | null;
+  addToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 const ROLES: { value: UserRole | 'ALL'; label: string }[] = [
@@ -19,12 +21,14 @@ const ROLES: { value: UserRole | 'ALL'; label: string }[] = [
   { value: 'PASSENGER', label: 'Passageiros' },
 ];
 
-const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) => {
+const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser, addToast }) => {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+  const [formError, setFormError] = useState<string | null>(null);
   
   const [newNotice, setNewNotice] = useState({
     title: '',
@@ -33,6 +37,16 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
     category: 'SISTEMA',
     attachment_info: ''
   });
+
+  const clearError = (field: string) => {
+    setErrors(prev => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+    setFormError(null);
+  };
 
   useEffect(() => {
     fetchNotices();
@@ -51,15 +65,34 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
   };
 
   const handleSendNotice = async () => {
-    if (!newNotice.title || !newNotice.content) {
-      alert('Por favor, preencha o título e o conteúdo do aviso.');
+    const { missingKeys, missingLabels } = collectMissingFields([
+      { key: 'target_role', label: 'Público-Alvo', value: newNotice.target_role },
+      { key: 'category', label: 'Setor / Categoria', value: newNotice.category },
+      { key: 'title', label: 'Título do Aviso', value: newNotice.title },
+      { key: 'content', label: 'Conteúdo da Mensagem', value: newNotice.content }
+    ]);
+
+    if (missingKeys.size > 0) {
+      setErrors(missingKeys);
+      const msg = `Preencha os campos obrigatórios: ${missingLabels.join(', ')}.`;
+      setFormError(msg);
+      addToast?.(msg, 'error');
       return;
     }
+
+    setErrors(new Set());
+    setFormError(null);
+    const trimmedTitle = newNotice.title.trim();
+    const trimmedContent = newNotice.content.trim();
+    const trimmedAttachment = newNotice.attachment_info.trim();
 
     try {
       setIsSending(true);
       await db.create('notices', {
         ...newNotice,
+        title: trimmedTitle,
+        content: trimmedContent,
+        attachment_info: trimmedAttachment,
         created_by: currentUser?.id || 'system',
         system_id: currentUser?.system_id,
         is_active: true
@@ -68,8 +101,8 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
       // Also create a system notification for the badge
       await db.create('notifications', {
         user_id: null,
-        title: `Novo Aviso: ${newNotice.title}`,
-        message: newNotice.content.substring(0, 100) + '...',
+        title: `Novo Aviso: ${trimmedTitle}`,
+        message: trimmedContent.substring(0, 100) + (trimmedContent.length > 100 ? '...' : ''),
         type: newNotice.category === 'URGENTE' ? 'WARNING' : 'INFO',
         category: 'SYSTEM',
         target_role: newNotice.target_role,
@@ -80,10 +113,13 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
 
       setNewNotice({ title: '', content: '', target_role: 'ALL', category: 'SISTEMA', attachment_info: '' });
       setIsModalOpen(false);
+      addToast?.('Aviso enviado com sucesso!', 'success');
       fetchNotices();
     } catch (error) {
       console.error('Erro ao enviar aviso:', error);
-      alert('Erro ao enviar aviso. Tente novamente.');
+      const errMsg = 'Erro ao enviar aviso. Tente novamente.';
+      setFormError(errMsg);
+      addToast?.(errMsg, 'error');
     } finally {
       setIsSending(false);
     }
@@ -125,7 +161,7 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
             <option value="URGENTE">Urgente</option>
           </select>
           <button 
-            onClick={() => setIsModalOpen(true)}
+            onClick={() => { setErrors(new Set()); setFormError(null); setIsModalOpen(true); }}
             className="bg-yellow-400 text-slate-900 px-8 py-4 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl hover:bg-yellow-500 active:scale-95 transition-all border-2 border-slate-900"
           >
             <Plus size={18} /> Novo Aviso
@@ -189,6 +225,12 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
             </div>
             
             <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar">
+              {formError && (
+                <div className="bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold rounded-2xl p-4 flex items-center gap-3">
+                  <AlertTriangle size={18} className="shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-6">
                 <div>
                   <label className="block text-[9px] font-black text-slate-400 uppercase mb-2 ml-2">Público-Alvo *</label>
@@ -196,7 +238,7 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
                     {ROLES.map((role) => (
                       <button
                         key={role.value}
-                        onClick={() => setNewNotice({ ...newNotice, target_role: role.value })}
+                        onClick={() => { clearError('target_role'); setNewNotice({ ...newNotice, target_role: role.value }); }}
                         className={`px-4 py-3 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all border-2 flex items-center gap-2 ${
                           newNotice.target_role === role.value 
                             ? 'bg-yellow-400 border-slate-900 text-slate-900 shadow-lg' 
@@ -222,7 +264,7 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
                     ].map((cat) => (
                       <button
                         key={cat.value}
-                        onClick={() => setNewNotice({ ...newNotice, category: cat.value })}
+                        onClick={() => { clearError('category'); setNewNotice({ ...newNotice, category: cat.value }); }}
                         className={`px-4 py-3 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all border-2 flex items-center gap-2 ${
                           newNotice.category === cat.value 
                             ? 'bg-yellow-400 border-slate-900 text-slate-900 shadow-lg' 
@@ -240,20 +282,20 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser }) =>
               <div>
                 <label className="block text-[9px] font-black text-slate-400 uppercase mb-2 ml-2">Título do Aviso *</label>
                 <input 
-                  className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-transparent focus:border-yellow-400 transition-all"
+                  className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 focus:border-yellow-400 transition-all ${errors.has('title') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                   placeholder="Ex: Reunião de Segurança"
                   value={newNotice.title}
-                  onChange={e => setNewNotice({ ...newNotice, title: e.target.value })}
+                  onChange={e => { clearError('title'); setNewNotice({ ...newNotice, title: e.target.value }); }}
                 />
               </div>
 
               <div>
                 <label className="block text-[9px] font-black text-slate-400 uppercase mb-2 ml-2">Conteúdo da Mensagem *</label>
                 <textarea 
-                  className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-transparent focus:border-yellow-400 transition-all min-h-[120px] resize-none"
+                  className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 focus:border-yellow-400 transition-all min-h-[120px] resize-none ${errors.has('content') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
                   placeholder="Descreva o aviso detalhadamente..."
                   value={newNotice.content || ''}
-                  onChange={e => setNewNotice({ ...newNotice, content: e.target.value })}
+                  onChange={e => { clearError('content'); setNewNotice({ ...newNotice, content: e.target.value }); }}
                 />
               </div>
 
