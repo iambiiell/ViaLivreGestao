@@ -12,7 +12,6 @@ import {
   deleteRowById,
   deleteByField,
   clearTableData,
-  getOperationalContext,
   authenticateUser,
   lookupUserForReset,
   resetUserPassword,
@@ -98,71 +97,6 @@ function getValidGeminiApiKey(): string | null {
     return candidate.trim();
   }
   return null;
-}
-
-function generateLocalTicoResponse(prompt: string, operationalData: any, _focus?: string): string {
-  const p = (prompt || '').toLowerCase();
-  const fleet = operationalData.fleetSummary || { total: 0, active: 0, maintenance: 0, vehicles: [] };
-  const routes = operationalData.routesSummary || { totalActiveRoutes: 0, routes: [] };
-  const occurrences = operationalData.occurrencesSummary || { pendingOccurrences: 0, occurrences: [] };
-  const trips = operationalData.tripsSummary || { totalTripsLogged: 0, recentTrips: [] };
-
-  if (p.includes('frota') || p.includes('veículo') || p.includes('veiculo') || p.includes('ônibus') || p.includes('onibus')) {
-    const maintList = (fleet.vehicles || [])
-      .filter((v: any) => v.status === 'MAINTENANCE' || v.status === 'MANUTENÇÃO' || v.status === 'MANUTENCAO')
-      .map((v: any) => `${v.prefix || v.plate || 'Veículo'} (${v.model || 'Ônibus'})`)
-      .slice(0, 5)
-      .join(', ');
-
-    return `Olá! Sou o Tico, o Assistente Operacional do ViaLivre Gestão. Aqui está o resumo da nossa frota no Aiven PostgreSQL:
-• Frota Total: ${fleet.total} veículos cadastrados
-• Em Operação: ${fleet.active} veículos ativos
-• Em Manutenção: ${fleet.maintenance} veículos${maintList ? ` (Ex: ${maintList})` : ''}
-
-A taxa de disponibilidade da frota está em ${fleet.total > 0 ? Math.round((fleet.active / fleet.total) * 100) : 100}%. Todos os veículos ativos estão liberados para cumprimento das ordens de serviço.`;
-  }
-
-  if (p.includes('manuten') || p.includes('oficina') || p.includes('revis') || p.includes('preventiv') || p.includes('quebr')) {
-    const maintVehicles = (fleet.vehicles || [])
-      .filter((v: any) => v.status === 'MAINTENANCE' || v.status === 'MANUTENÇÃO' || v.status === 'MANUTENCAO')
-      .slice(0, 6);
-
-    let text = `Olá! Sou o Tico. Atualmente temos ${fleet.maintenance} veículo(s) com registro de manutenção preventiva ou corretiva no Aiven PostgreSQL.\n`;
-    if (maintVehicles.length > 0) {
-      text += `\nVeículos em oficina:\n` + maintVehicles.map((v: any) => `• Prefixo ${v.prefix || v.plate}: ${v.model || 'Ônibus'} - ${v.notes || 'Aguardando liberação mecânica'}`).join('\n');
-    } else {
-      text += `\nNenhum veículo em parada técnica crítica no momento. Toda a frota ativa está liberada para escalas.`;
-    }
-    return text;
-  }
-
-  if (p.includes('rota') || p.includes('itinerár') || p.includes('linha') || p.includes('horário') || p.includes('horario') || p.includes('escala')) {
-    const routeSample = (routes.routes || []).slice(0, 6).map((r: any) => `• Linha ${r.prefixo_linha || 'N/A'}: ${r.origin || 'Origem'} ⇄ ${r.destination || 'Destino'}`).join('\n');
-    return `Olá! Sou o Tico. Temos ${routes.totalActiveRoutes} itinerário(s) cadastrado(s) no Aiven PostgreSQL:\n\n${routeSample || '• Linhas ativas regulares em circulação'}\n\nTodas as linhas sincronizadas com as viagens programadas.`;
-  }
-
-  if (p.includes('ocorrên') || p.includes('ocorren') || p.includes('problema') || p.includes('incidente') || p.includes('aviso')) {
-    if (occurrences.pendingOccurrences > 0) {
-      const sample = (occurrences.occurrences || []).slice(0, 4).map((o: any) => `• ${o.title || o.type || 'Alerta'}: ${o.description || 'Pendente de validação'}`).join('\n');
-      return `Olá! Sou o Tico. Identifiquei ${occurrences.pendingOccurrences} ocorrência(s) pendente(s) no sistema:\n\n${sample}\n\nRecomendo verificar a aba de Ocorrências para despacho operacional prioritário.`;
-    } else {
-      return `Olá! Sou o Tico. Não há ocorrências pendentes no momento. A operação segue fluida e dentro dos horários planejados.`;
-    }
-  }
-
-  if (p.includes('viagen') || p.includes('viagem') || p.includes('saída') || p.includes('partida')) {
-    return `Olá! Sou o Tico. No banco Aiven PostgreSQL temos ${trips.totalTripsLogged} viagem(ns) registradas no histórico operacional. As escalas programadas estão sendo acompanhadas em tempo real.`;
-  }
-
-  return `Olá! Sou o Tico, o Assistente Operacional Inteligente do ViaLivre Gestão.
-
-Sincronizado diretamente com o banco Aiven PostgreSQL:
-• Frota Operacional: ${fleet.active}/${fleet.total} veículos em operação (${fleet.maintenance} em manutenção)
-• Rotas Ativas: ${routes.totalActiveRoutes} linhas cadastradas
-• Ocorrências Pendentes: ${occurrences.pendingOccurrences} registros
-• Histórico de Viagens: ${trips.totalTripsLogged} viagens
-
-Como posso auxiliar na gestão operacional hoje? Posso detalhar itinerários, status de ônibus, manutenções preventivas ou escalas.`;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}) {
@@ -504,90 +438,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   // ==========================================
-  // 5. OPERATIONAL CONTEXT & AI ASSISTANT ("TICO")
+  // 5. AI UTILITIES
   // ==========================================
-  app.get('/api/ai/operational-context', async (req, res) => {
-    try {
-      const systemId = getSystemIdFromRequest(req);
-      const context = await getOperationalContext(systemId);
-      res.json(context);
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to fetch operational context' });
-    }
-  });
-
-  app.post('/api/ai/assistant', async (req, res) => {
-    const { prompt, focus } = req.body;
-    const systemId = getSystemIdFromRequest(req);
-
-    try {
-      const operationalData = await getOperationalContext(systemId);
-      const apiKey = getValidGeminiApiKey();
-
-      if (apiKey) {
-        try {
-          const ai = new GoogleGenAI({
-            apiKey,
-            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-          });
-
-          const systemPrompt = `Você é o Tico, o Assistente Operacional Inteligente do ViaLivre Gestão, um sistema avançado de transporte público e gerenciamento de frotas rodoviárias e urbanas.
-Você está conectado diretamente em tempo real à base de dados Aiven PostgreSQL da ViaLivre.
-Você tem acesso em tempo real ao contexto operacional abaixo:
-
---- DADOS OPERACIONAIS EM TEMPO REAL (AIVEN POSTGRESQL) ---
-- Frota Total: ${operationalData.fleetSummary.total} veículos (${operationalData.fleetSummary.active} operacionais / ${operationalData.fleetSummary.maintenance} em oficina ou manutenção).
-- Lista de Veículos: ${JSON.stringify(operationalData.fleetSummary.vehicles.slice(0, 30))}
-- Rotas / Itinerários: ${JSON.stringify(operationalData.routesSummary.routes.slice(0, 30))}
-- Viagens Recentes / Programadas: ${JSON.stringify(operationalData.tripsSummary.recentTrips.slice(0, 30))}
-- Ocorrências e Avisos Técnicos: ${JSON.stringify(operationalData.occurrencesSummary.occurrences.slice(0, 20))}
------------------------------------------------------------
-
-Instruções:
-- Apresente-se como Tico sempre que apropriado.
-- Seja conciso, ágil, prestativo e profissional.
-- Baseie suas respostas estritamente no contexto da frota, rotas e escala do sistema ViaLivre.`;
-
-          const response = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents: [
-              { role: 'user', parts: [{ text: `${systemPrompt}\n\nFoco da consulta: ${focus || 'Geral'}\nPergunta do operador: "${prompt}"` }] }
-            ]
-          });
-
-          if (response.text) {
-            return res.json({
-              reply: response.text,
-              contextSummary: operationalData
-            });
-          }
-        } catch (geminiErr: any) {
-          console.warn('[Tico AI Assistant] Operando com inteligência operacional PostgreSQL nativa:', geminiErr?.message || geminiErr);
-        }
-      }
-
-      const reply = generateLocalTicoResponse(prompt, operationalData, focus);
-      return res.json({
-        reply,
-        contextSummary: operationalData
-      });
-    } catch (err: any) {
-      console.warn('[Tico AI Assistant] Erro no endpoint:', err?.message || err);
-      return res.json({
-        reply: 'Olá, sou o Tico! A central de inteligência operacional está sincronizada com o banco de dados Aiven PostgreSQL.',
-        contextSummary: {
-          timestamp: new Date().toISOString(),
-          database: 'Aiven PostgreSQL',
-          fleetSummary: { total: 0, active: 0, maintenance: 0, vehicles: [] },
-          routesSummary: { totalActiveRoutes: 0, routes: [] },
-          tripsSummary: { totalTripsLogged: 0, recentTrips: [] },
-          occurrencesSummary: { pendingOccurrences: 0, occurrences: [] },
-          companiesSummary: { companies: [] }
-        }
-      });
-    }
-  });
-
   app.post('/api/ai/maintenance-estimate', async (req, res) => {
     const { techReport } = req.body;
     const apiKey = getValidGeminiApiKey();

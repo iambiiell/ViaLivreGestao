@@ -2464,74 +2464,7 @@ export async function resetUserPassword(userId: string, newPassword: string): Pr
 }
 
 // ==========================================
-// 7. CONTEXTO OPERACIONAL (TICO IA)
-// ==========================================
-export async function getOperationalContext(systemId?: string | null) {
-  const emptyContext = {
-    timestamp: new Date().toISOString(),
-    database: 'Aiven PostgreSQL',
-    fleetSummary: { total: 0, active: 0, maintenance: 0, vehicles: [] },
-    routesSummary: { totalActiveRoutes: 0, routes: [] },
-    tripsSummary: { totalTripsLogged: 0, recentTrips: [] },
-    occurrencesSummary: { pendingOccurrences: 0, occurrences: [] },
-    companiesSummary: { companies: [] }
-  };
-
-  if (!pool) return emptyContext;
-
-  try {
-    if (!dbInitialized) await initDatabase();
-
-    const sysFilter = systemId || null;
-    const [routes, trips, vehicles, companies, occurrences] = await Promise.all([
-      fetchAllRows('routes', { limit: 100 }, { systemId: sysFilter, bypassSystemId: !sysFilter }),
-      fetchAllRows('trips', { limit: 100 }, { systemId: sysFilter, bypassSystemId: !sysFilter }),
-      fetchAllRows('vehicles', { limit: 100 }, { systemId: sysFilter, bypassSystemId: !sysFilter }),
-      fetchAllRows('companies', { limit: 50 }, { systemId: sysFilter, bypassSystemId: !sysFilter }),
-      fetchAllRows('occurrences', { limit: 50 }, { systemId: sysFilter, bypassSystemId: !sysFilter })
-    ]);
-
-    const pendingOccurrences = occurrences.filter((o: any) => o.status !== 'Concluído');
-    const totalFleet = vehicles.length;
-    const activeFleet = vehicles.filter((v: any) => v.status === 'ATIVO' || v.is_operational === true).length;
-    const maintenanceFleet = vehicles.filter((v: any) => v.status === 'MANUTENÇÃO' || v.status === 'MANUTENCAO' || v.inspection_status === 'REPROVADO').length;
-
-    return {
-      timestamp: new Date().toISOString(),
-      database: 'Aiven PostgreSQL',
-      fleetSummary: {
-        total: totalFleet,
-        active: activeFleet,
-        maintenance: maintenanceFleet,
-        vehicles
-      },
-      routesSummary: {
-        totalActiveRoutes: routes.length,
-        routes
-      },
-      tripsSummary: {
-        totalTripsLogged: trips.length,
-        recentTrips: trips
-      },
-      occurrencesSummary: {
-        pendingOccurrences: pendingOccurrences.length,
-        occurrences: pendingOccurrences
-      },
-      companiesSummary: {
-        companies
-      }
-    };
-  } catch (err: any) {
-    console.error('[Aiven DB] Error assembling operational context:', err?.message || err);
-    return {
-      ...emptyContext,
-      error: err?.message || 'Erro ao consultar contexto operacional'
-    };
-  }
-}
-
-// ==========================================
-// 8. RESTAURAÇÃO COMPLETA DE BACKUP JSON MULTI-TENANT
+// 7. RESTAURAÇÃO COMPLETA DE BACKUP JSON MULTI-TENANT
 // ==========================================
 const BACKUP_TABLE_ALIASES: Record<string, string> = {
   empresas: 'companies',

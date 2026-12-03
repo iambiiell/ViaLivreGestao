@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { Company, User, TicketBooth } from '../types';
-import { Plus, Pencil, Trash2, X, Building2, Phone, Mail, Loader2, MapPin, Save, Search, Ticket, UserCheck, ShieldCheck, Upload, Image as ImageIcon } from 'lucide-react';
+import { Plus, Pencil, Trash2, X, Building2, Phone, Mail, Loader2, MapPin, Save, Search, Ticket, UserCheck, ShieldCheck, Upload, Image as ImageIcon, Copy } from 'lucide-react';
 import { fetchAddress } from '../services/cep';
 import { cnpjMask, phoneMask, cepMask, ieMask } from '../utils/masks';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -128,6 +128,66 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
     setIsModalOpen(true);
   };
 
+  const buildCopySuffix = (value?: string) => {
+    const trimmed = (value || '').trim();
+    if (!trimmed) return '';
+    return /\(c[oó]pia(?:\s+\d+)?\)$/i.test(trimmed) ? trimmed : `${trimmed} (Cópia)`;
+  };
+
+  const handleDuplicateCompany = (company: Company) => {
+    const raw = company as any;
+    const { id: _id, created_at: _createdAt, updated_at: _updatedAt, ...rest } = raw;
+    const baseFantasy = (company.nome_fantasia || company.name || raw.trade_name || '').trim();
+    const baseRazao = (company.razao_social || raw.corporate_name || baseFantasy).trim();
+    const duplicatedFantasy = buildCopySuffix(baseFantasy);
+    const duplicatedRazao = buildCopySuffix(baseRazao);
+
+    setErrors(new Set());
+    setDeletingId(null);
+    setEditingId(null);
+    setActiveTab('COMPANIES');
+    setFormData({
+      ...rest,
+      active: company.active !== undefined ? company.active : true,
+      name: duplicatedFantasy,
+      nome_fantasia: duplicatedFantasy,
+      razao_social: duplicatedRazao,
+      cnpj: company.cnpj || '',
+      ie: company.ie || '',
+      cep: company.cep || raw.address_zip_code || '',
+      address_street: company.address_street || raw.logradouro || '',
+      address_number: company.address_number || raw.numero || '',
+      address_neighborhood: company.address_neighborhood || raw.bairro || '',
+      address_city: company.address_city || raw.cidade || raw.city || '',
+      address_state: company.address_state || raw.uf || raw.state || '',
+      address_complement: company.address_complement || raw.complemento || '',
+      contact_email: company.contact_email || raw.email || '',
+      contact_phone: company.contact_phone || raw.phone || raw.telefone || '',
+      logo_url: company.logo_url || ''
+    });
+    setIsModalOpen(true);
+    addToast('Dados da empresa duplicados. Revise e salve o novo cadastro.', 'warning');
+  };
+
+  const handleDuplicateBooth = (booth: TicketBooth) => {
+    const raw = booth as any;
+    const { id: _id, created_at: _createdAt, updated_at: _updatedAt, ...rest } = raw;
+    const duplicatedName = buildCopySuffix(booth.name);
+
+    setErrors(new Set());
+    setDeletingId(null);
+    setEditingId(null);
+    setActiveTab('BOOTHS');
+    setBoothData({
+      ...rest,
+      active: booth.active !== undefined ? booth.active : true,
+      name: duplicatedName,
+      company_id: booth.company_id || (companies.length > 0 ? companies[0].id : undefined)
+    });
+    setIsModalOpen(true);
+    addToast('Dados do guichê duplicados. Revise e salve o novo cadastro.', 'warning');
+  };
+
   const handleCepChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = cepMask(e.target.value);
     if (activeTab === 'COMPANIES') setFormData(prev => ({ ...prev, cep: val }));
@@ -231,9 +291,9 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {activeTab === 'COMPANIES' ? filteredCompanies.map(company => (
-            <CompanyCard key={company.id} company={company} onEdit={() => handleOpenModal(company)} onDelete={() => onDeleteCompany(company.id)} isDeleting={deletingId === company.id} setDeletingId={setDeletingId} />
+            <CompanyCard key={company.id} company={company} onDuplicate={() => handleDuplicateCompany(company)} onEdit={() => handleOpenModal(company)} onDelete={() => onDeleteCompany(company.id)} isDeleting={deletingId === company.id} setDeletingId={setDeletingId} />
         )) : filteredBooths.map(booth => (
-            <BoothCard key={booth.id} booth={booth} onEdit={() => handleOpenModal(booth)} onDelete={() => onDeleteBooth(booth.id)} isDeleting={deletingId === booth.id} setDeletingId={setDeletingId} />
+            <BoothCard key={booth.id} booth={booth} onDuplicate={() => handleDuplicateBooth(booth)} onEdit={() => handleOpenModal(booth)} onDelete={() => onDeleteBooth(booth.id)} isDeleting={deletingId === booth.id} setDeletingId={setDeletingId} />
         ))}
       </div>
 
@@ -481,7 +541,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
   );
 };
 
-const CompanyCard = ({ company, onEdit, onDelete, isDeleting, setDeletingId }: any) => (
+const CompanyCard = ({ company, onDuplicate, onEdit, onDelete, isDeleting, setDeletingId }: any) => (
     <div className="bg-white dark:bg-zinc-900 p-6 rounded-[2.5rem] border border-slate-100 dark:border-zinc-800 shadow-sm relative overflow-hidden flex flex-col h-full group hover:shadow-xl transition-all">
         <div className="flex items-center gap-4 mb-6">
             <div className="w-14 h-14 bg-indigo-50 dark:bg-indigo-900/10 rounded-2xl flex items-center justify-center text-indigo-600 transition-colors overflow-hidden border border-slate-200 dark:border-zinc-800 p-1">
@@ -516,17 +576,18 @@ const CompanyCard = ({ company, onEdit, onDelete, isDeleting, setDeletingId }: a
             <p className="flex items-center gap-1"><Phone size={12}/> {company.contact_phone}</p>
         </div>
         <div className="flex gap-2 pt-4 border-t border-slate-50 dark:border-zinc-800 justify-end mt-4 transition-colors">
-            <button onClick={onEdit} className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"><Pencil size={18} /></button>
+            <button onClick={onDuplicate} title="Duplicar Empresa" className="p-3 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/10 rounded-xl transition-all"><Copy size={18} /></button>
+            <button onClick={onEdit} title="Editar Empresa" className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"><Pencil size={18} /></button>
             {isDeleting ? (
                 <button onClick={onDelete} className="px-4 py-2 bg-red-600 text-white text-[9px] font-black uppercase rounded-xl shadow-lg transition-all">SIm</button>
             ) : (
-                <button onClick={() => setDeletingId(company.id)} className="p-3 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-xl transition-all"><Trash2 size={18} /></button>
+                <button onClick={() => setDeletingId(company.id)} title="Excluir Empresa" className="p-3 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-xl transition-all"><Trash2 size={18} /></button>
             )}
         </div>
     </div>
 );
 
-const BoothCard = ({ booth, onEdit, onDelete, isDeleting, setDeletingId }: any) => (
+const BoothCard = ({ booth, onDuplicate, onEdit, onDelete, isDeleting, setDeletingId }: any) => (
     <div className="bg-white dark:bg-zinc-900 p-6 rounded-[2.5rem] border border-slate-100 dark:border-zinc-800 shadow-sm relative overflow-hidden flex flex-col h-full group hover:shadow-xl transition-all">
         <div className="flex items-center gap-4 mb-6">
             <div className="w-14 h-14 bg-yellow-50 dark:bg-yellow-900/10 rounded-2xl flex items-center justify-center text-yellow-600 transition-colors"><Ticket size={28} /></div>
@@ -544,11 +605,12 @@ const BoothCard = ({ booth, onEdit, onDelete, isDeleting, setDeletingId }: any) 
             <p className="flex items-center gap-1"><Phone size={12}/> {booth.phone}</p>
         </div>
         <div className="flex gap-2 pt-4 border-t border-slate-50 dark:border-zinc-800 justify-end mt-4 transition-colors">
-            <button onClick={onEdit} className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"><Pencil size={18} /></button>
+            <button onClick={onDuplicate} title="Duplicar Guichê" className="p-3 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/10 rounded-xl transition-all"><Copy size={18} /></button>
+            <button onClick={onEdit} title="Editar Guichê" className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"><Pencil size={18} /></button>
             {isDeleting ? (
                 <button onClick={onDelete} className="px-4 py-2 bg-red-600 text-white text-[9px] font-black uppercase rounded-xl shadow-lg transition-all">Remover</button>
             ) : (
-                <button onClick={() => setDeletingId(booth.id)} className="p-3 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-xl transition-all"><Trash2 size={18} /></button>
+                <button onClick={() => setDeletingId(booth.id)} title="Excluir Guichê" className="p-3 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-xl transition-all"><Trash2 size={18} /></button>
             )}
         </div>
     </div>

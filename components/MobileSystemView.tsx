@@ -55,7 +55,6 @@ import {
   Activity,
   ShieldCheck,
   Settings2,
-  Bot,
   BusFront,
   ArrowLeft,
   GripVertical,
@@ -737,16 +736,6 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
         icon: Bell,
         color: 'text-rose-600 dark:text-rose-400 bg-rose-500/20',
         action: () => { setActiveSubView('notifications'); setActiveFullView(null); setIsHamburgerOpen(false); },
-        allowed: true
-      },
-      {
-        id: 'operational-ai',
-        label: 'Tico (Assistente IA)',
-        category: 'Ajuda',
-        description: 'Assistente operacional inteligente do sistema',
-        icon: Bot,
-        color: 'text-blue-600 dark:text-blue-400 bg-blue-500/20',
-        action: () => { handleOpenFullView('operational-ai'); },
         allowed: true
       },
       {

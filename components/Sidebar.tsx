@@ -1,13 +1,12 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { LayoutDashboard, Map, Calendar, LogOut, UsersRound, Building2, ShieldCheck, Bus, ClipboardList, MapPin, UserCircle, X, Menu, Bell, Sun, Moon, BusFront, BarChart, Wrench, Ticket, ClipboardCheck, Settings2, Timer, Banknote, Briefcase, HelpCircle, Headphones, Sparkles, ShieldAlert, Key, CreditCard, PlayCircle, DollarSign, Activity, Palette, Wifi, WifiOff, Cloud, CloudOff, RefreshCw, CheckCircle2, Pipette, Check, Layers, ChevronRight, Search, ArrowRight, User as UserIcon, AlertCircle, Pencil, Bot, Smartphone, Lock } from 'lucide-react';
+import { LayoutDashboard, Map, Calendar, LogOut, UsersRound, Building2, ShieldCheck, Bus, ClipboardList, MapPin, UserCircle, X, Menu, Bell, Sun, Moon, BusFront, BarChart, Wrench, Ticket, ClipboardCheck, Settings2, Timer, Banknote, Briefcase, HelpCircle, Headphones, Sparkles, ShieldAlert, Key, CreditCard, PlayCircle, DollarSign, Activity, Palette, Wifi, WifiOff, Cloud, CloudOff, RefreshCw, CheckCircle2, Pipette, Check, Layers, ChevronRight, Search, ArrowRight, User as UserIcon, AlertCircle, Pencil, Smartphone, Lock } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ViewState, User, ThemeMode, RoleConfig, SystemSettings, BusRoute, Vehicle, Notice, Trip, ImpCard } from '../types';
 import { db, DbStatus } from '../services/database';
 import { PRESET_THEME_COLORS, resolveThemeColors, isValidHexColor, applyThemeVariables } from '../utils/themeHelper';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
-import { OperationalAiAssistantModal } from './OperationalAiAssistantModal';
 
 interface SidebarProps {
   currentView: ViewState;
@@ -92,7 +91,6 @@ const Sidebar: React.FC<SidebarProps> = ({
   isClockedIn = null
 }) => {
   const [showThemePopup, setShowThemePopup] = React.useState(false);
-  const [showAiModal, setShowAiModal] = useState(false);
   const [dbStatus, setDbStatus] = useState<DbStatus>(db.getStatus());
   const [isRetryingSync, setIsRetryingSync] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<number | null>(() => {
@@ -226,7 +224,6 @@ const Sidebar: React.FC<SidebarProps> = ({
   };
   const allMenuItems = [
     { id: 'operation-center', label: 'CENTRO OPERACIONAL', icon: PlayCircle },
-    { id: 'operational-ai', label: 'TICO (ASSISTENTE IA)', icon: Bot },
     { id: 'monitoring', label: 'MONITORAMENTO', icon: Activity },
     { id: 'dashboard', label: 'PAINEL GERAL', icon: LayoutDashboard, accessKey: 'access_dashboard' },
     { id: 'management', label: 'GESTÃO GLOBAL', icon: Briefcase, accessKey: 'access_global_management' },
@@ -293,7 +290,6 @@ const Sidebar: React.FC<SidebarProps> = ({
     return allMenuItems.filter(item => {
       // Utilities always available
       if (item.id === 'about' || item.id === 'guided-tour' || item.id === 'mobile-view') return true;
-      if (item.id === 'operational-ai') return isFullAdmin || assignedPerms.has('operational-ai');
 
       // Master subscription controls
       if (item.id === 'subscriptions') {
@@ -720,15 +716,6 @@ const Sidebar: React.FC<SidebarProps> = ({
           <Sparkles size={20} className="sm:w-5 sm:h-5 group-hover:scale-110 transition-transform" />
         </button>
 
-        <button 
-          id="tour-ai-assistant-btn"
-          onClick={() => setShowAiModal(true)} 
-          className="p-2 sm:p-2 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 rounded-2xl transition-all relative group" 
-          title="Tico - Assistente Operacional IA (Supabase)"
-        >
-          <Bot size={20} className="sm:w-5 sm:h-5 group-hover:scale-110 transition-transform" />
-        </button>
-
         {/* Botão de Alternar Versão Mobile (412 × 732 px) */}
         <button
           id="tour-mobile-mode-btn"
@@ -916,9 +903,6 @@ const Sidebar: React.FC<SidebarProps> = ({
                         }
                         if (item.id === 'guided-tour') {
                           onOpenGuidedTour?.();
-                          onClose();
-                        } else if (item.id === 'operational-ai') {
-                          setShowAiModal(true);
                           onClose();
                         } else if (item.id === 'mobile-view') {
                           onToggleMobileMode?.();
@@ -1488,11 +1472,6 @@ const Sidebar: React.FC<SidebarProps> = ({
         </div>
       )}
     </AnimatePresence>
-
-    <OperationalAiAssistantModal
-      isOpen={showAiModal}
-      onClose={() => setShowAiModal(false)}
-    />
     </>
   );
 };
