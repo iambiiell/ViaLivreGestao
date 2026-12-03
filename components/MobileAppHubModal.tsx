@@ -333,7 +333,7 @@ export default function App() {
                     <Text style={styles.routeBadge}>{r.code || 'LINHA'}</Text>
                     <Text style={styles.cardTitle}>{r.name}</Text>
                   </View>
-                  <Text style={styles.cardSub}>Tarifa: R$ {Number(r.fare || 4.5).toFixed(2)}</Text>
+                  <Text style={styles.cardSub}>Tarifa: R$ {(Number.isFinite(Number(r.fare)) ? Number(r.fare) : 4.5).toFixed(2)}</Text>
                   {r.empresa_autuante && (
                     <Text style={[styles.cardSub, { color: '#f59e0b', fontWeight: 'bold', marginTop: 2 }]}>
                       • Autuante: {r.empresa_autuante}
@@ -443,7 +443,7 @@ export default function App() {
 
             <View style={styles.balanceCard}>
               <Text style={styles.balanceLabel}>Saldo Disponível</Text>
-              <Text style={styles.balanceValue}>R$ {Number(userCard?.balance || 54.00).toFixed(2)}</Text>
+              <Text style={styles.balanceValue}>R$ {(Number.isFinite(Number(userCard?.balance)) ? Number(userCard?.balance) : 54.00).toFixed(2)}</Text>
               <Text style={styles.balanceCardNumber}>Nº {rawCardNumber}</Text>
             </View>
 

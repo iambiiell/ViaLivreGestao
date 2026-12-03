@@ -8,6 +8,7 @@ import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
 import TimetableExportModal, { TimeLegendEntry } from './TimetableExportModal';
 import BatchTimetableExportModal from './BatchTimetableExportModal';
 import LegendSymbolSelectorModal, { OperationDayKey } from './LegendSymbolSelectorModal';
+import { toNum, formatFixed } from '../utils/number';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -623,7 +624,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       
       const routeSales = allSales.filter(s => tripIds.has(s.trip_id) || s.route_id === routeId);
       
-      const revenue = routeSales.reduce((acc, s) => acc + (s.total_price || 0), 0);
+      const revenue = routeSales.reduce((acc, s) => acc + toNum(s.total_price), 0);
       
       setRouteMetrics({
         totalTrips: routeTrips.length,
@@ -835,7 +836,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         name,
         origin: originInput?.value.toUpperCase() || formData.origin || '',
         destination: destInput?.value.toUpperCase() || formData.destination || '',
-        price: formData.price || 0
+        price: toNum(formData.price)
     };
     
     setFormData(prev => ({ ...prev, sections: [...(prev.sections || []), newSection] }));
@@ -853,13 +854,12 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
   const handleCurrencyChange = (value: string, field: keyof BusRoute) => {
     const numericValue = value.replace(/\D/g, '');
-    const floatValue = parseFloat(numericValue) / 100;
+    const floatValue = (parseFloat(numericValue) || 0) / 100;
     setFormData({ ...formData, [field]: floatValue });
   };
 
-  const formatCurrencyValue = (value: number | undefined) => {
-    if (value === undefined || value === null) return 'R$ 0,00';
-    return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const formatCurrencyValue = (value: number | string | undefined) => {
+    return toNum(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
 
   const handleOpenModal = (route?: BusRoute, defaultTab: ModalTab = 'geral') => {
@@ -869,9 +869,16 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         setEditingId(route.id);
         const data = { 
           ...initialForm, 
-          ...route, 
+          ...route,
+          price: toNum(route.price),
+          toll: toNum(route.toll),
+          boarding_fee: toNum(route.boarding_fee),
+          fees: toNum(route.fees),
+          duration_minutes: toNum(route.duration_minutes),
           exibir_codigo_letreiro: route.exibir_codigo_letreiro ?? false,
-          sections: (route.sections || []).filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination))
+          sections: (route.sections || [])
+            .filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination))
+            .map((s: any) => ({ ...s, price: toNum(s.price) }))
         };
         setFormData(data);
         if (route.letreiro_cor) {
@@ -1334,11 +1341,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                   <DollarSign size={16} className="text-emerald-500"/> Tarifas e Custos
                 </h4>
                 <div className="space-y-2 text-sm font-bold">
-                  <div className="flex justify-between"><span className="text-slate-500">Tarifa Base:</span><span>R$ {(route.price || 0).toFixed(2)}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-500">Pedágio:</span><span>R$ {(route.toll || 0).toFixed(2)}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-500">Taxas:</span><span>R$ {(route.fees || 0).toFixed(2)}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Tarifa Base:</span><span>R$ {formatFixed(route.price)}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Pedágio:</span><span>R$ {formatFixed(route.toll)}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Taxas:</span><span>R$ {formatFixed(route.fees)}</span></div>
                   <div className="flex justify-between pt-3 border-t border-slate-200 dark:border-zinc-800 text-emerald-600 font-black text-base">
-                    <span>Total:</span><span>R$ {((route.price || 0) + (route.toll || 0) + (route.fees || 0)).toFixed(2)}</span>
+                    <span>Total:</span><span>R$ {formatFixed(toNum(route.price) + toNum(route.toll) + toNum(route.fees))}</span>
                   </div>
                 </div>
               </div>
@@ -1484,7 +1491,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               <div className="flex justify-between items-center pt-4 border-t dark:border-zinc-800 mt-auto">
                   <div className="flex flex-col">
                       <span className="text-[8px] font-black text-black dark:text-white uppercase">Tarifa Final</span>
-                      <span className="text-emerald-600 font-black">R$ {((route.price || 0) + (route.toll || 0) + (route.fees || 0)).toFixed(2)}</span>
+                      <span className="text-emerald-600 font-black">R$ {formatFixed(toNum(route.price) + toNum(route.toll) + toNum(route.fees))}</span>
                   </div>
                   <div className="flex gap-1 items-center">
                       <button onClick={() => handleOpenExportModal(route)} className="p-2 text-[#ff6a00] hover:bg-orange-50 dark:hover:bg-orange-950/30 rounded-xl transition-all" title="Exportar Grade (PNG)"><Download size={18} /></button>
@@ -1578,7 +1585,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   <p className="text-[8px] font-black text-slate-400 uppercase">{new Date(sale.created_at).toLocaleDateString()} {sale.departure_time || ''}</p>
                                 </div>
                                 <div className="text-right">
-                                  <p className="text-[10px] font-black text-emerald-600">R$ {(Number(sale.total_price || 0)).toFixed(2)}</p>
+                                  <p className="text-[10px] font-black text-emerald-600">R$ {formatFixed(sale.total_price)}</p>
                                   <p className="text-[8px] font-black text-slate-500 uppercase">{sale.payment_method}</p>
                                 </div>
                               </div>
@@ -1818,7 +1825,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             <div>
                                 <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Tarifa Final R$</label>
                                 <div className="w-full px-5 py-4 border-2 border-emerald-400 dark:border-emerald-600 rounded-2xl font-black bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400">
-                                    {formatCurrencyValue((formData.price || 0) + (formData.toll || 0) + (formData.boarding_fee || 0) + (formData.fees || 0))}
+                                    {formatCurrencyValue(toNum(formData.price) + toNum(formData.toll) + toNum(formData.boarding_fee) + toNum(formData.fees))}
                                 </div>
                             </div>
                         </div>
@@ -2227,8 +2234,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                 <h5 className="font-black text-sm uppercase italic dark:text-white">{section.name}</h5>
                                                 <p className="text-[10px] font-black text-slate-400 uppercase">{section.origin} <ArrowRight size={10} className="inline mx-1"/> {section.destination}</p>
                                                 <div className="mt-1 flex gap-2">
-                                                    <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Pedágio: R$ {(formData.toll || 0).toFixed(2)}</span>
-                                                    <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Taxas: R$ {((formData.boarding_fee || 0) + (formData.fees || 0)).toFixed(2)}</span>
+                                                    <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Pedágio: R$ {formatFixed(formData.toll)}</span>
+                                                    <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Taxas: R$ {formatFixed(toNum(formData.boarding_fee) + toNum(formData.fees))}</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -2240,17 +2247,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                     <input 
                                                         type="number"
                                                         step="0.01"
-                                                        value={section.price}
+                                                        value={toNum(section.price)}
                                                         onChange={e => {
                                                             const newSections = [...(formData.sections || [])];
-                                                            newSections[idx] = { ...section, price: parseFloat(e.target.value) || 0 };
+                                                            newSections[idx] = { ...section, price: toNum(e.target.value) };
                                                             setFormData({ ...formData, sections: newSections });
                                                         }}
                                                         className="w-32 px-4 py-2 text-right font-black text-lg text-emerald-600 dark:text-emerald-400 bg-slate-50 dark:bg-zinc-850 border-2 border-emerald-400 dark:border-emerald-600 hover:border-emerald-500 rounded-2xl outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm transition-all"
                                                     />
                                                 </div>
                                                 <p className="text-[7px] font-black text-indigo-500 uppercase mt-1">
-                                                    Equiv. Base: R$ {Math.max(0, (section.price || 0) - (formData.toll || 0) - (formData.boarding_fee || 0) - (formData.fees || 0)).toFixed(2)}
+                                                    Equiv. Base: R$ {formatFixed(Math.max(0, toNum(section.price) - toNum(formData.toll) - toNum(formData.boarding_fee) - toNum(formData.fees)))}
                                                 </p>
                                             </div>
                                             <button 

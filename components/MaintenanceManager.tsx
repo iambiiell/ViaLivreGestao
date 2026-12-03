@@ -5,6 +5,7 @@ import { Wrench, Plus, Save, X, DollarSign, Calendar, Info, Trash2, Loader2, Bus
 import { db } from '../services/database';
 import { motion, AnimatePresence } from 'framer-motion';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import { toNum, formatFixed } from '../utils/number';
 
 interface MaintenanceManagerProps {
   vehicles: Vehicle[];
@@ -58,8 +59,8 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
       setCostInput('0.00');
       setFormData(prev => ({ ...prev, cost: 0 }));
     } else {
-      setCostInput(numericVal.toFixed(2));
-      setFormData(prev => ({ ...prev, cost: numericVal }));
+      setCostInput(formatFixed(numericVal));
+      setFormData(prev => ({ ...prev, cost: toNum(numericVal) }));
     }
   };
 
@@ -380,7 +381,7 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
           <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border dark:border-zinc-800 shadow-sm flex items-center justify-between transition-colors">
-              <div><p className="text-[9px] font-black text-slate-400 uppercase mb-1">Investimento Total</p><h4 className="text-2xl font-black text-emerald-600">R$ {logs.reduce((acc, curr) => acc + Number(curr.cost), 0).toFixed(2)}</h4></div>
+              <div><p className="text-[9px] font-black text-slate-400 uppercase mb-1">Investimento Total</p><h4 className="text-2xl font-black text-emerald-600">R$ {formatFixed(logs.reduce((acc, curr) => acc + toNum(curr.cost), 0))}</h4></div>
               <DollarSign className="text-emerald-500 opacity-20" size={32}/>
           </div>
           <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border dark:border-zinc-800 shadow-sm flex items-center justify-between transition-colors">
@@ -409,7 +410,7 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
                               <td className="px-6 py-4 font-bold dark:text-zinc-300">{log.date.split('-').reverse().join('/')}</td>
                               <td className="px-6 py-4 dark:text-zinc-300 font-black uppercase">#{v?.prefix || 'N/A'}</td>
                               <td className="px-6 py-4 dark:text-zinc-300 italic">"{log.description}"</td>
-                              <td className="px-6 py-4 text-emerald-600 font-black">R$ {Number(log.cost).toFixed(2)}</td>
+                              <td className="px-6 py-4 text-emerald-600 font-black">R$ {formatFixed(log.cost)}</td>
                               <td className="px-6 py-4 text-right">
                                   {deletingId === log.id ? (
                                     <div className="flex justify-end gap-2 animate-in fade-in slide-in-from-right-2">

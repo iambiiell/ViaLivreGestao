@@ -19,6 +19,7 @@ import { UserFine, User as AppUser, Vehicle } from '../types';
 import { db, generateUUID } from '../services/database';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatDateTime } from '../utils/dateFormatter';
+import { toNum } from '../utils/number';
 
 interface TrafficViolationManagerProps {
   userFines: UserFine[];
@@ -157,7 +158,7 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
           </div>
           <div className="text-right">
             <p className="text-[8px] font-black uppercase opacity-50">Total em Multas</p>
-            <p className="text-xl font-black">R$ {userFines.reduce((acc, v) => acc + (v.amount || 0), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</p>
+            <p className="text-xl font-black">R$ {userFines.reduce((acc, v) => acc + toNum(v.amount), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</p>
           </div>
         </div>
       </div>

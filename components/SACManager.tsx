@@ -10,6 +10,7 @@ import TransportCard, { generateCardInternalCode, generateCardNumber10Digits } f
 import { GoogleGenAI } from "@google/genai";
 import { formatDate } from '../utils/dateFormatter';
 import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
+import { toNum, formatFixed } from '../utils/number';
 
 interface SACManagerProps {
   addToast: (msg: string, type?: 'success' | 'error' | 'warning') => void;
@@ -331,12 +332,12 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
 
     setIsSaving(true);
     try {
-      const newBalance = rechargeCard.balance + amount;
+      const newBalance = toNum(rechargeCard.balance) + toNum(amount);
       await db.update('imp_cards', { ...rechargeCard, balance: newBalance });
       
       await db.create<ImpCardRecharge>('imp_card_recharges', {
         card_id: rechargeCard.id,
-        amount: amount,
+        amount: toNum(amount),
         payment_method: rechargePaymentMethod,
         created_at: new Date().toISOString()
       });
@@ -344,7 +345,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
       window.dispatchEvent(new CustomEvent('vialivre-vt-card-updated'));
       window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
 
-      addToast(`Recarga de R$ ${amount.toFixed(2)} via ${rechargePaymentMethod} realizada com sucesso!`);
+      addToast(`Recarga de R$ ${formatFixed(amount)} via ${rechargePaymentMethod} realizada com sucesso!`);
       setRechargeCard(null);
       setRechargeAmount('0,00');
       setRechargeQuery('');
@@ -506,7 +507,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                       <div className="grid grid-cols-2 gap-4">
                         <div className="bg-slate-50 dark:bg-zinc-800/50 p-3 rounded-2xl">
                           <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Saldo</p>
-                          <p className="text-sm font-black text-slate-900 dark:text-white">R$ {card.balance.toFixed(2)}</p>
+                          <p className="text-sm font-black text-slate-900 dark:text-white">R$ {formatFixed(card.balance)}</p>
                         </div>
                         <div className="bg-slate-50 dark:bg-zinc-800/50 p-3 rounded-2xl">
                           <p className="text-[8px] font-black text-slate-400 uppercase mb-1">CPF</p>
@@ -1059,7 +1060,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                 <div className="grid grid-cols-2 gap-6">
                   <div className="bg-white/40 p-6 rounded-[2rem] border-2 border-slate-900/10">
                     <p className="text-[10px] font-black uppercase text-slate-900/40 mb-1">Saldo Atual</p>
-                    <p className="text-3xl font-black text-slate-900">R$ {rechargeCard.balance.toFixed(2)}</p>
+                    <p className="text-3xl font-black text-slate-900">R$ {formatFixed(rechargeCard.balance)}</p>
                   </div>
                   <div className="bg-slate-900 p-6 rounded-[2rem] text-white">
                     <p className="text-[10px] font-black uppercase text-white/40 mb-2">Valor da Recarga</p>
@@ -1086,7 +1087,7 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                             <p className="text-[9px] font-black text-slate-900 uppercase">{h.payment_method}</p>
                             <p className="text-[7px] font-bold text-slate-900/40 uppercase">{formatDate(h.created_at)}</p>
                           </div>
-                          <p className="text-xs font-black text-slate-900">R$ {h.amount.toFixed(2)}</p>
+                          <p className="text-xs font-black text-slate-900">R$ {formatFixed(h.amount)}</p>
                         </div>
                       ))}
                     </div>

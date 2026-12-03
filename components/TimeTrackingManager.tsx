@@ -10,6 +10,7 @@ import {
 import { db } from '../services/database';
 import { NotificationService } from '../services/NotificationService';
 import { pontoIndexedDB } from '../services/pontoIndexedDB';
+import { formatFixed } from '../utils/number';
 
 interface TimeTrackingManagerProps {
   currentUser: User | null;
@@ -383,7 +384,7 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
           user_id: targetUser.id,
           break_end: autoBreakEnd,
           clock_out: nowTime,
-          total_daily_hours: Math.max(0, Number(hoursWorked.toFixed(2)))
+          total_daily_hours: Math.max(0, Number(formatFixed(hoursWorked)))
         };
         await db.update('time_tracking' as any, updated);
         addToast(`Fim de expediente registrado com sucesso às ${nowTime}!`, "success");
@@ -420,7 +421,7 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
           hours -= (parseTime(editingEntry.break_end) - parseTime(editingEntry.break_start));
         }
         if (hours < 0) hours += 24;
-        total_daily_hours = Math.max(0, Number(hours.toFixed(2)));
+        total_daily_hours = Math.max(0, Number(formatFixed(hours)));
       }
 
       const payload = {
@@ -569,7 +570,7 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
         break_start: parsedBreakStart || '',
         break_end: parsedBreakEnd || '',
         clock_out: parsedOut || '17:00',
-        total_daily_hours: Math.max(0, Number(hours.toFixed(2))),
+        total_daily_hours: Math.max(0, Number(formatFixed(hours))),
         notes: updatedNotes
       };
 
@@ -711,7 +712,7 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
         }
         if (h < 0) h += 24;
         hoursWorked = Math.max(0, h);
-        hoursWorkedText = hoursWorked.toFixed(1) + 'h';
+        hoursWorkedText = formatFixed(hoursWorked, 1) + 'h';
       }
 
       list.push({
@@ -1284,7 +1285,7 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
             <div className="bg-white dark:bg-zinc-900 p-5 rounded-3xl border border-slate-200 dark:border-zinc-800 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[9px] font-black text-slate-400 uppercase mb-1">Horas Trabalhadas no Período</p>
-                <h4 className="text-2xl font-black text-slate-900 dark:text-white">{periodStats.totalHours.toFixed(1)}h</h4>
+                <h4 className="text-2xl font-black text-slate-900 dark:text-white">{formatFixed(periodStats.totalHours, 1)}h</h4>
               </div>
               <div className="p-3 bg-yellow-400/20 text-yellow-600 rounded-2xl">
                 <Clock size={24} />
@@ -1304,7 +1305,7 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
             <div className="bg-white dark:bg-zinc-900 p-5 rounded-3xl border border-slate-200 dark:border-zinc-800 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[9px] font-black text-slate-400 uppercase mb-1">Horas Extras Estimadas</p>
-                <h4 className="text-2xl font-black text-indigo-600 dark:text-indigo-400">{periodStats.extraHours.toFixed(1)}h</h4>
+                <h4 className="text-2xl font-black text-indigo-600 dark:text-indigo-400">{formatFixed(periodStats.extraHours, 1)}h</h4>
               </div>
               <div className="p-3 bg-indigo-500/20 text-indigo-600 rounded-2xl">
                 <TrendingUp size={24} />

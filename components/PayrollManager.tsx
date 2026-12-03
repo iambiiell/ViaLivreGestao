@@ -4,6 +4,7 @@ import { User, PayrollRecord, Company, PayrollRubric, Occurrence, RoleConfig } f
 import { Banknote, Search, Loader2, Save, X, Calculator, Plus, Info, Trash2, Printer, CheckCircle2, UserCircle, Briefcase, FileCheck, Layers, ArrowRight, Percent, History, Download, Eye, RefreshCw } from 'lucide-react';
 import { db } from '../services/database';
 import { formatDate } from '../utils/dateFormatter';
+import { toNum, formatFixed } from '../utils/number';
 
 declare const html2pdf: any;
 
@@ -53,7 +54,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
       rc.base_role === user.role
     );
     if (matchedRole) {
-      return matchedRole.base_salary;
+      return toNum(matchedRole.base_salary);
     }
     
     if (user.role === 'ADMIN') return 4500;
@@ -66,7 +67,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
 
   const baseSalaryValue = useMemo(() => {
     const base = items.find(i => i.code === '001');
-    return base?.value || collaboratorSalary || 0;
+    return toNum(base?.value) || toNum(collaboratorSalary) || 0;
   }, [items, collaboratorSalary]);
 
   const filteredAvailableRubrics = useMemo(() => {
@@ -79,8 +80,8 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
   }, [availableRubrics, rubricSearch]);
 
   const totals = useMemo(() => {
-      const earnings = items.filter(i => i.type === 'EARNING').reduce((acc, i) => acc + i.value, 0);
-      const deductions = items.filter(i => i.type === 'DEDUCTION').reduce((acc, i) => acc + i.value, 0);
+      const earnings = items.filter(i => i.type === 'EARNING').reduce((acc, i) => acc + toNum(i.value), 0);
+      const deductions = items.filter(i => i.type === 'DEDUCTION').reduce((acc, i) => acc + toNum(i.value), 0);
       return { earnings, deductions, net: earnings - deductions };
   }, [items]);
 
@@ -524,7 +525,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
                                         </td>
                                         <td className="px-4 py-3">
                                             <span className={`font-black ${item.type === 'DEDUCTION' ? 'text-red-500' : item.type === 'INFO' ? 'text-indigo-400' : 'text-emerald-600'}`}>
-                                                {item.value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                                                {toNum(item.value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                                             </span>
                                         </td>
                                         <td className="px-4 py-3 text-right">
@@ -540,15 +541,15 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
                         <div className="flex gap-10">
                             <div className="text-center">
                                 <p className="text-[8px] font-black text-yellow-400 uppercase">Vencimentos</p>
-                                <p className="text-lg font-black text-white">R$ {totals.earnings.toFixed(2)}</p>
+                                <p className="text-lg font-black text-white">R$ {formatFixed(totals.earnings)}</p>
                             </div>
                             <div className="text-center">
                                 <p className="text-[8px] font-black text-red-400 uppercase">Descontos</p>
-                                <p className="text-lg font-black text-white">R$ {totals.deductions.toFixed(2)}</p>
+                                <p className="text-lg font-black text-white">R$ {formatFixed(totals.deductions)}</p>
                             </div>
                             <div className="text-center">
                                 <p className="text-[8px] font-black text-emerald-400 uppercase">Líquido</p>
-                                <p className="text-lg font-black text-white">R$ {totals.net.toFixed(2)}</p>
+                                <p className="text-lg font-black text-white">R$ {formatFixed(totals.net)}</p>
                             </div>
                         </div>
                         <button 
@@ -618,7 +619,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
                                     <td className="p-3 border-r-2 border-black text-center font-bold">{it.code}</td>
                                     <td className="p-3 border-r-2 border-black uppercase font-black">{it.description}</td>
                                     <td className="p-3 border-r-2 border-black text-center">{it.reference}</td>
-                                    <td className="p-3 border-r-2 border-black text-right font-black">{it.value.toFixed(2)}</td>
+                                    <td className="p-3 border-r-2 border-black text-right font-black">{formatFixed(it.value)}</td>
                                     <td className="p-3 text-right">---</td>
                                 </tr>
                             ))}
@@ -628,7 +629,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
                                     <td className="p-3 border-r-2 border-black uppercase font-black">{it.description}</td>
                                     <td className="p-3 border-r-2 border-black text-center">{it.reference}</td>
                                     <td className="p-3 border-r-2 border-black text-right">---</td>
-                                    <td className="p-3 text-right font-black">{it.value.toFixed(2)}</td>
+                                    <td className="p-3 text-right font-black">{formatFixed(it.value)}</td>
                                 </tr>
                             ))}
                             {Array.from({ length: Math.max(0, 15 - items.length) }).map((_, i) => (
@@ -641,11 +642,11 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
 
                     <div className="grid grid-cols-2 gap-8 mb-10">
                         <div className="border-2 border-black p-6 space-y-3">
-                            <div className="flex justify-between border-b border-black pb-1"><span className="uppercase font-bold">Total de Vencimentos</span><span className="font-black text-base">R$ {totals.earnings.toFixed(2)}</span></div>
-                            <div className="flex justify-between border-b border-black pb-1"><span className="uppercase font-bold">Total de Descontos</span><span className="font-black text-base">R$ {totals.deductions.toFixed(2)}</span></div>
+                            <div className="flex justify-between border-b border-black pb-1"><span className="uppercase font-bold">Total de Vencimentos</span><span className="font-black text-base">R$ {formatFixed(totals.earnings)}</span></div>
+                            <div className="flex justify-between border-b border-black pb-1"><span className="uppercase font-bold">Total de Descontos</span><span className="font-black text-base">R$ {formatFixed(totals.deductions)}</span></div>
                             <div className="bg-black text-white p-5 flex justify-between items-center mt-6">
                                 <span className="uppercase font-black text-sm italic">Líquido a Receber</span>
-                                <span className="text-3xl font-black italic">R$ {totals.net.toFixed(2)}</span>
+                                <span className="text-3xl font-black italic">R$ {formatFixed(totals.net)}</span>
                             </div>
                         </div>
                         <div className="border-2 border-black p-6">
@@ -654,7 +655,7 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
                                 {items.filter(i => i.type === 'INFO').map((it, idx) => (
                                     <div key={it.id || `info-${idx}`}>
                                         <p className="text-[9px] font-bold text-gray-500 uppercase">{it.description}</p>
-                                        <p className="font-black text-base">R$ {it.value.toFixed(2)}</p>
+                                        <p className="font-black text-base">R$ {formatFixed(it.value)}</p>
                                     </div>
                                 ))}
                             </div>

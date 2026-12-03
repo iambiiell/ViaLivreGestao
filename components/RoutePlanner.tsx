@@ -4,6 +4,7 @@ import { MapPin, ArrowRight, Sparkles, Loader2, Save } from 'lucide-react';
 import { generateRoutePlan } from '../services/geminiService';
 import { BusRoute, RouteStatus } from '../types';
 import { generateUUID } from '../services/database';
+import { toNum, formatFixed } from '../utils/number';
 
 interface RoutePlannerProps {
   onAddRoute: (route: BusRoute) => void;
@@ -25,7 +26,8 @@ const RoutePlanner: React.FC<RoutePlannerProps> = ({ onAddRoute }) => {
 
   const handleSave = () => {
     if (generatedRoute && generatedRoute.origin && generatedRoute.destination) {
-      const estimatedPrice = (generatedRoute.distance_km || 0) * 0.45;
+      const distanceKm = toNum(generatedRoute.distance_km);
+      const estimatedPrice = distanceKm * 0.45;
 
       // Fix: Added missing properties (letreiro_principal_modo, via1_modo, etc.) required by BusRoute interface
       const newRoute: BusRoute = {
@@ -42,10 +44,10 @@ const RoutePlanner: React.FC<RoutePlannerProps> = ({ onAddRoute }) => {
           sunday: []
         },
         status: RouteStatus.ACTIVE,
-        distance_km: generatedRoute.distance_km || 0,
-        price: parseFloat(estimatedPrice.toFixed(2)),
+        distance_km: distanceKm,
+        price: parseFloat(formatFixed(estimatedPrice)),
         // Use generated duration or estimate based on distance
-        duration_minutes: generatedRoute.duration_minutes || Math.round((generatedRoute.distance_km || 0) * 1.2) || 60,
+        duration_minutes: toNum(generatedRoute.duration_minutes) || Math.round(distanceKm * 1.2) || 60,
         letreiro_principal: (generatedRoute.destination || '').toUpperCase(),
         letreiro_principal_modo: 'FIXO',
         // Added missing properties 'letreiro_principal_cor' and 'letreiro_principal_velocidade'

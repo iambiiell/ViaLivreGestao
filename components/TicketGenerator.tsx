@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { TicketSale, Trip, BusRoute, Company, Vehicle } from '../types';
 import { db } from '../services/database';
 import { apiUrl, parseJsonResponse } from '../utils/api';
+import { toNum, formatFixed } from '../utils/number';
 
 export const downloadTicket = async (saleId: string, originName?: string, destinationName?: string) => {
   try {
@@ -167,22 +168,22 @@ export const downloadTicket = async (saleId: string, originName?: string, destin
       const lineHeight = 3.5;
 
       doc.text('Tarifa Base:', 127, currentY);
-      doc.text((sale.price_base || 0).toFixed(2), 198, currentY, { align: 'right' });
+      doc.text(formatFixed(sale.price_base), 198, currentY, { align: 'right' });
       currentY += lineHeight;
 
       doc.text('Pedágio:', 127, currentY);
-      doc.text((sale.price_toll || 0).toFixed(2), 198, currentY, { align: 'right' });
+      doc.text(formatFixed(sale.price_toll), 198, currentY, { align: 'right' });
       currentY += lineHeight;
 
       doc.text('Taxas/Enc.:', 127, currentY);
-      doc.text(((sale.price_boarding_fee || 0) + (sale.price_fees || 0)).toFixed(2), 198, currentY, { align: 'right' });
+      doc.text(formatFixed(toNum(sale.price_boarding_fee) + toNum(sale.price_fees)), 198, currentY, { align: 'right' });
       currentY += lineHeight;
 
-      if ((sale.discount_value || 0) > 0) {
+      if (toNum(sale.discount_value) > 0) {
         doc.setFont('helvetica', 'bolditalic');
         doc.setTextColor(200, 0, 0);
         doc.text('Desconto:', 127, currentY);
-        doc.text(`- ${(sale.discount_value || 0).toFixed(2)}`, 198, currentY, { align: 'right' });
+        doc.text(`- ${formatFixed(sale.discount_value)}`, 198, currentY, { align: 'right' });
         doc.setTextColor(0, 0, 0);
         doc.setFont('helvetica', 'normal');
         currentY += lineHeight;
@@ -197,7 +198,7 @@ export const downloadTicket = async (saleId: string, originName?: string, destin
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.text('TOTAL R$:', 127, currentY + 1.5);
-      doc.text((sale.total_price || 0).toFixed(2), 198, currentY + 1.5, { align: 'right' });
+      doc.text(formatFixed(sale.total_price), 198, currentY + 1.5, { align: 'right' });
 
       // doc.setFontSize(7); // Removed from here as requested
       // doc.setFont('helvetica', 'normal');

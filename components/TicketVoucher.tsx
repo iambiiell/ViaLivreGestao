@@ -1,6 +1,7 @@
 import React from 'react';
 import { TicketSale, BusRoute, Trip } from '../types';
 import { ShieldAlert } from 'lucide-react';
+import { toNum, formatFixed } from '../utils/number';
 
 interface TicketVoucherProps {
   type: 'passageiro' | 'motorista';
@@ -76,7 +77,7 @@ const TicketVoucher: React.FC<TicketVoucherProps> = ({ type, lastTicket, selecte
                 </div>
                 <div className="px-1">
                     <p className="text-[8px] font-bold uppercase text-gray-400">TOTAL</p>
-                    <p className="text-2xl font-black tracking-tighter">R$ {lastTicket.total_price.toFixed(2)}</p>
+                    <p className="text-2xl font-black tracking-tighter">R$ {formatFixed(lastTicket.total_price)}</p>
                 </div>
             </div>
 
@@ -84,15 +85,15 @@ const TicketVoucher: React.FC<TicketVoucherProps> = ({ type, lastTicket, selecte
                 <div className="space-y-3">
                     <div className="flex justify-between text-[11px]">
                         <span className="font-bold uppercase text-gray-500">Tarifa Base:</span>
-                        <span className="font-black">R$ {(lastTicket.price_base || 0).toFixed(2)}</span>
+                        <span className="font-black">R$ {formatFixed(lastTicket.price_base)}</span>
                     </div>
                     <div className="flex justify-between text-[11px]">
                         <span className="font-bold uppercase text-gray-500">Pedágio:</span>
-                        <span className="font-black">R$ {(lastTicket.price_toll || 0).toFixed(2)}</span>
+                        <span className="font-black">R$ {formatFixed(lastTicket.price_toll)}</span>
                     </div>
                     <div className="flex justify-between text-[11px]">
                         <span className="font-bold uppercase text-gray-500">Taxas e Encargos:</span>
-                        <span className="font-black">R$ {((lastTicket.price_boarding_fee || 0) + (lastTicket.price_fees || 0)).toFixed(2)}</span>
+                        <span className="font-black">R$ {formatFixed(toNum(lastTicket.price_boarding_fee) + toNum(lastTicket.price_fees))}</span>
                     </div>
                 </div>
                 <div className="flex flex-col justify-end items-end border-l-2 border-black pl-8 space-y-2">
@@ -100,15 +101,15 @@ const TicketVoucher: React.FC<TicketVoucherProps> = ({ type, lastTicket, selecte
                         <span className="font-bold uppercase text-gray-500">Forma de Pagamento:</span>
                         <span className="font-black uppercase">{lastTicket.payment_method.replace(/_/g, ' ')}</span>
                     </div>
-                    { (lastTicket.discount_value || 0) > 0 && (
+                    { toNum(lastTicket.discount_value) > 0 && (
                         <div className="flex justify-between w-full text-[10px] text-red-600">
                             <span className="font-black uppercase italic text-gray-500">Desconto Cupom:</span>
-                            <span className="font-black italic">- R$ {lastTicket.discount_value?.toFixed(2)}</span>
+                            <span className="font-black italic">- R$ {formatFixed(lastTicket.discount_value)}</span>
                         </div>
                     )}
                     <div className="flex justify-between w-full items-baseline pt-2 border-t border-gray-200">
                         <span className="text-[10px] font-black uppercase mr-4 tracking-widest text-gray-900">Total Líquido:</span>
-                        <span className="text-3xl font-black italic">R$ {lastTicket.total_price.toFixed(2)}</span>
+                        <span className="text-3xl font-black italic">R$ {formatFixed(lastTicket.total_price)}</span>
                     </div>
                 </div>
             </div>

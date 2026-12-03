@@ -4,6 +4,7 @@ import { db } from '../services/database';
 import DailyLogTab from './DailyLogTab';
 import { Plus, Search, Calendar, User, Bus, ChevronLeft, FileText } from 'lucide-react';
 import { formatDate } from '../utils/dateFormatter';
+import { toNum, formatFixed } from '../utils/number';
 
 const DailyLogsView: React.FC = () => {
   const [logs, setLogs] = useState<DriverLog[]>([]);
@@ -92,7 +93,7 @@ const DailyLogsView: React.FC = () => {
                                 <td className="px-8 py-6 text-xs font-bold dark:text-zinc-300">{formatDate(log.created_at)}</td>
                                 <td className="px-8 py-6 text-xs font-bold dark:text-zinc-300">{log.driver_id}</td>
                                 <td className="px-8 py-6 text-xs font-bold dark:text-zinc-300">{log.vehicle_id}</td>
-                                <td className="px-8 py-6 text-center text-xs font-bold dark:text-zinc-300">{(log.odometer_end - log.odometer_start).toFixed(1)} km</td>
+                                <td className="px-8 py-6 text-center text-xs font-bold dark:text-zinc-300">{formatFixed(toNum(log.odometer_end) - toNum(log.odometer_start), 1)} km</td>
                                 <td className="px-8 py-6 text-center">
                                     {log.damage_reported ? 
                                         <span className="px-3 py-1 bg-red-100 text-red-600 rounded-lg text-[9px] font-black uppercase">Sim</span> : 

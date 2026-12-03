@@ -10,6 +10,7 @@ import { triggerHaptic } from '../utils/haptic';
 import { formatDate, formatDateTime } from '../utils/dateFormatter';
 import PreventiveMaintenanceWidget from './PreventiveMaintenanceWidget';
 import SubscriptionExpirationAlert from './SubscriptionExpirationAlert';
+import { toNum, formatFixed } from '../utils/number';
 
 interface DashboardProps {
   allTrips: Trip[];
@@ -128,11 +129,12 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
       if (trip.status === 'Concluída' || trip.status === 'Em Rota') {
         tripCount++;
         const route = routes.find(r => r.id === trip.route_id);
+        const routePrice = toNum(route?.price);
         Object.values(trip.passengers || {}).forEach((p: any) => {
-          totalPax += (p.pagantes + p.vale_transporte + p.imp_card + p.gratuitos);
+          totalPax += (toNum(p.pagantes) + toNum(p.vale_transporte) + toNum(p.imp_card) + toNum(p.gratuitos));
           if (route) {
-              revenue += (p.pagantes + p.vale_transporte) * route.price;
-              revenue += p.imp_card * (route.price * 0.7); 
+              revenue += (toNum(p.pagantes) + toNum(p.vale_transporte)) * routePrice;
+              revenue += toNum(p.imp_card) * (routePrice * 0.7); 
           }
         });
       }
@@ -178,13 +180,14 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
       }
 
       const route = routes.find(r => r.id === trip.route_id);
+      const routePrice = toNum(route?.price);
       Object.values(trip.passengers || {}).forEach((p: any) => {
-        const paxInTrip = (p.pagantes || 0) + (p.vale_transporte || 0) + (p.imp_card || 0) + (p.gratuitos || 0);
+        const paxInTrip = toNum(p.pagantes) + toNum(p.vale_transporte) + toNum(p.imp_card) + toNum(p.gratuitos);
         hoursMap[hourPart].passengers += paxInTrip;
         
         if (route) {
-          let tripRevenue = ((p.pagantes || 0) + (p.vale_transporte || 0)) * (route.price || 0);
-          tripRevenue += (p.imp_card || 0) * ((route.price || 0) * 0.7);
+          let tripRevenue = (toNum(p.pagantes) + toNum(p.vale_transporte)) * routePrice;
+          tripRevenue += toNum(p.imp_card) * (routePrice * 0.7);
           hoursMap[hourPart].revenue += tripRevenue;
         }
       });
@@ -234,7 +237,7 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
 
       let paxInTrip = 0;
       Object.values(trip.passengers || {}).forEach((p: any) => {
-        paxInTrip += (p.pagantes || 0) + (p.vale_transporte || 0) + (p.imp_card || 0) + (p.gratuitos || 0);
+        paxInTrip += toNum(p.pagantes) + toNum(p.vale_transporte) + toNum(p.imp_card) + toNum(p.gratuitos);
       });
 
       hoursMap[hourPart].totalPassengers += paxInTrip;
@@ -245,7 +248,7 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
       .sort((a, b) => parseInt(a) - parseInt(b))
       .map(key => {
         const item = hoursMap[key];
-        const avg = item.tripCount > 0 ? parseFloat((item.totalPassengers / item.tripCount).toFixed(1)) : 0;
+        const avg = item.tripCount > 0 ? parseFloat(formatFixed(toNum(item.totalPassengers) / toNum(item.tripCount), 1)) : 0;
         return {
           hour: item.hour,
           occupancy: avg,
@@ -291,11 +294,16 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
       let tripRev = 0;
       let tripPax = 0;
       Object.values(trip.passengers || {}).forEach((p: any) => {
-        const pax = (p.pagantes || 0) + (p.vale_transporte || 0) + (p.imp_card || 0) + (p.gratuitos || 0);
+        const pag = toNum(p.pagantes);
+        const vt = toNum(p.vale_transporte);
+        const ic = toNum(p.imp_card);
+        const grat = toNum(p.gratuitos);
+        const pax = pag + vt + ic + grat;
         tripPax += pax;
         if (route) {
-          tripRev += ((p.pagantes || 0) + (p.vale_transporte || 0)) * (route.price || 0);
-          tripRev += (p.imp_card || 0) * ((route.price || 0) * 0.7);
+          const rPrice = toNum(route.price);
+          tripRev += (pag + vt) * rPrice;
+          tripRev += ic * (rPrice * 0.7);
         }
       });
 
@@ -755,7 +763,7 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
                 fontWeight="bold" 
                 stroke="#94A3B8" 
                 tickLine={false}
-                tickFormatter={(v) => `R$${v >= 1000 ? (v / 1000).toFixed(1) + 'k' : v}`} 
+                tickFormatter={(v) => { const n = toNum(v); return `R$${n >= 1000 ? formatFixed(n / 1000, 1) + 'k' : n}`; }} 
               />
               <Tooltip content={<WeeklyRevenueTooltip />} />
               <Line 
@@ -832,7 +840,7 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
                                 {trip.status === 'Em Rota' && (
                                     <div className="text-right">
                                         <p className="text-[8px] font-black text-slate-500 dark:text-zinc-400 uppercase tracking-widest">Rec. Acumulada</p>
-                                        <p className="text-sm font-black text-emerald-600 dark:text-emerald-400">R$ {(Object.values(trip.passengers || {}).reduce((acc: number, p: any) => acc + (p.pagantes + p.vale_transporte + (p.imp_card*0.7)) * (r?.price||0), 0) as number).toFixed(2)}</p>
+                                        <p className="text-sm font-black text-emerald-600 dark:text-emerald-400">R$ {formatFixed(Object.values(trip.passengers || {}).reduce((acc: number, p: any) => acc + (toNum(p.pagantes) + toNum(p.vale_transporte) + (toNum(p.imp_card) * 0.7)) * toNum(r?.price), 0))}</p>
                                     </div>
                                 )}
                                 <span className={`px-4 py-2 rounded-xl text-[8px] font-black uppercase ${trip.status === 'Em Rota' ? 'bg-yellow-400 text-slate-950 font-black animate-pulse' : trip.status === 'Concluída' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'}`}>{trip.status}</span>

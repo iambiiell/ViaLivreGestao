@@ -86,6 +86,7 @@ import { NotificationService } from '../services/NotificationService';
 import { SubscriptionExpirationAlert } from './SubscriptionExpirationAlert';
 import { ThemeDesignModal } from './ThemeDesignModal';
 import { startMobileGuidedTour, isTourCompleted } from '../services/guidedTour';
+import { toNum, formatFixed } from '../utils/number';
 
 export type MobileTab = 'dashboard' | 'operations' | 'timetracking' | 'inspection';
 export type MobileSubView = 'none' | 'occurrences' | 'routes' | 'notices' | 'notifications' | 'new-trip' | 'new-occurrence' | 'ticket-scanner';
@@ -212,7 +213,7 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
     if (list.length === 0) return '100%';
     const onTime = list.filter(t => t.status !== 'Atrasada').length;
     const pct = (onTime / list.length) * 100;
-    return `${pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+    return `${pct % 1 === 0 ? formatFixed(pct, 0) : formatFixed(pct, 1)}%`;
   }, [trips]);
 
   const realPunctualitySubtitle = useMemo(() => {
@@ -2615,7 +2616,7 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
                         {r.code || 'LINHA'}
                       </span>
                       <span className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase">
-                        Tarifa: R$ {Number(r.price || 4.5).toFixed(2)}
+                        Tarifa: R$ {formatFixed(toNum(r.price) || 4.5)}
                       </span>
                     </div>
                     <p className="text-xs font-black uppercase text-slate-900 dark:text-white mt-1.5 leading-snug">

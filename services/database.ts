@@ -21,6 +21,7 @@ import { postgresClient, isPostgresConfigured, initSSE } from './postgresClient'
 import { safeLocalStorage } from '../utils/storage';
 import { pontoIndexedDB } from './pontoIndexedDB';
 import { apiUrl, getApiBaseUrl, parseApiError, parseJsonResponse } from '../utils/api';
+import { toNum } from '../utils/number';
 
 export { pontoIndexedDB, postgresClient, isPostgresConfigured };
 export const dbClient = postgresClient;
@@ -1151,14 +1152,87 @@ if (typeof window !== 'undefined') {
   }, 25000);
 }
 
-function enrichRow<T>(table: TableName, item: any): T {
-  if (!item || typeof item !== 'object') return item;
+const NUMERIC_ROW_FIELDS = [
+  'price',
+  'tarifa_integral',
+  'full_fare',
+  'toll',
+  'boarding_fee',
+  'fees',
+  'distance_km',
+  'duration_minutes',
+  'price_base',
+  'price_toll',
+  'price_boarding_fee',
+  'price_fees',
+  'discount_value',
+  'total_price',
+  'amount',
+  'balance',
+  'revenue',
+  'cash_value',
+  'vt_value',
+  'card_value',
+  'cash_amount',
+  'vt_amount',
+  'card_amount',
+  'cash_total',
+  'card_total',
+  'vt_total',
+  'card_pix_total',
+  'odometer_start',
+  'odometer_end',
+  'initial_odometer',
+  'base_calculo_icms',
+  'aliquota_icms',
+  'valor_icms',
+  'icms_valor',
+  'estimated_cost_web',
+  'cost',
+  'tax_rate',
+  'min_installment_value',
+  'credit_surcharge',
+  'gross_salary',
+  'net_salary',
+  'base_salary',
+  'total_daily_hours',
+  'origin_lat',
+  'origin_lng',
+  'destination_lat',
+  'destination_lng'
+] as const;
+
+function normalizeNumericFields(obj: any): any {
+  if (!obj || typeof obj !== 'object') return obj;
+  let next: any = obj;
+  let cloned = false;
+  for (const field of NUMERIC_ROW_FIELDS) {
+    if (field in obj && obj[field] !== undefined && obj[field] !== null && typeof obj[field] !== 'number') {
+      if (!cloned) {
+        next = { ...obj };
+        cloned = true;
+      }
+      next[field] = toNum(obj[field]);
+    } else if (field in obj && typeof obj[field] === 'number' && !Number.isFinite(obj[field])) {
+      if (!cloned) {
+        next = { ...obj };
+        cloned = true;
+      }
+      next[field] = 0;
+    }
+  }
+  return next;
+}
+
+function enrichRow<T>(table: TableName, rawItem: any): T {
+  if (!rawItem || typeof rawItem !== 'object') return rawItem;
+  const item = normalizeNumericFields(rawItem);
 
   if (table === 'system_settings' && item?.value) {
     try {
       const parsed = typeof item.value === 'string' ? JSON.parse(item.value) : item.value;
       if (parsed && typeof parsed === 'object') {
-        return { ...item, ...parsed } as T;
+        return normalizeNumericFields({ ...item, ...parsed }) as T;
       }
     } catch {}
   }
@@ -1176,6 +1250,7 @@ function enrichRow<T>(table: TableName, item: any): T {
     }
     return {
       ...item,
+      balance: toNum(item.balance),
       company_id: meta?.company_id || item.card_logo_left_url || item.company_id || '',
       company_name: meta?.company_name || item.card_logo_right_url || item.company_name || '',
       company_logo: meta?.company_logo || item.left_logo_url || item.company_logo || '',
@@ -1186,11 +1261,23 @@ function enrichRow<T>(table: TableName, item: any): T {
 
   if (table === 'routes') {
     const rawSections = Array.isArray(item?.sections) ? item.sections : [];
-    const realSections = rawSections.filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination));
+    const realSections = rawSections
+      .filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination))
+      .map((s: any) => ({
+        ...s,
+        price: toNum(s.price),
+        toll: toNum(s.toll),
+        boarding_fee: toNum(s.boarding_fee),
+        fees: toNum(s.fees)
+      }));
     const meta = rawSections.find((s: any) => s && s.__route_meta__);
     const routeColor = item.letreiro_cor || item.display_main_color || item.letreiro_principal_cor || meta?.letreiro_cor || '#ffaa00';
     return {
       ...item,
+      price: toNum(item.price),
+      toll: toNum(item.toll),
+      boarding_fee: toNum(item.boarding_fee),
+      fees: toNum(item.fees),
       sections: realSections,
       letreiro_cor: routeColor,
       display_main_color: routeColor,

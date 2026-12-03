@@ -7,6 +7,7 @@ import { db } from '../services/database';
 import { formatDate } from '../utils/dateFormatter';
 import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
 import { VehiclePdfReportModal } from './VehiclePdfReportModal';
+import { toNum } from '../utils/number';
 
 interface VehicleManagerProps {
   vehicles: Vehicle[];
@@ -85,8 +86,8 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
           const costMap: Record<string, number> = {};
           data.forEach((m: any) => {
             const vId = m.vehicle_id;
-            const costVal = Number(m.cost) || 0;
-            costMap[vId] = (costMap[vId] || 0) + costVal;
+            const costVal = toNum(m.cost);
+            costMap[vId] = toNum(costMap[vId]) + costVal;
           });
           setMaintenanceCosts(costMap);
         }
@@ -341,7 +342,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                   <span className="text-[9px] font-black text-slate-700 dark:text-zinc-200 uppercase">#{vehicle.prefix}</span>
                   <span className="text-[8px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">{vehicle.plate}</span>
                   <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 mt-2">
-                    R$ {cost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    R$ {toNum(cost).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
               );
@@ -433,7 +434,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                         </span>
                       </p>
                     )}
-                    <p className="flex items-center gap-2"><Wrench size={12} className="text-red-500"/> Gasto Manutenção: <span className="font-black text-red-600 dark:text-red-400 ml-auto">R$ {(maintenanceCosts[vehicle.id] || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span></p>
+                    <p className="flex items-center gap-2"><Wrench size={12} className="text-red-500"/> Gasto Manutenção: <span className="font-black text-red-600 dark:text-red-400 ml-auto">R$ {toNum(maintenanceCosts[vehicle.id]).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span></p>
                     <div className="flex items-center justify-between pt-2 border-t dark:border-zinc-800">
                         <span className="flex items-center gap-2"><ClipboardCheck size={12} className="text-emerald-500"/> Última Vistoria:</span>
                         <span className="font-black text-slate-700 dark:text-zinc-300">{lastInsp.split('-').reverse().join('/')}</span>

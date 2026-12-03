@@ -8,6 +8,7 @@ import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
 import BackupSchedulePanel from './BackupSchedulePanel';
 import RestorePanel from './RestorePanel';
 import TransportCard from './TransportCard';
+import { formatFixed } from '../utils/number';
 
 const SHIFTS = ['6x1', '5x1', '5x2', '12x36'];
 
@@ -488,7 +489,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                         <div className="flex-1">
                             <h3 className="font-black text-slate-800 dark:text-zinc-100 uppercase text-xs mb-3">{role.name}</h3>
                             <div className="flex flex-col gap-1">
-                                <span className="text-[11px] font-black text-slate-600 dark:text-zinc-400 uppercase tracking-widest">Salário: R$ {(role.base_salary || 0).toFixed(2)}</span>
+                                <span className="text-[11px] font-black text-slate-600 dark:text-zinc-400 uppercase tracking-widest">Salário: R$ {formatFixed(role.base_salary)}</span>
                                 <span className="text-[11px] font-black text-slate-600 dark:text-zinc-400 uppercase tracking-widest">Escala: {role.standard_shift}</span>
                             </div>
                         </div>

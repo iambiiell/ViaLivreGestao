@@ -3,6 +3,7 @@ import { db } from '../services/database';
 import { Trip, BusRoute, TicketSale, PassengerDetails, Company, City, RoleConfig, TicketingConfig, VehicleClass, User, Vehicle } from '../types';
 import { Bus, CheckCircle2, AlertTriangle, Fuel, Gauge, FileText, DollarSign, Droplets, Lightbulb, Disc, Sparkles, Save, Loader2, Plus, UserPlus, X, Briefcase, Hash, MapPin, Building2, Info, UserCheck, Users, PlayCircle, Clock, Zap, Armchair, Send, Printer, Layout, ArrowRight } from 'lucide-react';
 import { useTicketSales } from '../hooks/useTicketSales';
+import { formatFixed } from '../utils/number';
 
 interface DailyLogManagerProps {
   currentUser: User | null;
@@ -587,7 +588,7 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                                                 <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{section.origin} ➜ {section.destination}</p>
                                             </div>
                                             <div className="text-right">
-                                                <p className="text-lg font-black text-emerald-500 leading-none mb-1">R$ {section.price.toFixed(2)}</p>
+                                                <p className="text-lg font-black text-emerald-500 leading-none mb-1">R$ {formatFixed(section.price)}</p>
                                                 <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">TARIFA TRECHO</p>
                                             </div>
                                         </button>
@@ -597,7 +598,7 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                                                 <p className="text-sm font-black dark:text-white uppercase leading-none mb-1">Tarifa Integral</p>
                                                 <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Linha {activeRoute?.prefixo_linha || '000'}</p>
                                             </div>
-                                            <p className="text-lg font-black text-emerald-500">R$ {activeRoute?.price.toFixed(2) || '0.00'}</p>
+                                            <p className="text-lg font-black text-emerald-500">R$ {formatFixed(activeRoute?.price)}</p>
                                         </div>
                                     )}
                                 </div>

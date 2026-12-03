@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { db } from '../services/database';
 import { TicketSale, User, BusRoute } from '../types';
+import { toNum } from '../utils/number';
 
 export const useTicketSales = (activeTripId: string | null, currentUser: User | null, activeRoute: BusRoute | null) => {
   const [sales, setSales] = useState<TicketSale[]>([]);
@@ -48,7 +49,7 @@ export const useTicketSales = (activeTripId: string | null, currentUser: User | 
     setIsLoading(true);
     try {
       const section = selectedSectionIdx !== null ? activeRoute?.sections?.[selectedSectionIdx] : null;
-      const price = section ? section.price : (activeRoute?.price || 0);
+      const price = section ? toNum(section.price) : toNum(activeRoute?.price);
 
       const newSale: any = {
         trip_id: activeTripId,

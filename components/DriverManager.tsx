@@ -6,6 +6,7 @@ import { phoneMask, cpfMask, cepMask } from '../utils/masks';
 import { fetchAddress } from '../services/cep';
 import { VIEW_LABELS } from '../constants';
 import { generateUUID, db } from '../services/database';
+import { formatFixed } from '../utils/number';
 
 interface DriverManagerProps {
   drivers: User[];
@@ -1249,7 +1250,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                             </div>
                             <div>
                               <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Valor</p>
-                              <p className="text-[10px] font-black text-emerald-500">R$ {v.amount?.toFixed(2) || '0.00'}</p>
+                              <p className="text-[10px] font-black text-emerald-500">R$ {formatFixed(v.amount)}</p>
                             </div>
                           </div>
                           

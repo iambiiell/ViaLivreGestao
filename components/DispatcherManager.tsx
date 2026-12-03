@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../services/database';
 import { User, Vehicle, BusRoute, IssueReport, AppNotification } from '../types';
+import { formatFixed } from '../utils/number';
 import { 
   LayoutDashboard, 
   Bus, 
@@ -149,7 +150,7 @@ const DispatcherManager: React.FC<DispatcherManagerProps> = ({ currentUser, addT
                 const restHours = (now - lastEnd) / (1000 * 60 * 60);
 
                 if (!isNaN(restHours) && restHours < 11) {
-                    addToast(`ALERTA SEGURANÇA: Motorista em repouso insuficiente (${restHours.toFixed(1)}h/11h). Liberação negada.`, "error");
+                    addToast(`ALERTA SEGURANÇA: Motorista em repouso insuficiente (${formatFixed(restHours, 1)}h/11h). Liberação negada.`, "error");
                     return;
                 }
             }

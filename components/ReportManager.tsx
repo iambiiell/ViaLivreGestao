@@ -8,6 +8,7 @@ import SchedulePoster from './SchedulePoster';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { formatDate, formatDateTime } from '../utils/dateFormatter';
+import { toNum, formatFixed } from '../utils/number';
 
 declare const html2pdf: any;
 
@@ -218,8 +219,9 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
     let total = 0;
     Object.entries(trip.passengers || {}).forEach(([sec, p]) => {
         const pd = p as PassengerDetails;
-        const fare = sec === 'default' ? route.price : (route.sections?.find(s => s.name === sec)?.price || route.price);
-        total += (pd.pagantes + pd.vale_transporte) * fare + (pd.imp_card * fare * 0.7);
+        const rawFare = sec === 'default' ? route.price : (route.sections?.find(s => s.name === sec)?.price ?? route.price);
+        const fare = toNum(rawFare);
+        total += (toNum(pd.pagantes) + toNum(pd.vale_transporte)) * fare + (toNum(pd.imp_card) * fare * 0.7);
     });
     return { total };
   };
@@ -256,10 +258,10 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
   const stats = useMemo(() => {
       let pax = 0; let rev = 0;
       filteredData.forEach(t => {
-          rev += calculateRevenue(t).total;
+          rev += toNum(calculateRevenue(t).total);
           Object.values(t.passengers || {}).forEach(p => {
               const pd = p as PassengerDetails;
-              pax += pd.pagantes + pd.vale_transporte + pd.imp_card + pd.gratuitos;
+              pax += toNum(pd.pagantes) + toNum(pd.vale_transporte) + toNum(pd.imp_card) + toNum(pd.gratuitos);
           });
       });
       return { pax, rev, trips: filteredData.length };
@@ -451,9 +453,9 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
       };
 
       periodTrips.forEach(t => {
-          const rev = calculateRevenue(t).total;
+          const rev = toNum(calculateRevenue(t).total);
           totalRev += rev;
-          dailyRevenue[t.trip_date] = (dailyRevenue[t.trip_date] || 0) + rev;
+          dailyRevenue[t.trip_date] = toNum(dailyRevenue[t.trip_date]) + rev;
 
           const route = routes.find(r => r.id === t.route_id);
           const lineName = route ? `${route.prefixo_linha} - ${route.destination}` : 'Desconhecida';
@@ -461,13 +463,13 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
           let tripPax = 0;
           Object.values(t.passengers || {}).forEach(p => {
               const pd = p as PassengerDetails;
-              const count = pd.pagantes + pd.vale_transporte + pd.imp_card + pd.gratuitos;
+              const count = toNum(pd.pagantes) + toNum(pd.vale_transporte) + toNum(pd.imp_card) + toNum(pd.gratuitos);
               tripPax += count;
               totalPax += count;
           });
 
-          linePax[lineName] = (linePax[lineName] || 0) + tripPax;
-          timePax[t.departure_time] = (timePax[t.departure_time] || 0) + tripPax;
+          linePax[lineName] = toNum(linePax[lineName]) + tripPax;
+          timePax[t.departure_time] = toNum(timePax[t.departure_time]) + tripPax;
 
           // Payments from allTicketSales for this trip or fallback to trip totals
           const sales = allTicketSales.filter(s => s.trip_id === t.id);
@@ -477,7 +479,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                 if (!payments[normM]) {
                   payments[normM] = { total: 0, count: 0 };
                 }
-                payments[normM].total += s.total_price || 0;
+                payments[normM].total += toNum(s.total_price);
                 payments[normM].count += 1;
             });
           } else if (t.payment_breakdown && Object.keys(t.payment_breakdown).length > 0) {
@@ -486,17 +488,18 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
               if (!payments[normM]) {
                 payments[normM] = { total: 0, count: 0 };
               }
-              payments[normM].total += Number(amt) || 0;
-              payments[normM].count += (t.payment_counts?.[normM] || (Number(amt) > 0 ? 1 : 0));
+              const numericAmt = toNum(amt);
+              payments[normM].total += numericAmt;
+              payments[normM].count += (toNum(t.payment_counts?.[normM]) || (numericAmt > 0 ? 1 : 0));
             });
           } else {
-            if (t.cash_total) {
-              payments['DINHEIRO'].total += t.cash_total;
+            if (toNum(t.cash_total) > 0) {
+              payments['DINHEIRO'].total += toNum(t.cash_total);
               payments['DINHEIRO'].count += 1;
             }
-            if (t.card_pix_total) {
+            if (toNum(t.card_pix_total) > 0) {
               if (!payments['DIGITAL_OUTROS']) payments['DIGITAL_OUTROS'] = { total: 0, count: 0 };
-              payments['DIGITAL_OUTROS'].total += t.card_pix_total;
+              payments['DIGITAL_OUTROS'].total += toNum(t.card_pix_total);
               payments['DIGITAL_OUTROS'].count += 1;
             }
           }
@@ -610,7 +613,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                 </div>
                 <div>
                     <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border dark:border-zinc-800 shadow-sm flex items-center justify-between h-full">
-                        <div><p className="text-[9px] font-black text-slate-400 uppercase mb-1">Faturamento Líquido</p><h4 className="text-2xl font-black text-emerald-600">R$ {stats.rev.toFixed(2)}</h4></div>
+                        <div><p className="text-[9px] font-black text-slate-400 uppercase mb-1">Faturamento Líquido</p><h4 className="text-2xl font-black text-emerald-600">R$ {formatFixed(stats.rev)}</h4></div>
                         <DollarSign className="text-emerald-500 opacity-20" size={32}/>
                     </div>
                 </div>
@@ -736,7 +739,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-800">
                   <span className="text-[9px] font-black uppercase text-slate-400 tracking-wider block">Faturamento Filtrado</span>
                   <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 block mt-0.5">
-                    R$ {revenueChartData.totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    R$ {toNum(revenueChartData.totalRevenue).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-800">
@@ -750,7 +753,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-800">
                   <span className="text-[9px] font-black uppercase text-slate-400 tracking-wider block">Maior Receita no Segmento</span>
                   <span className="text-lg font-black text-yellow-600 dark:text-yellow-400 block mt-0.5">
-                    R$ {(revenueChartData.topItem?.value || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    R$ {toNum(revenueChartData.topItem?.value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-100 dark:border-zinc-800">
@@ -794,10 +797,10 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                             fontWeight="bold"
                             tickLine={false}
                             stroke="#9ca3af"
-                            tickFormatter={(val) => `R$ ${val >= 1000 ? `${(val / 1000).toFixed(1)}k` : val}`}
+                            tickFormatter={(val) => { const n = toNum(val); return `R$ ${n >= 1000 ? `${formatFixed(n / 1000, 1)}k` : n}`; }}
                           />
                           <Tooltip 
-                            formatter={(val: any) => [`R$ ${Number(val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 'Faturamento']}
+                            formatter={(val: any) => [`R$ ${toNum(val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 'Faturamento']}
                             labelFormatter={(lbl) => `${lbl}`}
                             contentStyle={{
                               backgroundColor: 'rgba(24, 24, 27, 0.95)',
@@ -841,7 +844,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                             ))}
                           </Pie>
                           <Tooltip 
-                            formatter={(val: any) => [`R$ ${Number(val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 'Faturamento']}
+                            formatter={(val: any) => [`R$ ${toNum(val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 'Faturamento']}
                             contentStyle={{
                               backgroundColor: 'rgba(24, 24, 27, 0.95)',
                               borderColor: '#3f3f46',
@@ -872,8 +875,8 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
 
                       <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1 no-scrollbar">
                         {revenueChartData.currentList.map((item, idx) => {
-                          const pct = revenueChartData.totalRevenue > 0 
-                            ? ((item.value / revenueChartData.totalRevenue) * 100).toFixed(1) 
+                          const pct = toNum(revenueChartData.totalRevenue) > 0 
+                            ? formatFixed((toNum(item.value) / toNum(revenueChartData.totalRevenue)) * 100, 1)
                             : '0.0';
                           const color = CHART_PALETTE[idx % CHART_PALETTE.length];
 
@@ -899,7 +902,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
 
                               <div className="text-right shrink-0">
                                 <p className="text-xs font-black text-emerald-600 dark:text-emerald-400">
-                                  R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  R$ {toNum(item.value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </p>
                                 <span className="text-[9px] font-black text-slate-500 dark:text-zinc-400 bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded-md">
                                   {pct}%
@@ -936,7 +939,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                                     <td className="px-6 py-4 dark:text-zinc-300 font-black">#{t.bus_number}</td>
                                     <td className="px-6 py-4 dark:text-zinc-300 font-bold uppercase">{r?.prefixo_linha} - {r?.destination}</td>
                                     <td className="px-6 py-4 dark:text-zinc-300 font-bold uppercase">{t.driver_name}</td>
-                                    <td className="px-6 py-4 text-emerald-600 font-black">R$ {calculateRevenue(t).total.toFixed(2)}</td>
+                                    <td className="px-6 py-4 text-emerald-600 font-black">R$ {formatFixed(calculateRevenue(t).total)}</td>
                                     <td className="px-6 py-4 text-right">
                                         <button onClick={() => setSelectedTrip(t)} className="px-4 py-2 bg-slate-900 dark:bg-zinc-800 text-white rounded-xl font-black uppercase text-[8px] hover:scale-105 active:scale-95 transition-all">Ver Detalhes</button>
                                     </td>
@@ -1123,18 +1126,18 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                                     ...Object.keys(selectedTrip.payment_breakdown || {}).map(m => m.toUpperCase().replace(/[ ]/g, '_'))
                                 ])).filter(Boolean).map(method => {
                                     const salesForMethod = tripSales.filter(s => (s.payment_method || '').toUpperCase().replace(/[ ]/g, '_') === method);
-                                    let total = salesForMethod.reduce((acc, s) => acc + (s.total_price || 0), 0);
+                                    let total = salesForMethod.reduce((acc, s) => acc + toNum(s.total_price), 0);
                                     let count = salesForMethod.length;
 
                                     if (count === 0 && selectedTrip.payment_breakdown && selectedTrip.payment_breakdown[method] !== undefined) {
-                                        total = selectedTrip.payment_breakdown[method] || 0;
-                                        count = selectedTrip.payment_counts?.[method] || (total > 0 ? 1 : 0);
+                                        total = toNum(selectedTrip.payment_breakdown[method]);
+                                        count = toNum(selectedTrip.payment_counts?.[method]) || (total > 0 ? 1 : 0);
                                     } else if (count === 0 && tripSales.length === 0) {
-                                        if (method === 'DINHEIRO' && selectedTrip.cash_total) {
-                                            total = selectedTrip.cash_total;
+                                        if (method === 'DINHEIRO' && toNum(selectedTrip.cash_total) > 0) {
+                                            total = toNum(selectedTrip.cash_total);
                                             count = 1;
-                                        } else if (method === 'PIX' && selectedTrip.card_pix_total && !selectedTrip.payment_breakdown) {
-                                            total = selectedTrip.card_pix_total;
+                                        } else if (method === 'PIX' && toNum(selectedTrip.card_pix_total) > 0 && !selectedTrip.payment_breakdown) {
+                                            total = toNum(selectedTrip.card_pix_total);
                                             count = 1;
                                         }
                                     }
@@ -1143,7 +1146,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                                         <div key={method} className="p-4 bg-slate-50 dark:bg-zinc-900 rounded-xl border dark:border-zinc-800 flex justify-between items-center transition-colors">
                                             <span className="text-[10px] font-black uppercase text-slate-500 transition-colors">{method.replace(/_/g, ' ')}</span>
                                             <div className="text-right">
-                                                <p className="text-sm font-black text-emerald-600 transition-colors">R$ {total.toFixed(2)}</p>
+                                                <p className="text-sm font-black text-emerald-600 transition-colors">R$ {formatFixed(total)}</p>
                                                 <p className="text-[8px] text-slate-400 font-bold uppercase transition-colors">{count} Bilhetes</p>
                                             </div>
                                         </div>
@@ -1187,7 +1190,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
             <div className="p-8 border-t dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center transition-colors">
                 <div className="text-left">
                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest transition-colors">Receita Total da Viagem</p>
-                    <p className="text-3xl font-black text-emerald-600 italic leading-none transition-colors">R$ {calculateRevenue(selectedTrip).total.toFixed(2)}</p>
+                    <p className="text-3xl font-black text-emerald-600 italic leading-none transition-colors">R$ {formatFixed(calculateRevenue(selectedTrip).total)}</p>
                 </div>
                 <div className="flex gap-3">
                     <button onClick={async () => { if(confirm('Excluir este relatório permanentemente?')) { await onDeleteTrip(selectedTrip.id); setSelectedTrip(null); } }} className="px-6 py-4 bg-red-500 text-white rounded-2xl font-black uppercase text-[10px] shadow-lg active:scale-95 transition-all">Excluir Registro</button>
@@ -1261,11 +1264,11 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                                     <div className="grid grid-cols-4 gap-6">
                                         <div className="p-6 bg-slate-50 rounded-3xl border-2 border-slate-100">
                                             <p className="text-[10px] font-black text-slate-400 uppercase mb-2">Receita Total</p>
-                                            <p className="text-3xl font-black text-emerald-600">R$ {consolidatedData.totalRev.toFixed(2)}</p>
+                                            <p className="text-3xl font-black text-emerald-600">R$ {formatFixed(consolidatedData.totalRev)}</p>
                                         </div>
                                         <div className="p-6 bg-slate-50 rounded-3xl border-2 border-slate-100">
                                             <p className="text-[10px] font-black text-slate-400 uppercase mb-2">Receita Diária (Média)</p>
-                                            <p className="text-3xl font-black text-slate-900">R$ {(consolidatedData.totalRev / (consolidatedData.dailyRevenue.length || 1)).toFixed(2)}</p>
+                                            <p className="text-3xl font-black text-slate-900">R$ {formatFixed(toNum(consolidatedData.totalRev) / (consolidatedData.dailyRevenue.length || 1))}</p>
                                         </div>
                                         <div className="p-6 bg-slate-50 rounded-3xl border-2 border-slate-100">
                                             <p className="text-[10px] font-black text-slate-400 uppercase mb-2">Pax Transportado</p>
@@ -1273,7 +1276,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                                         </div>
                                         <div className="p-6 bg-slate-50 rounded-3xl border-2 border-slate-100">
                                             <p className="text-[10px] font-black text-slate-400 uppercase mb-2">Pax Média/Viagem</p>
-                                            <p className="text-3xl font-black text-slate-900">{(consolidatedData.totalPax / (trips.filter(t => t.trip_date >= downloadPeriod.start && t.trip_date <= downloadPeriod.end).length || 1)).toFixed(1)}</p>
+                                            <p className="text-3xl font-black text-slate-900">{formatFixed(toNum(consolidatedData.totalPax) / (trips.filter(t => t.trip_date >= downloadPeriod.start && t.trip_date <= downloadPeriod.end).length || 1), 1)}</p>
                                         </div>
                                     </div>
 
@@ -1310,7 +1313,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                                                                 <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                                             ))}
                                                         </Pie>
-                                                        <Tooltip formatter={(value: number) => `R$ ${value.toFixed(2)}`} />
+                                                        <Tooltip formatter={(value: any) => `R$ ${formatFixed(value)}`} />
                                                         <Legend verticalAlign="bottom" height={36}/>
                                                     </PieChart>
                                                 </ResponsiveContainer>

@@ -3,6 +3,7 @@ import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { BusRoute, Trip, User, Vehicle, Company, TicketSale, TripStatus } from '../types';
 import { motion, AnimatePresence } from 'framer-motion';
 import { db } from '../services/database';
+import { toNum, formatFixed } from '../utils/number';
 import { 
   BusFront, 
   Clock, 
@@ -157,7 +158,7 @@ const DriverView: React.FC<DriverViewProps> = ({
         // Notify if it's for an active trip
         const activeTripIds = myTrips.filter(t => t.status === 'Em Andamento' || t.status === 'Em Rota').map(t => t.id);
         if (activeTripIds.includes(newTicket.trip_id)) {
-            addToast(`Passagem Registrada: ${newTicket.payment_method || 'Venda'} - R$ ${(newTicket.total_price || 0).toFixed(2)}`, 'success');
+            addToast(`Passagem Registrada: ${newTicket.payment_method || 'Venda'} - R$ ${formatFixed(newTicket.total_price)}`, 'success');
             if (audioRef.current) {
                 audioRef.current.currentTime = 0;
                 audioRef.current.play().catch(err => console.error("Erro ao tocar alarme:", err));
@@ -451,10 +452,10 @@ const DriverView: React.FC<DriverViewProps> = ({
       const route = routes.find(r => r.id === activeTrip?.route_id);
       const sectionIndex = activeTrip?.current_section_index;
       const basePrice = (sectionIndex === -1 || sectionIndex === undefined) 
-          ? (route?.price || 0) 
-          : (route?.sections?.[sectionIndex]?.price || 0);
+          ? toNum(route?.price) 
+          : toNum(route?.sections?.[sectionIndex]?.price);
 
-      const discount = matchedCoupon.type === 'PERCENT' ? (basePrice * (matchedCoupon.discount / 100)) : matchedCoupon.discount;
+      const discount = matchedCoupon.type === 'PERCENT' ? (basePrice * (toNum(matchedCoupon.discount) / 100)) : toNum(matchedCoupon.discount);
       setDiscountValue(discount);
       addToast(`Cupom ${matchedCoupon.code} aplicado automaticamente para a forma de pagamento ${selectedPaymentMethod}!`, "success");
     } else {
@@ -491,12 +492,13 @@ const DriverView: React.FC<DriverViewProps> = ({
         const route = routes.find(r => r.id === activeTrip?.route_id);
         const sectionIndex = activeTrip?.current_section_index;
         const basePrice = (sectionIndex === -1 || sectionIndex === undefined) 
-            ? (route?.price || 0) 
-            : (route?.sections?.[sectionIndex]?.price || 0);
+            ? toNum(route?.price) 
+            : toNum(route?.sections?.[sectionIndex]?.price);
 
-        const discount = coupon.type === 'PERCENT' ? (basePrice * (coupon.discount / 100)) : coupon.discount;
+        const couponDisc = toNum(coupon.discount);
+        const discount = coupon.type === 'PERCENT' ? (basePrice * (couponDisc / 100)) : couponDisc;
         setDiscountValue(discount);
-        addToast(`Cupom ${coupon.code} aplicado! Desconto de R$ ${discount.toFixed(2)}`, "success");
+        addToast(`Cupom ${coupon.code} aplicado! Desconto de R$ ${formatFixed(discount)}`, "success");
     } else {
         setDiscountValue(0);
         addToast("Cupom inválido ou expirado.", "error");
@@ -533,12 +535,12 @@ const DriverView: React.FC<DriverViewProps> = ({
     const sectionIndex = activeTrip.current_section_index;
     
     if (sectionIndex === -1 || sectionIndex === undefined) {
-      basePrice = route.price;
+      basePrice = toNum(route.price);
       label = "Passagem INTEGRAL";
     } else {
       const section = route.sections?.[sectionIndex];
       if (section) {
-        basePrice = section.price;
+        basePrice = toNum(section.price);
         label = `Seção: ${section.name}`;
       }
     }
@@ -546,7 +548,7 @@ const DriverView: React.FC<DriverViewProps> = ({
     if (basePrice === 0 && label === '') return;
 
     const qty = Math.max(1, ticketQuantity || 1);
-    const unitPrice = Math.max(0, basePrice - discountValue);
+    const unitPrice = Math.max(0, basePrice - toNum(discountValue));
     const totalPrice = unitPrice * qty;
     const normMethod = (selectedPaymentMethod || 'DINHEIRO').toUpperCase().replace(/[ ]/g, '_');
 
@@ -560,11 +562,11 @@ const DriverView: React.FC<DriverViewProps> = ({
             const cards = await db.getImpCards();
             const card = cards.find((c: any) => c.number === paymentDetails.cardOrCpf || c.cpf === paymentDetails.cardOrCpf);
             if (card) {
-                if ((card.balance || 0) < totalPrice) {
-                    addToast(`Saldo insuficiente no cartão VT (Saldo: R$ ${(card.balance || 0).toFixed(2)})`, "error");
+                if (toNum(card.balance) < totalPrice) {
+                    addToast(`Saldo insuficiente no cartão VT (Saldo: R$ ${formatFixed(card.balance)})`, "error");
                     return;
                 }
-                await db.update('imp_cards', { ...card, balance: (card.balance || 0) - totalPrice });
+                await db.update('imp_cards', { ...card, balance: toNum(card.balance) - totalPrice });
             }
         } catch (e) {
             console.warn("Não foi possível debitar saldo do cartão:", e);
@@ -595,27 +597,27 @@ const DriverView: React.FC<DriverViewProps> = ({
         console.error("Erro ao registrar venda de passagem a bordo:", err);
     }
 
-    addToast(`${label} ${qty > 1 ? `(${qty}x) ` : ''}(${normMethod.replace(/_/g, ' ')}) R$ ${totalPrice.toFixed(2)} registrada com sucesso!`, 'success');
+    addToast(`${label} ${qty > 1 ? `(${qty}x) ` : ''}(${normMethod.replace(/_/g, ' ')}) R$ ${formatFixed(totalPrice)} registrada com sucesso!`, 'success');
     
     const updateData: Partial<Trip> = { ...activeTrip };
     
     // Contabilização rigorosa por forma de pagamento
     if (normMethod === 'DINHEIRO') {
-        updateData.cash_total = (activeTrip.cash_total || 0) + totalPrice;
+        updateData.cash_total = toNum(activeTrip.cash_total) + totalPrice;
     } else if (normMethod === 'GRATUIDADE' || normMethod === 'GRATUITO') {
-        updateData.gratuity_total = (activeTrip.gratuity_total || 0) + qty;
+        updateData.gratuity_total = toNum(activeTrip.gratuity_total) + qty;
     } else {
         // Débito, Crédito, PIX, Vale Transporte, ImpCard contabilizam no faturamento digital/eletrônico
-        updateData.card_pix_total = (activeTrip.card_pix_total || 0) + totalPrice;
+        updateData.card_pix_total = toNum(activeTrip.card_pix_total) + totalPrice;
     }
 
     // Maintain payment breakdown and counts
     const prevBreakdown = { ...(activeTrip.payment_breakdown || {}) };
-    prevBreakdown[normMethod] = (prevBreakdown[normMethod] || 0) + totalPrice;
+    prevBreakdown[normMethod] = toNum(prevBreakdown[normMethod]) + totalPrice;
     updateData.payment_breakdown = prevBreakdown;
 
     const prevCounts = { ...(activeTrip.payment_counts || {}) };
-    prevCounts[normMethod] = (prevCounts[normMethod] || 0) + qty;
+    prevCounts[normMethod] = toNum(prevCounts[normMethod]) + qty;
     updateData.payment_counts = prevCounts;
     
     onUpdateTrip(updateData as Trip);
@@ -778,7 +780,7 @@ const DriverView: React.FC<DriverViewProps> = ({
                       <div className="flex items-center gap-2 text-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2 rounded-2xl border border-emerald-100 dark:border-emerald-900/40">
                           <DollarSign size={16} />
                           <span className="text-xs font-black uppercase tracking-wider">
-                            Total: R$ {(((activeTrip.cash_total || 0) + (activeTrip.card_pix_total || 0))).toFixed(2)}
+                            Total: R$ {formatFixed(toNum(activeTrip.cash_total) + toNum(activeTrip.card_pix_total))}
                           </span>
                       </div>
                       <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-zinc-800 px-3 py-2 rounded-2xl text-[10px] font-bold">
@@ -789,7 +791,7 @@ const DriverView: React.FC<DriverViewProps> = ({
               </div>
 
               {/* Payment Methods Breakdown Badges */}
-              {((activeTrip.payment_breakdown && Object.keys(activeTrip.payment_breakdown).length > 0) || (activeTrip.cash_total || 0) > 0 || (activeTrip.card_pix_total || 0) > 0) && (
+              {((activeTrip.payment_breakdown && Object.keys(activeTrip.payment_breakdown).length > 0) || toNum(activeTrip.cash_total) > 0 || toNum(activeTrip.card_pix_total) > 0) && (
                   <div className="p-4 bg-slate-50 dark:bg-zinc-800/40 rounded-2xl border border-slate-100 dark:border-zinc-800">
                       <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2 flex items-center gap-1.5">
                           <Wallet size={12} className="text-yellow-500"/>
@@ -800,7 +802,7 @@ const DriverView: React.FC<DriverViewProps> = ({
                               Object.entries(activeTrip.payment_breakdown).map(([method, val]) => (
                                   <div key={method} className="flex items-center gap-2 px-3 py-1.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-700 shadow-sm text-xs">
                                       <span className="text-[9px] font-black uppercase text-slate-500">{method.replace(/_/g, ' ')}:</span>
-                                      <span className="font-black text-emerald-600 dark:text-emerald-400">R$ {Number(val).toFixed(2)}</span>
+                                      <span className="font-black text-emerald-600 dark:text-emerald-400">R$ {formatFixed(val)}</span>
                                       {activeTrip.payment_counts?.[method] !== undefined && (
                                           <span className="text-[8px] bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded font-bold text-slate-400">
                                               {activeTrip.payment_counts[method]}x
@@ -812,15 +814,15 @@ const DriverView: React.FC<DriverViewProps> = ({
                               <>
                                   <div className="flex items-center gap-2 px-3 py-1.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-700 shadow-sm text-xs">
                                       <span className="text-[9px] font-black uppercase text-slate-500">DINHEIRO:</span>
-                                      <span className="font-black text-emerald-600 dark:text-emerald-400">R$ {(activeTrip.cash_total || 0).toFixed(2)}</span>
+                                      <span className="font-black text-emerald-600 dark:text-emerald-400">R$ {formatFixed(activeTrip.cash_total)}</span>
                                   </div>
                                   <div className="flex items-center gap-2 px-3 py-1.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-700 shadow-sm text-xs">
                                       <span className="text-[9px] font-black uppercase text-slate-500">DIGITAL / CARTÃO:</span>
-                                      <span className="font-black text-indigo-600 dark:text-indigo-400">R$ {(activeTrip.card_pix_total || 0).toFixed(2)}</span>
+                                      <span className="font-black text-indigo-600 dark:text-indigo-400">R$ {formatFixed(activeTrip.card_pix_total)}</span>
                                   </div>
                               </>
                           )}
-                          {(activeTrip.gratuity_total || 0) > 0 && (
+                          {toNum(activeTrip.gratuity_total) > 0 && (
                               <div className="flex items-center gap-2 px-3 py-1.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200/80 dark:border-zinc-700 shadow-sm text-xs">
                                   <span className="text-[9px] font-black uppercase text-slate-500">GRATUIDADES:</span>
                                   <span className="font-black text-amber-600 dark:text-amber-400">{activeTrip.gratuity_total} pax</span>
@@ -840,11 +842,11 @@ const DriverView: React.FC<DriverViewProps> = ({
                       >
                           {routes.find(r => r.id === activeTrip.route_id) && (
                               <option value={-1}>
-                                  {routes.find(r => r.id === activeTrip.route_id)?.origin} » {routes.find(r => r.id === activeTrip.route_id)?.destination} (INTEGRAL - R$ {routes.find(r => r.id === activeTrip.route_id)?.price.toFixed(2)})
+                                  {routes.find(r => r.id === activeTrip.route_id)?.origin} » {routes.find(r => r.id === activeTrip.route_id)?.destination} (INTEGRAL - R$ {formatFixed(routes.find(r => r.id === activeTrip.route_id)?.price)})
                               </option>
                           )}
                           {routes.find(r => r.id === activeTrip.route_id)?.sections?.map((s, idx) => (
-                              <option key={idx} value={idx}>{s.origin} » {s.destination} (R$ {s.price.toFixed(2)})</option>
+                              <option key={idx} value={idx}>{s.origin} » {s.destination} (R$ {formatFixed(s.price)})</option>
                           ))}
                       </select>
                   </div>
@@ -958,19 +960,20 @@ const DriverView: React.FC<DriverViewProps> = ({
                                 onChange={(e) => {
                                     const received = e.target.value;
                                     const route = routes.find(r => r.id === activeTrip.route_id);
-                                    const unitPrice = activeTrip.current_section_index === -1 ? (route?.price || 0) : (route?.sections?.[activeTrip.current_section_index || 0]?.price || 0);
-                                    const totalToPay = Math.max(0, unitPrice - discountValue) * Math.max(1, ticketQuantity);
+                                    const unitPrice = activeTrip.current_section_index === -1 ? toNum(route?.price) : toNum(route?.sections?.[activeTrip.current_section_index || 0]?.price);
+                                    const totalToPay = Math.max(0, unitPrice - toNum(discountValue)) * Math.max(1, ticketQuantity);
+                                    const receivedNum = toNum(received);
                                     setPaymentDetails({
                                         ...paymentDetails,
                                         received,
-                                        change: Number(received) > totalToPay ? Number(received) - totalToPay : 0
+                                        change: receivedNum > totalToPay ? receivedNum - totalToPay : 0
                                     });
                                 }}
                               />
                           </div>
-                          {paymentDetails.change > 0 && (
+                          {toNum(paymentDetails.change) > 0 && (
                               <div className="bg-yellow-400 text-slate-950 px-6 py-3 rounded-xl font-black text-sm flex items-center justify-center whitespace-nowrap shadow-sm border border-yellow-500">
-                                  Troco: R$ {paymentDetails.change.toFixed(2)}
+                                  Troco: R$ {formatFixed(paymentDetails.change)}
                               </div>
                           )}
                       </div>
@@ -1053,7 +1056,7 @@ const DriverView: React.FC<DriverViewProps> = ({
                                   </div>
                                   <div className="text-right">
                                       <span className="font-black text-emerald-600 dark:text-emerald-400">
-                                          R$ {(sale.total_price || 0).toFixed(2)}
+                                          R$ {formatFixed(sale.total_price)}
                                       </span>
                                   </div>
                               </div>

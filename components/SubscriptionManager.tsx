@@ -32,6 +32,7 @@ import { ActivationKey, Subscription, User, AppNotification } from '../types';
 import { db } from '../services/database';
 import { MockNotificationService } from '../services/MockNotificationService';
 import { formatDate } from '../utils/dateFormatter';
+import { toNum } from '../utils/number';
 
 interface SubscriptionManagerProps {
   currentUser: User | null;
@@ -393,7 +394,7 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
     const total = keys.length;
     const used = keys.filter(k => k.is_used).length;
     const available = total - used;
-    const revenue = keys.filter(k => k.is_used).reduce((acc, k) => acc + (k.price || 0), 0);
+    const revenue = keys.filter(k => k.is_used).reduce((acc, k) => acc + toNum(k.price), 0);
     return { total, used, available, revenue };
   }, [keys]);
 
@@ -419,8 +420,8 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
     );
   }
 
-  const formatBRL = (value: number) => {
-    return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const formatBRL = (value: unknown) => {
+    return toNum(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
 
   const handlePriceChange = (e: React.ChangeEvent<HTMLInputElement>, setter: (val: number) => void) => {
@@ -527,7 +528,7 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                 <span className="text-[9px] font-black uppercase text-slate-400 px-2">Valor R$:</span>
                 <input 
                   type="text"
-                  value={customPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  value={toNum(customPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   onChange={e => handlePriceChange(e, setCustomPrice)}
                   className="w-32 bg-white dark:bg-zinc-700 border-none rounded-xl px-2 py-2 text-[10px] font-black text-right outline-none"
                 />
@@ -657,7 +658,7 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                         </span>
                       </td>
                       <td className="px-8 py-6">
-                        <span className="font-bold text-slate-900 dark:text-white">R$ {(key.price || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                        <span className="font-bold text-slate-900 dark:text-white">R$ {toNum(key.price).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
                       </td>
                       <td className="px-8 py-6">
                         {key.is_used ? (
@@ -929,7 +930,7 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                   <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Valor (R$)</label>
                   <input 
                     type="text"
-                    value={editingKey.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    value={toNum(editingKey.price).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                     onChange={e => handlePriceChange(e, (val) => setEditingKey({...editingKey, price: val}))}
                     className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 border-none rounded-2xl font-bold text-right outline-none focus:ring-2 ring-blue-400 transition-all"
                   />

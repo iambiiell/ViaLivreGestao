@@ -26,6 +26,7 @@ import {
 import { Trip, BusRoute, Vehicle, Company, User, TicketSale } from '../types';
 import { db } from '../services/database';
 import TripSelectionModal from './TripSelectionModal';
+import { toNum, formatFixed } from '../utils/number';
 
 interface FiscalPatioViewProps {
   trips: Trip[];
@@ -185,8 +186,9 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
             paymentBreakdown[method] = { count: 0, total: 0 };
           }
           paymentBreakdown[method].count += 1;
-          paymentBreakdown[method].total += (tk.total_price || 0);
-          totalRevenue += (tk.total_price || 0);
+          const tkPrice = toNum(tk.total_price);
+          paymentBreakdown[method].total += tkPrice;
+          totalRevenue += tkPrice;
         });
       } else {
         // Fallback to trip summary fields if individual tickets not yet populated
@@ -196,25 +198,29 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
             if (!paymentBreakdown[m]) {
               paymentBreakdown[m] = { count: 0, total: 0 };
             }
-            const count = trip.payment_counts?.[methodKey] || (Number(val) > 0 ? 1 : 0);
+            const numericVal = toNum(val);
+            const count = toNum(trip.payment_counts?.[methodKey]) || (numericVal > 0 ? 1 : 0);
             paymentBreakdown[m].count += count;
-            paymentBreakdown[m].total += Number(val) || 0;
-            totalRevenue += Number(val) || 0;
+            paymentBreakdown[m].total += numericVal;
+            totalRevenue += numericVal;
           });
         } else {
-          if ((trip.cash_total || 0) > 0) {
-            paymentBreakdown['DINHEIRO'].total += (trip.cash_total || 0);
+          const cashTot = toNum(trip.cash_total);
+          if (cashTot > 0) {
+            paymentBreakdown['DINHEIRO'].total += cashTot;
             paymentBreakdown['DINHEIRO'].count += 1;
-            totalRevenue += (trip.cash_total || 0);
+            totalRevenue += cashTot;
           }
-          if ((trip.card_pix_total || 0) > 0) {
-            paymentBreakdown['PIX'].total += (trip.card_pix_total || 0);
+          const cardPixTot = toNum(trip.card_pix_total);
+          if (cardPixTot > 0) {
+            paymentBreakdown['PIX'].total += cardPixTot;
             paymentBreakdown['PIX'].count += 1;
-            totalRevenue += (trip.card_pix_total || 0);
+            totalRevenue += cardPixTot;
           }
         }
-        if ((trip.gratuity_total || 0) > 0) {
-          paymentBreakdown['GRATUIDADE'].count += trip.gratuity_total;
+        const gradTot = toNum(trip.gratuity_total);
+        if (gradTot > 0) {
+          paymentBreakdown['GRATUIDADE'].count += gradTot;
         }
       }
     });
@@ -331,7 +337,7 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
             </div>
           </div>
           <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-            R$ {summaryMetrics.totalRevenue.toFixed(2)}
+            R$ {formatFixed(summaryMetrics.totalRevenue)}
           </p>
           <p className="text-[9px] font-bold text-slate-400 uppercase mt-1">Arrecadação Total</p>
         </div>
@@ -368,7 +374,7 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
                 </div>
                 <div>
                   <p className="text-base font-black">
-                    {pm.key === 'GRATUIDADE' ? `${data.count} pax` : `R$ ${data.total.toFixed(2)}`}
+                    {pm.key === 'GRATUIDADE' ? `${data.count} pax` : `R$ ${formatFixed(data.total)}`}
                   </p>
                   <p className="text-[8px] font-bold opacity-80 uppercase">
                     {data.count} {data.count === 1 ? 'venda/registro' : 'vendas/registros'}
@@ -519,25 +525,29 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
                     routePayments[method] = { count: 0, total: 0 };
                   }
                   routePayments[method].count += 1;
-                  routePayments[method].total += (tk.total_price || 0);
-                  routeTotalRevenue += (tk.total_price || 0);
+                  const tkPrice = toNum(tk.total_price);
+                  routePayments[method].total += tkPrice;
+                  routeTotalRevenue += tkPrice;
                 });
               } else {
                 if (trip.payment_breakdown && Object.keys(trip.payment_breakdown).length > 0) {
                   Object.entries(trip.payment_breakdown).forEach(([methodKey, val]) => {
                     const m = methodKey.toUpperCase().replace(/[ ]/g, '_');
-                    const count = trip.payment_counts?.[methodKey] || (Number(val) > 0 ? 1 : 0);
-                    routePayments[m] = { count, total: Number(val) || 0 };
-                    routeTotalRevenue += Number(val) || 0;
+                    const numericVal = toNum(val);
+                    const count = toNum(trip.payment_counts?.[methodKey]) || (numericVal > 0 ? 1 : 0);
+                    routePayments[m] = { count, total: numericVal };
+                    routeTotalRevenue += numericVal;
                   });
                 } else {
-                  if ((trip.cash_total || 0) > 0) {
-                    routePayments['DINHEIRO'] = { count: 1, total: trip.cash_total || 0 };
-                    routeTotalRevenue += trip.cash_total || 0;
+                  const cashTot = toNum(trip.cash_total);
+                  if (cashTot > 0) {
+                    routePayments['DINHEIRO'] = { count: 1, total: cashTot };
+                    routeTotalRevenue += cashTot;
                   }
-                  if ((trip.card_pix_total || 0) > 0) {
-                    routePayments['PIX_CARTAO'] = { count: 1, total: trip.card_pix_total || 0 };
-                    routeTotalRevenue += trip.card_pix_total || 0;
+                  const cardPixTot = toNum(trip.card_pix_total);
+                  if (cardPixTot > 0) {
+                    routePayments['PIX_CARTAO'] = { count: 1, total: cardPixTot };
+                    routeTotalRevenue += cardPixTot;
                   }
                 }
               }
@@ -773,7 +783,7 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
                       <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-zinc-700/60 text-[10px]">
                         <span className="font-bold text-slate-500 uppercase">Total Rota:</span>
                         <span className="font-black text-emerald-600 dark:text-emerald-400">
-                          R$ {routeTotalRevenue.toFixed(2)}
+                          R$ {formatFixed(routeTotalRevenue)}
                         </span>
                       </div>
                     </div>
@@ -801,7 +811,7 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
                               {method.replace(/_/g, ' ')}:
                             </span>
                             <span className="font-black text-emerald-600 dark:text-emerald-400">
-                              R$ {data.total.toFixed(2)}
+                              R$ {formatFixed(data.total)}
                             </span>
                             <span className="text-[8px] bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded font-bold text-slate-400">
                               {data.count}x

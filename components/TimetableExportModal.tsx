@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { toPng } from 'html-to-image';
 import jsPDF from 'jspdf';
 import { BusRoute, Company, SystemSettings } from '../types';
+import { toNum, formatFixed } from '../utils/number';
 import { 
   X, 
   Download, 
@@ -145,8 +146,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
   // Default fare
   const defaultPrice = useMemo(() => {
-    const total = (route.price || 0) + (route.toll || 0) + (route.fees || 0);
-    return total > 0 ? total.toFixed(2).replace('.', ',') : '0,00';
+    const total = toNum(route.price) + toNum(route.toll) + toNum(route.fees);
+    return total > 0 ? formatFixed(total).replace('.', ',') : '0,00';
   }, [route]);
   const [tariff, setTariff] = useState(defaultPrice);
 

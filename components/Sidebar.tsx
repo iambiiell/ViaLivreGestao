@@ -7,6 +7,7 @@ import { ViewState, User, ThemeMode, RoleConfig, SystemSettings, BusRoute, Vehic
 import { db, DbStatus } from '../services/database';
 import { PRESET_THEME_COLORS, resolveThemeColors, isValidHexColor, applyThemeVariables } from '../utils/themeHelper';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { toNum, formatFixed } from '../utils/number';
 
 interface SidebarProps {
   currentView: ViewState;
@@ -733,11 +734,11 @@ const Sidebar: React.FC<SidebarProps> = ({
           <div 
             onClick={() => onChangeView('sac')}
             className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20 active:scale-95 transition-all cursor-pointer shadow-sm"
-            title={`Cartão Vale Transporte: ${userVtCard.card_number || userVtCard.name} • Saldo: R$ ${Number(userVtCard.balance || 0).toFixed(2)} (Clique para SAC)`}
+            title={`Cartão Vale Transporte: ${userVtCard.card_number || userVtCard.name} • Saldo: R$ ${formatFixed(userVtCard.balance)} (Clique para SAC)`}
           >
             <CreditCard size={14} className="text-emerald-600 dark:text-emerald-400" />
             <span className="text-[11px] font-black uppercase tracking-tight">
-              VT: R$ {Number(userVtCard.balance || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              VT: R$ {toNum(userVtCard.balance).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
           </div>
         )}

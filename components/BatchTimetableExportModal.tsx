@@ -22,6 +22,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { toPng } from 'html-to-image';
 import JSZip from 'jszip';
 import { postgresClient } from '../services/database';
+import { toNum, formatFixed } from '../utils/number';
 
 interface BatchTimetableExportModalProps {
   isOpen: boolean;
@@ -310,8 +311,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
         const phone = routeCompany?.contact_phone || (routeCompany as any)?.phone || systemSettings?.support_phone || '';
         const email = routeCompany?.contact_email || (routeCompany as any)?.email || systemSettings?.support_email || '';
-        const totalPrice = (currentRoute.price || 0) + (currentRoute.toll || 0) + (currentRoute.fees || 0);
-        const tariffStr = totalPrice > 0 ? totalPrice.toFixed(2).replace('.', ',') : '0,00';
+        const totalPrice = toNum(currentRoute.price) + toNum(currentRoute.toll) + toNum(currentRoute.fees);
+        const tariffStr = totalPrice > 0 ? formatFixed(totalPrice).replace('.', ',') : '0,00';
         const lineCodeStr = (currentRoute.prefixo_linha || currentRoute.code || '').trim();
 
         const schedule = await fetchRouteSchedule(currentRoute);
@@ -584,7 +585,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                         {totalTimesCount > 0 ? `${totalTimesCount} horários cadastrados` : 'Sem horários diretos'}
                       </span>
                       <span className="text-emerald-600 dark:text-emerald-400 font-black">
-                        R$ {((route.price || 0) + (route.toll || 0) + (route.fees || 0)).toFixed(2)}
+                        R$ {formatFixed(toNum(route.price) + toNum(route.toll) + toNum(route.fees))}
                       </span>
                     </div>
                   </div>

@@ -15,6 +15,7 @@ import { NotificationService } from '../services/NotificationService';
 import { safeLocalStorage, sanitizeCardForSession } from '../utils/storage';
 import { EmailService } from '../services/emailService';
 import VerificationCodeModal from './VerificationCodeModal';
+import { toNum, formatFixed } from '../utils/number';
 
 interface PassengerInterfaceProps {
   routes: BusRoute[];
@@ -762,12 +763,12 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
     if (!rechargeCard || amount <= 0) return;
     setIsRecharging(true);
     try {
-      const newBalance = (Number(rechargeCard.balance) || 0) + amount;
+      const newBalance = toNum(rechargeCard.balance) + toNum(amount);
       const updatedCard = { ...rechargeCard, balance: newBalance };
       await db.update('imp_cards', updatedCard);
       await db.create<ImpCardRecharge>('imp_card_recharges', {
         card_id: rechargeCard.id,
-        amount: amount,
+        amount: toNum(amount),
         payment_method: rechargePaymentMethod,
         created_at: new Date().toISOString()
       });
@@ -785,7 +786,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
       window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
       await syncCardWithDatabase();
 
-      addToast(`Recarga de R$ ${amount.toFixed(2)} via ${rechargePaymentMethod} realizada com sucesso!`);
+      addToast(`Recarga de R$ ${formatFixed(amount)} via ${rechargePaymentMethod} realizada com sucesso!`);
       setRechargeCard(null);
       setRechargeAmount('0,00');
       setRechargeQuery('');
@@ -900,7 +901,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
           safeLocalStorage.setItem('fluxo_vt_card_session', JSON.stringify(sanitizedCard));
           setShowAuthModal(false);
           setShowCardModal(true);
-          addToast(`Vale Transporte conectado! Titular: ${found.name || 'Passageiro'} | Saldo: R$ ${Number(found.balance || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, "success");
+          addToast(`Vale Transporte conectado! Titular: ${found.name || 'Passageiro'} | Saldo: R$ ${toNum(found.balance).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, "success");
         }
         window.dispatchEvent(new CustomEvent('vialivre-vt-card-updated'));
       } else {
@@ -1398,7 +1399,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                                   <div>
                                       <p className="text-[10px] font-black text-slate-400 uppercase">Saldo Disponível no Cartão</p>
                                       <p className="text-4xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                                        R$ {Number(loggedInCard.balance || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        R$ {toNum(loggedInCard.balance).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </p>
                                   </div>
                                   <div className="flex gap-2">
@@ -1540,12 +1541,12 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                     }
                   }} 
                   className={`px-3 py-2 rounded-xl text-[10px] font-black uppercase flex items-center gap-1.5 transition-all shadow-sm ${loggedInCard ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-slate-900/15 hover:bg-slate-900/25 text-slate-900'}`}
-                  title={loggedInCard ? `Gerenciar Vale Transporte (${loggedInCard.card_number || loggedInCard.name}) - Saldo: R$ ${Number(loggedInCard.balance || 0).toFixed(2)}` : "Acessar Cartão Vale Transporte"}
+                  title={loggedInCard ? `Gerenciar Vale Transporte (${loggedInCard.card_number || loggedInCard.name}) - Saldo: R$ ${formatFixed(loggedInCard.balance)}` : "Acessar Cartão Vale Transporte"}
                 >
                   <CreditCard size={14} className={loggedInCard ? 'text-emerald-200' : 'text-slate-800'} />
                   <span className="truncate max-w-[150px] font-black">
                     {loggedInCard 
-                      ? `VT: R$ ${Number(loggedInCard.balance || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` 
+                      ? `VT: R$ ${toNum(loggedInCard.balance).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` 
                       : 'Acesso ao Cartão VT'}
                   </span>
                 </button>
@@ -1628,7 +1629,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                         <div className="grid grid-cols-2 gap-4">
                             <div className="p-4 bg-emerald-50 dark:bg-emerald-900/10 rounded-2xl border border-emerald-100 dark:border-emerald-800/30 text-center">
                                 <p className="text-[10px] font-black uppercase text-emerald-600">Tarifa Integral</p>
-                                <p className="text-xl font-black">R$ {(Number(selectedRouteDetails?.price) || 0).toFixed(2)}</p>
+                                <p className="text-xl font-black">R$ {formatFixed(selectedRouteDetails?.price)}</p>
                             </div>
                             <div className="p-4 bg-blue-50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800/30 text-center">
                                 <p className="text-[10px] font-black uppercase text-blue-600">Prefixo</p>
@@ -1650,7 +1651,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                                               <span className="font-black uppercase">{section?.origin} x {section?.destination}</span>
                                               <span className="text-slate-400">Tarifa Seção</span>
                                           </div>
-                                          <span className="font-black text-emerald-600">R$ {(Number(section?.price) || 0).toFixed(2)}</span>
+                                          <span className="font-black text-emerald-600">R$ {formatFixed(section?.price)}</span>
                                       </div>
                                   ))}
                               </div>
@@ -1926,7 +1927,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                                                         <Star size={16} className={isFav ? "fill-amber-400 text-amber-500" : ""} />
                                                     </button>
                                                 </div>
-                                                <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">R$ {(Number(route?.price) || 0).toFixed(2)}</span>
+                                                <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">R$ {formatFixed(route?.price)}</span>
                                             </div>
                                             <h4 className="font-black text-sm uppercase italic mb-3.5 text-slate-800 dark:text-zinc-100">{route?.origin || ''} x {route?.destination || ''}</h4>
                                             
@@ -2079,7 +2080,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                                 {loggedInCard ? `Cartão VT Conectado: ${loggedInCard.name}` : 'Cartão Vale Transporte Digital'}
                               </p>
                               <p className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase">
-                                {loggedInCard ? `Saldo: R$ ${Number(loggedInCard.balance || 0).toFixed(2)}` : 'Abra o pop-up com seu cartão digital'}
+                                {loggedInCard ? `Saldo: R$ ${formatFixed(loggedInCard.balance)}` : 'Abra o pop-up com seu cartão digital'}
                               </p>
                             </div>
                           </div>
@@ -2133,7 +2134,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                         {rechargeCard && (
                             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="bg-yellow-400 p-8 rounded-[2.5rem] border-4 border-slate-900 space-y-6">
                                 <h3 className="font-black uppercase italic text-center">{rechargeCard?.name || ''} {rechargeCard?.surname || ''}</h3>
-                                <div className="p-4 bg-white rounded-2xl text-center"><p className="text-[10px] font-black uppercase text-slate-400">Saldo Atual</p><p className="text-2xl font-black">R$ {(Number(rechargeCard?.balance) || 0).toFixed(2)}</p></div>
+                                <div className="p-4 bg-white rounded-2xl text-center"><p className="text-[10px] font-black uppercase text-slate-400">Saldo Atual</p><p className="text-2xl font-black">R$ {formatFixed(rechargeCard?.balance)}</p></div>
                                 <div className="space-y-4">
                                     <input type="text" className="w-full py-4 text-center text-2xl font-black bg-white dark:bg-zinc-900 text-slate-900 dark:text-yellow-400 border-2 border-slate-900/10 dark:border-zinc-700 rounded-2xl outline-none" value={rechargeAmount} onChange={e => setRechargeAmount(formatCurrencyRTL(e.target.value))} />
                                     <button onClick={handleRecharge} className="w-full py-4 bg-slate-900 dark:bg-yellow-400 text-white dark:text-slate-900 rounded-2xl font-black uppercase text-xs">Confirmar Recarga</button>

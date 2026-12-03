@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { Trip, BusRoute, User, Vehicle, TripStatus, TicketSale, UserFine, Company, Inspection } from '../types';
 import { Clock, User as UserIcon, Bus, ArrowRight, Pencil, Plus, X, Save, Trash2, Calendar, Search, CheckCircle2, DollarSign, Users, Loader2, ShieldCheck, Copy, AlertTriangle, List, ShieldAlert, UserCheck, PlayCircle, Ticket, Hash, Printer, Ban, FileText, Info } from 'lucide-react';
 import { db, generateUUID } from '../services/database';
+import { toNum, formatFixed } from '../utils/number';
 
 interface TripScheduleProps {
   trips: Trip[];
@@ -265,7 +266,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
               const restHours = (currentStart - lastEnd) / (1000 * 60 * 60);
               
               if (restHours < 11 && restHours >= 0) {
-                  addToast(`SEGURANÇA: Motorista ${driver.full_name || driver.name} ainda está em período de descanso (${restHours.toFixed(1)}h/11h).`, "warning");
+                  addToast(`SEGURANÇA: Motorista ${driver.full_name || driver.name} ainda está em período de descanso (${formatFixed(restHours, 1)}h/11h).`, "warning");
               }
           }
       }
@@ -462,9 +463,9 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
         });
         addToast(`Viagem iniciada! Catraca inicial: ${value}`);
       } else {
-        const paxCount = value - (trip.initial_turnstile || 0);
+        const paxCount = value - toNum(trip.initial_turnstile);
         const route = routes.find(r => r.id === trip.route_id);
-        const revenue = (paxCount >= 0 ? paxCount : 0) * (route?.price || 0);
+        const revenue = (paxCount >= 0 ? paxCount : 0) * toNum(route?.price);
 
         await onUpdateTrip({ 
           ...trip, 
@@ -1062,7 +1063,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                       </div>
                       <div className="bg-slate-50 dark:bg-zinc-800 p-6 rounded-3xl border-2 border-slate-100 dark:border-zinc-700">
                           <p className="text-[9px] font-black text-slate-400 uppercase mb-2">Receita Est.</p>
-                          <p className="text-2xl font-black dark:text-white">R$ {closureModal.revenue.toFixed(2)}</p>
+                          <p className="text-2xl font-black dark:text-white">R$ {formatFixed(closureModal.revenue)}</p>
                       </div>
                       <div className="col-span-full bg-slate-900 dark:bg-zinc-950 p-6 rounded-3xl text-emerald-400 border-2 border-slate-800">
                           <p className="text-[9px] font-black uppercase mb-2 opacity-50">Diferença de Catraca</p>

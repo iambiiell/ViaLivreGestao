@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { exportElementToPDF } from '../utils/pdfExport';
+import { toNum, formatFixed } from '../utils/number';
 
 interface AnalyticsPanelProps {
   allTrips: Trip[];
@@ -60,7 +61,7 @@ const Custom30DaysTooltip = ({ active, payload, label }: any) => {
           </div>
           <div className="flex justify-between items-center text-emerald-400 font-bold">
             <span>Receita:</span>
-            <span>R$ {data.revenue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            <span>R$ {toNum(data.revenue).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
           </div>
           <div className="h-px bg-slate-800 my-1"></div>
           <div className="flex justify-between items-center text-slate-300 text-[9px]">
@@ -107,7 +108,7 @@ const CustomRouteTooltip = ({ active, payload }: any) => {
           </div>
           <div className="flex justify-between text-emerald-400">
             <span>Faturamento:</span>
-            <span className="font-mono font-bold">R$ {data.revenue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            <span className="font-mono font-bold">R$ {toNum(data.revenue).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
           </div>
           <div className="flex justify-between text-blue-300">
             <span>Ocupação Média:</span>
@@ -215,10 +216,10 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       let tripRevenue = 0;
 
       Object.values(trip.passengers || {}).forEach((p: any) => {
-        const pag = Number(p.pagantes) || 0;
-        const vt = Number(p.vale_transporte) || 0;
-        const ic = Number(p.imp_card) || 0;
-        const grat = Number(p.gratuitos) || 0;
+        const pag = toNum(p.pagantes);
+        const vt = toNum(p.vale_transporte);
+        const ic = toNum(p.imp_card);
+        const grat = toNum(p.gratuitos);
 
         pagantes += pag;
         valeTransporte += vt;
@@ -227,8 +228,9 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
         tripPax += (pag + vt + ic + grat);
 
         if (route) {
-          tripRevenue += (pag + vt) * (route.price || 0);
-          tripRevenue += ic * ((route.price || 0) * 0.7);
+          const rPrice = toNum(route.price);
+          tripRevenue += (pag + vt) * rPrice;
+          tripRevenue += ic * (rPrice * 0.7);
         }
       });
 
@@ -289,14 +291,15 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       let tripPax = 0;
       let tripRev = 0;
       Object.values(trip.passengers || {}).forEach((p: any) => {
-        const pag = Number(p.pagantes) || 0;
-        const vt = Number(p.vale_transporte) || 0;
-        const ic = Number(p.imp_card) || 0;
-        const grat = Number(p.gratuitos) || 0;
+        const pag = toNum(p.pagantes);
+        const vt = toNum(p.vale_transporte);
+        const ic = toNum(p.imp_card);
+        const grat = toNum(p.gratuitos);
+        const rPrice = toNum(route.price);
 
         tripPax += (pag + vt + ic + grat);
-        tripRev += (pag + vt) * (route.price || 0);
-        tripRev += ic * ((route.price || 0) * 0.7);
+        tripRev += (pag + vt) * rPrice;
+        tripRev += ic * (rPrice * 0.7);
       });
 
       routeStats[route.id].totalPax += tripPax;
@@ -326,7 +329,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
 
     const list = Object.values(routeStats).map(item => ({
       ...item,
-      avgOccupancy: item.tripsCount > 0 ? parseFloat((item.totalPax / item.tripsCount).toFixed(1)) : 0
+      avgOccupancy: item.tripsCount > 0 ? parseFloat(formatFixed(toNum(item.totalPax) / toNum(item.tripsCount), 1)) : 0
     }));
 
     // Ordenação de acordo com a métrica selecionada
@@ -358,7 +361,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     
     let paxTrendPercentage = 0;
     if (firstHalfPax > 0) {
-      paxTrendPercentage = parseFloat((((secondHalfPax - firstHalfPax) / firstHalfPax) * 100).toFixed(1));
+      paxTrendPercentage = parseFloat(formatFixed(((secondHalfPax - firstHalfPax) / firstHalfPax) * 100, 1));
     }
 
     const topRoute = routePerformanceData[0] || null;
@@ -629,7 +632,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                   fontWeight="bold" 
                   stroke="#94A3B8" 
                   tickLine={false}
-                  tickFormatter={(v) => v >= 1000 ? `${(v/1000).toFixed(1)}k` : v}
+                  tickFormatter={(v) => { const n = toNum(v); return n >= 1000 ? `${formatFixed(n / 1000, 1)}k` : `${n}`; }}
                 />
                 <Tooltip content={<Custom30DaysTooltip />} />
                 <Area 
@@ -734,7 +737,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                     fontWeight="bold" 
                     stroke="#94A3B8" 
                     tickLine={false}
-                    tickFormatter={(v) => routeMetric === 'revenue' ? `R$${v >= 1000 ? (v/1000).toFixed(0) + 'k' : v}` : `${v}`}
+                    tickFormatter={(v) => { const n = toNum(v); return routeMetric === 'revenue' ? `R$${n >= 1000 ? formatFixed(n / 1000, 0) + 'k' : n}` : `${n}`; }}
                   />
                   <YAxis 
                     type="category" 
@@ -808,7 +811,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                       {route.totalPax.toLocaleString('pt-BR')} <span className="text-[8px] font-normal text-slate-400">pax</span>
                     </p>
                     <p className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
-                      R$ {route.revenue.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                      R$ {toNum(route.revenue).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                     </p>
                   </div>
                 </div>
