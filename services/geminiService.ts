@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { BusRoute } from "../types";
+import { apiUrl, parseJsonResponse } from "../utils/api";
 
 const getGeminiApiKey = (): string => {
   const envKey =
@@ -51,9 +52,9 @@ export interface OperationalContextData {
  */
 export async function getOperationalContext(): Promise<OperationalContextData> {
   try {
-    const res = await fetch('/api/ai/operational-context');
+    const res = await fetch(apiUrl('/api/ai/operational-context'));
     if (res.ok) {
-      return await res.json();
+      return await parseJsonResponse<OperationalContextData>(res);
     }
   } catch (err) {
     console.warn('[GeminiService] Error querying operational context from server:', err);
@@ -80,13 +81,13 @@ export async function askOperationalAssistant(
   options?: { focus?: string }
 ): Promise<{ reply: string; contextSummary?: OperationalContextData }> {
   try {
-    const res = await fetch('/api/ai/assistant', {
+    const res = await fetch(apiUrl('/api/ai/assistant'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt, focus: options?.focus })
     });
     if (res.ok) {
-      return await res.json();
+      return await parseJsonResponse(res);
     }
   } catch (err) {
     console.warn('[GeminiService] Backend AI assistant route unavailable, attempting client generation:', err);
@@ -141,13 +142,13 @@ Pergunta do operador: "${prompt}"`
 export async function estimateMaintenanceCost(techReport: string): Promise<MaintenanceEstimateResult> {
   // Server-side first
   try {
-    const res = await fetch('/api/ai/maintenance-estimate', {
+    const res = await fetch(apiUrl('/api/ai/maintenance-estimate'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ techReport })
     });
     if (res.ok) {
-      return await res.json();
+      return await parseJsonResponse<MaintenanceEstimateResult>(res);
     }
   } catch {
     // proceed to client fallback
@@ -202,13 +203,13 @@ Responda em formato JSON estrito:
 export async function generateRoutePlan(origin: string, destination: string): Promise<Partial<BusRoute>> {
   // Server-side first
   try {
-    const res = await fetch('/api/ai/route-plan', {
+    const res = await fetch(apiUrl('/api/ai/route-plan'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ origin, destination })
     });
     if (res.ok) {
-      return await res.json();
+      return await parseJsonResponse<Partial<BusRoute>>(res);
     }
   } catch {
     // proceed to client fallback

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { db } from '../services/database';
+import { apiUrl, getApiBaseUrl, parseJsonResponse } from '../utils/api';
 
 interface MobileSyncModalProps {
   isOpen: boolean;
@@ -58,13 +59,13 @@ export const MobileSyncModal: React.FC<MobileSyncModalProps> = ({
     } catch (e) {
       console.warn('Erro ao obter config de sincronização móvel:', e);
     }
-    const fallbackOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const fallbackOrigin = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000');
     return {
       appName: 'ViaLivre Gestão & Mobile Gateway',
       mobileAppTarget: 'ViaLivre Mobile',
       version: '1.5.0',
       databaseProvider: 'Aiven PostgreSQL (pg)',
-      eventsStreamUrl: `${fallbackOrigin}/api/events`,
+      eventsStreamUrl: apiUrl('/api/events'),
       systemId: systemId || '44d472ca-9311-45e1-9297-c442e016e1a6',
       apiBaseUrl: fallbackOrigin,
       realtimeChannels: [],
@@ -106,9 +107,11 @@ export const MobileSyncModal: React.FC<MobileSyncModalProps> = ({
       .catch(err => console.error('[MobileSync] Erro gerando QR Code:', err));
 
     // Fetch server status
-    fetch('/api/mobile/sync/status')
-      .then(r => r.json())
-      .then(data => setLiveServerStats(data))
+    fetch(apiUrl('/api/mobile/sync/status'))
+      .then(async (r) => (r.ok ? parseJsonResponse<any>(r) : null))
+      .then((data) => {
+        if (data) setLiveServerStats(data);
+      })
       .catch(() => {});
   }, [isOpen, pairingPayload]);
 
@@ -137,9 +140,11 @@ export const MobileSyncModal: React.FC<MobileSyncModalProps> = ({
         });
       }
       // Refresh status
-      const statusRes = await fetch('/api/mobile/sync/status');
-      const statusData = await statusRes.json();
-      setLiveServerStats(statusData);
+      const statusRes = await fetch(apiUrl('/api/mobile/sync/status'));
+      if (statusRes.ok) {
+        const statusData = await parseJsonResponse<any>(statusRes);
+        setLiveServerStats(statusData);
+      }
     } catch (e: any) {
       setSyncFeedback({
         type: 'error',

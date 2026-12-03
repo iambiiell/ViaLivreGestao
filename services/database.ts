@@ -20,6 +20,7 @@ import {
 import { postgresClient, isPostgresConfigured, initSSE } from './postgresClient';
 import { safeLocalStorage } from '../utils/storage';
 import { pontoIndexedDB } from './pontoIndexedDB';
+import { apiUrl, getApiBaseUrl, parseApiError, parseJsonResponse } from '../utils/api';
 
 export { pontoIndexedDB, postgresClient, isPostgresConfigured };
 export const dbClient = postgresClient;
@@ -335,14 +336,15 @@ async function fetchWithTimeout(
     controller.abort();
   }, timeoutMs);
 
+  const resolvedUrl = apiUrl(url);
   try {
-    return await fetch(url, {
+    return await fetch(resolvedUrl, {
       ...fetchInit,
       signal: controller.signal
     });
   } catch (err: any) {
     if (timedOut || err?.name === 'AbortError' || err?.name === 'TimeoutError') {
-      const timeoutErr = new Error(`Timeout de conexão após ${timeoutMs}ms ao acessar ${url}`);
+      const timeoutErr = new Error(`Timeout de conexão após ${timeoutMs}ms ao acessar ${resolvedUrl}`);
       timeoutErr.name = 'TimeoutError';
       throw timeoutErr;
     }
@@ -484,7 +486,7 @@ export const fetchRootAdminSystemId = async (user?: Partial<User> | null): Promi
     });
 
     if (res.ok) {
-      const data = await res.json();
+      const data = await parseJsonResponse<any>(res);
       if (data?.system_id) {
         currentSystemId = data.system_id;
         if (typeof window !== 'undefined') {
@@ -1260,11 +1262,12 @@ export const db = {
       });
 
       if (!res.ok) {
-        updateStatus({ isOffline: true, lastError: `Servidor respondeu HTTP ${res.status}` });
+        const msg = await parseApiError(res);
+        updateStatus({ isOffline: true, lastError: msg });
         return false;
       }
 
-      const health = await res.json();
+      const health = await parseJsonResponse<any>(res);
       const connected = Boolean(health?.database?.connected);
       if (!connected) {
         updateStatus({
@@ -1304,8 +1307,7 @@ export const db = {
             retries: 2
           });
           if (!res.ok) {
-            const msg = await res.text();
-            throw new Error(`HTTP ${res.status}: ${msg}`);
+            throw new Error(await parseApiError(res));
           }
         } else if (item.action === 'delete') {
           const res = await fetchWithRetry(`/api/db/${item.table}/${encodeURIComponent(item.recordId)}`, {
@@ -1315,8 +1317,7 @@ export const db = {
             retries: 2
           });
           if (!res.ok) {
-            const msg = await res.text();
-            throw new Error(`HTTP ${res.status}: ${msg}`);
+            throw new Error(await parseApiError(res));
           }
         }
 
@@ -1399,11 +1400,10 @@ export const db = {
           });
 
           if (!res.ok) {
-            const errText = await res.text();
-            throw new Error(`HTTP ${res.status}: ${errText}`);
+            throw new Error(await parseApiError(res));
           }
 
-          const data = await res.json();
+          const data = await parseJsonResponse<any>(res);
           updateStatus({ isOffline: false, lastError: null });
 
           if (Array.isArray(data)) {
@@ -1416,7 +1416,7 @@ export const db = {
                 retries: 2
               });
               if (globalRes.ok) {
-                const globalData = await globalRes.json();
+                const globalData = await parseJsonResponse<any>(globalRes);
                 if (Array.isArray(globalData) && globalData.length > 0) {
                   enriched = [enrichRow<T>('system_settings', globalData[0])];
                 }
@@ -1469,7 +1469,7 @@ export const db = {
           timeoutMs: 10000
         });
         if (res.ok) {
-          const existing = await res.json();
+          const existing = await parseJsonResponse<any>(res);
           if (Array.isArray(existing) && existing.length > 0 && existing[0]?.id) {
             return (await db.update('system_settings', { ...item, id: existing[0].id } as any)) as T;
           }
@@ -1499,11 +1499,10 @@ export const db = {
       });
 
       if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`HTTP ${res.status}: ${errText}`);
+        throw new Error(await parseApiError(res));
       }
 
-      const saved = await res.json();
+      const saved = await parseJsonResponse<any>(res);
       const savedResult = enrichRow<T>(table, saved || payload);
 
       const localList = getLocalData<any>(table);
@@ -1563,7 +1562,7 @@ export const db = {
           timeoutMs: 10000
         });
         if (existingRes.ok) {
-          const rows = await existingRes.json();
+          const rows = await parseJsonResponse<any>(existingRes);
           const existingUser = Array.isArray(rows) ? rows[0] : null;
           if (existingUser?.activation_key) {
             const oldKey = String(existingUser.activation_key).trim();
@@ -1584,11 +1583,10 @@ export const db = {
       });
 
       if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`HTTP ${res.status}: ${errText}`);
+        throw new Error(await parseApiError(res));
       }
 
-      const updated = await res.json();
+      const updated = await parseJsonResponse<any>(res);
       const updatedItem = enrichRow<T>(table, updated || { ...item, ...payload });
 
       const localList = getLocalData<any>(table);
@@ -1643,8 +1641,7 @@ export const db = {
       });
 
       if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`HTTP ${res.status}: ${errText}`);
+        throw new Error(await parseApiError(res));
       }
 
       if (typeof window !== 'undefined') {
@@ -1686,7 +1683,7 @@ export const db = {
 
     let sse: EventSource | null = null;
     try {
-      sse = new EventSource('/api/events');
+      sse = new EventSource(apiUrl('/api/events'));
       sse.onmessage = (e) => {
         try {
           const data = JSON.parse(e.data);
@@ -1894,7 +1891,7 @@ export const db = {
         timeoutMs: 15000
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonResponse<any>(res);
         if (Array.isArray(data)) {
           setLocalData('time_tracking', data);
           pontoIndexedDB.cacheTimeEntries(data as TimeEntry[]).catch(() => {});
@@ -1925,7 +1922,7 @@ export const db = {
         timeoutMs: 10000
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonResponse<any>(res);
         if (Array.isArray(data) && data.length > 0) return data[0] as User;
       }
     } catch (e) {
@@ -1942,7 +1939,7 @@ export const db = {
   // SINCRONIZAÇÃO COM O PROJETO VIALIVRE MOBILE (VIA EXPRESS API + AIVEN POSTGRESQL)
   getMobileSyncConfig: () => {
     const activeSysId = currentSystemId || getStoredSystemId() || DEFAULT_SYSTEM_UUID;
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const origin = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000');
     return {
       appName: 'ViaLivre Gestão & Mobile Gateway',
       mobileAppTarget: 'ViaLivre Mobile',
@@ -1950,7 +1947,7 @@ export const db = {
       databaseProvider: 'Aiven PostgreSQL (pg)',
       systemId: activeSysId,
       apiBaseUrl: origin,
-      eventsStreamUrl: `${origin}/api/events`,
+      eventsStreamUrl: apiUrl('/api/events'),
       realtimeChannels: [
         'trips',
         'schedules',
@@ -2042,10 +2039,10 @@ export const db = {
           retries: 2
         });
 
-        const resData = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(resData?.error || `Erro HTTP ${res.status} ao restaurar tabela ${table}`);
+          throw new Error(await parseApiError(res));
         }
+        const resData = await parseJsonResponse<any>(res);
 
         tblRestored += Number(resData?.recordsRestored || 0);
         tblFailed += Number(resData?.failedCount || 0);

@@ -4,6 +4,8 @@
  * backed by PostgreSQL on Aiven via process.env.DATABASE_URL.
  */
 
+import { apiUrl, parseApiError, parseJsonResponse } from '../utils/api';
+
 export const isPostgresConfigured = true;
 export const isSupabaseConfigured = true;
 
@@ -30,7 +32,7 @@ export function initSSE() {
   if (sseSource) return;
 
   try {
-    sseSource = new EventSource('/api/events');
+    sseSource = new EventSource(apiUrl('/api/events'));
     sseSource.onmessage = (event) => {
       try {
         const parsed = JSON.parse(event.data);
@@ -208,8 +210,9 @@ export class PostgresQueryBuilder {
           controller.abort();
         }, timeoutMs);
 
+        const resolvedUrl = apiUrl(url);
         try {
-          const res = await fetch(url, { ...init, signal: controller.signal });
+          const res = await fetch(resolvedUrl, { ...init, signal: controller.signal });
           if (res.ok) return res;
 
           const errText = await res.clone().text().catch(() => '');
@@ -236,7 +239,7 @@ export class PostgresQueryBuilder {
             continue;
           }
           if (timedOut) {
-            const timeoutErr = new Error(`Timeout de conexão após ${timeoutMs}ms ao acessar ${url}`);
+            const timeoutErr = new Error(`Timeout de conexão após ${timeoutMs}ms ao acessar ${resolvedUrl}`);
             timeoutErr.name = 'TimeoutError';
             throw timeoutErr;
           }
@@ -266,9 +269,9 @@ export class PostgresQueryBuilder {
         const url = `/api/db/${this.tableName}${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
         const res = await requestWithRetry(url, { headers });
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+          throw new Error(await parseApiError(res));
         }
-        const data = await res.json();
+        const data = await parseJsonResponse<any>(res);
         if (this.isSingle) {
           return { data: Array.isArray(data) && data.length > 0 ? data[0] : null, error: null };
         }
@@ -282,9 +285,9 @@ export class PostgresQueryBuilder {
           body: safeSerialize(this.payload)
         });
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+          throw new Error(await parseApiError(res));
         }
-        const saved = await res.json();
+        const saved = await parseJsonResponse<any>(res);
         const dataArr = Array.isArray(saved) ? saved : [saved];
         return { data: this.isSingle ? (dataArr[0] || null) : dataArr, error: null };
       }
@@ -298,9 +301,9 @@ export class PostgresQueryBuilder {
           body: safeSerialize(this.payload)
         });
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+          throw new Error(await parseApiError(res));
         }
-        const updated = await res.json();
+        const updated = await parseJsonResponse<any>(res);
         const dataArr = Array.isArray(updated) ? updated : [updated];
         return { data: this.isSingle ? (dataArr[0] || null) : dataArr, error: null };
       }
@@ -316,7 +319,7 @@ export class PostgresQueryBuilder {
             method: 'DELETE',
             headers
           });
-          if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+          if (!res.ok) throw new Error(await parseApiError(res));
           return { data: null, error: null };
         }
 
@@ -324,7 +327,7 @@ export class PostgresQueryBuilder {
         const url = id ? `/api/db/${this.tableName}/${encodeURIComponent(id)}` : `/api/db/${this.tableName}`;
         const res = await requestWithRetry(url, { method: 'DELETE', headers });
         if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+          throw new Error(await parseApiError(res));
         }
         return { data: null, error: null };
       }
@@ -382,7 +385,7 @@ export const postgresClient = {
           window.dispatchEvent(new CustomEvent('vialivre-broadcast', { detail: { channel: channelName, message } }));
         }
         try {
-          fetch('/api/events/broadcast', {
+          fetch(apiUrl('/api/events/broadcast'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ table: channelName, eventType: 'UPDATE', payload: message })
@@ -467,12 +470,13 @@ export const postgresClient = {
                   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
                   if (sysId) headers['x-system-id'] = sysId;
 
-                  const res = await fetch('/api/upload', {
+                  const res = await fetch(apiUrl('/api/upload'), {
                     method: 'POST',
                     headers,
                     body: JSON.stringify({ dataUrl, fileName, bucket: bucketName })
                   });
-                  const json = await res.json();
+                  if (!res.ok) throw new Error(await parseApiError(res));
+                  const json = await parseJsonResponse<any>(res);
                   const finalUrl = json?.publicUrl || dataUrl;
                   uploadedUrls.set(fileName, finalUrl);
                   resolve({ data: { ...json, publicUrl: finalUrl }, error: null });

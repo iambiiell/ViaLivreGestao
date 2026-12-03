@@ -2,6 +2,7 @@ import { db } from './database';
 import { AppNotification, User } from '../types';
 import { NotificationService } from './NotificationService';
 import { MockNotificationService } from './MockNotificationService';
+import { apiUrl } from '../utils/api';
 
 export interface EmailDispatchRecord {
   id: string;
@@ -175,7 +176,7 @@ export class EmailService {
 
     // 3. Attempt server endpoint dispatch
     try {
-      fetch('/api/email/send', {
+      fetch(apiUrl('/api/email/send'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

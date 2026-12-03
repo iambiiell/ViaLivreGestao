@@ -12,13 +12,14 @@ function createPgPool(connectionString: string): Pool | null {
     return globalStore.__vialivrePgPool;
   }
 
+  const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL);
   let poolInstance: Pool;
   const baseConfig = {
     ssl: {
       rejectUnauthorized: false
     },
-    max: 4,
-    idleTimeoutMillis: 10000,
+    max: isServerless ? 2 : 4,
+    idleTimeoutMillis: isServerless ? 5000 : 10000,
     connectionTimeoutMillis: 20000,
     statement_timeout: 15000,
     query_timeout: 15000,
@@ -270,17 +271,64 @@ function sanitizeIdentifier(name: string): string {
   return name;
 }
 
-export async function initDatabase(): Promise<boolean> {
+export async function initDatabase(forceFull = false): Promise<boolean> {
   if (!pool) {
     console.warn('[initDatabase] Pool PostgreSQL indisponível (DATABASE_URL ausente).');
     return false;
   }
-  if (initPromise) return initPromise;
+  if (dbInitialized && !forceFull) return true;
+  if (initPromise && !forceFull) return initPromise;
 
   initPromise = (async () => {
     let client: PoolClient | null = null;
     try {
       client = await connectWithRetry();
+
+      // Fast-path: verifica tabelas e colunas em uma única query (fundamental para cold-start serverless < 1s)
+      const loadSchemaCache = async () => {
+        const schemaRes = await client!.query(
+          `SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns WHERE table_schema = 'public'`
+        );
+        tableColumnsCache.clear();
+        for (const row of schemaRes.rows) {
+          const tblName = String(row.table_name).toLowerCase();
+          if (!tableColumnsCache.has(tblName)) {
+            tableColumnsCache.set(tblName, new Map<string, string>());
+          }
+          const colType =
+            String(row.data_type).toUpperCase() === 'ARRAY' && row.udt_name
+              ? `ARRAY:${String(row.udt_name)}`
+              : String(row.data_type);
+          tableColumnsCache.get(tblName)!.set(row.column_name, colType);
+        }
+      };
+
+      try {
+        await loadSchemaCache();
+        if (!forceFull) {
+          const coreTables = [
+            'users', 'activation_keys', 'companies', 'routes', 'vehicles',
+            'drivers', 'schedules', 'notifications', 'routes_logs', 'bilhetes_passagem',
+            'trips', 'ticket_sales', 'occurrences', 'system_settings', 'ticketing_config'
+          ];
+          const allAllowedPresent = Array.from(ALLOWED_TABLES).every((t) => tableColumnsCache.has(t));
+          const coreColumnsReady =
+            coreTables.every((t) => tableColumnsCache.get(t)?.has('system_id')) &&
+            Boolean(tableColumnsCache.get('routes')?.has('letreiro_cor')) &&
+            Boolean(tableColumnsCache.get('routes')?.has('letreiro_principal_cor')) &&
+            Boolean(tableColumnsCache.get('routes')?.has('via1_cor')) &&
+            Boolean(tableColumnsCache.get('routes')?.has('via2_cor')) &&
+            Boolean(tableColumnsCache.get('routes')?.has('via3_cor')) &&
+            Boolean(tableColumnsCache.get('users')?.has('password_hash')) &&
+            Boolean(tableColumnsCache.get('vehicles')?.has('conductor_id'));
+
+          if (allAllowedPresent && coreColumnsReady) {
+            dbInitialized = true;
+            console.log(`[Aiven PostgreSQL] Schema verificado em consulta única (${tableColumnsCache.size} tabelas prontas).`);
+            return true;
+          }
+        }
+      } catch {}
 
       const ddlStatements: string[] = [
         // 1. users
@@ -1390,79 +1438,89 @@ export async function initDatabase(): Promise<boolean> {
         );`
       ];
 
-      for (const sql of ddlStatements) {
-        await client.query(sql);
-      }
-
-      // Garante colunas obrigatórias em tabelas pré-existentes (routes letreiros, system_id, password_hash, etc.)
-      const alterStatements: string[] = [
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS letreiro_cor TEXT DEFAULT '#ffaa00';`,
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS letreiro_principal_cor TEXT DEFAULT '#ffaa00';`,
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS via1_cor TEXT DEFAULT '#ffaa00';`,
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS via2_cor TEXT DEFAULT '#ffaa00';`,
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS via3_cor TEXT DEFAULT '#ffaa00';`,
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS display_main_color TEXT DEFAULT '#ffaa00';`,
-        `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS exibir_codigo_letreiro BOOLEAN DEFAULT true;`,
-        `ALTER TABLE public.users ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password_hash TEXT;`,
-        `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS conductor_id TEXT;`,
-        `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS conductor_name TEXT;`,
-        `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS default_conductor_id TEXT;`,
-        `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS default_conductor_name TEXT;`,
-        `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS route_id TEXT;`,
-        `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS default_route_id TEXT;`,
-        `ALTER TABLE public.activation_keys ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.drivers ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.schedules ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.notifications ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.routes_logs ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`,
-        `ALTER TABLE public.bilhetes_passagem ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`
-      ];
-
-      for (const alterSql of alterStatements) {
-        try {
-          await client.query(alterSql);
-        } catch (alterErr: any) {
-          console.warn('[initDatabase] Aviso ao ajustar coluna:', alterErr?.message);
+      try {
+        await client.query(ddlStatements.join('\n'));
+      } catch {
+        for (const sql of ddlStatements) {
+          await client.query(sql);
         }
       }
 
-      // Índices por system_id para performance multi-tenant e garantia de índice único em id
+      // Garante colunas obrigatórias em tabelas pré-existentes (routes letreiros, system_id, password_hash, etc.)
+      const alterChecks: Array<{ table: string; column: string; sql: string }> = [
+        { table: 'routes', column: 'system_id', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'routes', column: 'letreiro_cor', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS letreiro_cor TEXT DEFAULT '#ffaa00';` },
+        { table: 'routes', column: 'letreiro_principal_cor', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS letreiro_principal_cor TEXT DEFAULT '#ffaa00';` },
+        { table: 'routes', column: 'via1_cor', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS via1_cor TEXT DEFAULT '#ffaa00';` },
+        { table: 'routes', column: 'via2_cor', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS via2_cor TEXT DEFAULT '#ffaa00';` },
+        { table: 'routes', column: 'via3_cor', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS via3_cor TEXT DEFAULT '#ffaa00';` },
+        { table: 'routes', column: 'display_main_color', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS display_main_color TEXT DEFAULT '#ffaa00';` },
+        { table: 'routes', column: 'exibir_codigo_letreiro', sql: `ALTER TABLE public.routes ADD COLUMN IF NOT EXISTS exibir_codigo_letreiro BOOLEAN DEFAULT true;` },
+        { table: 'users', column: 'system_id', sql: `ALTER TABLE public.users ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'users', column: 'password_hash', sql: `ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password_hash TEXT;` },
+        { table: 'vehicles', column: 'conductor_id', sql: `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS conductor_id TEXT;` },
+        { table: 'vehicles', column: 'conductor_name', sql: `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS conductor_name TEXT;` },
+        { table: 'vehicles', column: 'default_conductor_id', sql: `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS default_conductor_id TEXT;` },
+        { table: 'vehicles', column: 'default_conductor_name', sql: `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS default_conductor_name TEXT;` },
+        { table: 'vehicles', column: 'route_id', sql: `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS route_id TEXT;` },
+        { table: 'vehicles', column: 'default_route_id', sql: `ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS default_route_id TEXT;` },
+        { table: 'activation_keys', column: 'system_id', sql: `ALTER TABLE public.activation_keys ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'companies', column: 'system_id', sql: `ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'drivers', column: 'system_id', sql: `ALTER TABLE public.drivers ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'schedules', column: 'system_id', sql: `ALTER TABLE public.schedules ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'notifications', column: 'system_id', sql: `ALTER TABLE public.notifications ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'routes_logs', column: 'system_id', sql: `ALTER TABLE public.routes_logs ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` },
+        { table: 'bilhetes_passagem', column: 'system_id', sql: `ALTER TABLE public.bilhetes_passagem ADD COLUMN IF NOT EXISTS system_id TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';` }
+      ];
+
+      const missingAlters = alterChecks
+        .filter((item) => forceFull || !tableColumnsCache.get(item.table)?.has(item.column))
+        .map((item) => item.sql);
+
+      for (const tbl of ALLOWED_TABLES) {
+        if (forceFull || !tableColumnsCache.get(tbl)?.has('system_id')) {
+          missingAlters.push(`ALTER TABLE public."${tbl}" ADD COLUMN IF NOT EXISTS "system_id" TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`);
+        }
+      }
+
+      if (missingAlters.length > 0) {
+        for (const alterSql of missingAlters) {
+          try {
+            await client.query(alterSql);
+          } catch (alterErr: any) {
+            console.warn('[initDatabase] Aviso ao ajustar coluna:', alterErr?.message);
+          }
+        }
+      }
+
+      // Índices por system_id e unique index em id (executado em lote quando tabelas acabaram de ser criadas ou forceFull)
       const indexTables = [
         'users', 'activation_keys', 'companies', 'routes', 'vehicles', 'drivers',
         'schedules', 'notifications', 'routes_logs', 'bilhetes_passagem',
         'trips', 'ticket_sales', 'occurrences', 'time_tracking', 'imp_cards'
       ];
+      const indexBatch: string[] = [];
       for (const tbl of indexTables) {
-        try {
-          await client.query(`CREATE INDEX IF NOT EXISTS idx_${tbl}_system_id ON public.${tbl} (system_id);`);
-        } catch {}
+        if (forceFull || !tableColumnsCache.has(tbl)) {
+          indexBatch.push(`CREATE INDEX IF NOT EXISTS idx_${tbl}_system_id ON public.${tbl} (system_id);`);
+        }
       }
-
       for (const tbl of ALLOWED_TABLES) {
-        try {
-          await client.query(`ALTER TABLE public."${tbl}" ADD COLUMN IF NOT EXISTS "system_id" TEXT NOT NULL DEFAULT '${DEFAULT_SYSTEM_UUID}';`);
-        } catch {}
-        try {
-          await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${tbl}_id_unique ON public."${tbl}" ("id");`);
-        } catch {}
+        if (forceFull || !tableColumnsCache.has(tbl)) {
+          indexBatch.push(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${tbl}_id_unique ON public."${tbl}" ("id");`);
+        }
+      }
+      if (indexBatch.length > 0) {
+        for (const idxSql of indexBatch) {
+          try {
+            await client.query(idxSql);
+          } catch {}
+        }
       }
 
       // Pré-carrega o mapa de colunas de todas as tabelas públicas em uma única query
       try {
-        const schemaRes = await client.query(
-          `SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public'`
-        );
-        tableColumnsCache.clear();
-        for (const row of schemaRes.rows) {
-          const tblName = String(row.table_name).toLowerCase();
-          if (!tableColumnsCache.has(tblName)) {
-            tableColumnsCache.set(tblName, new Map<string, string>());
-          }
-          tableColumnsCache.get(tblName)!.set(row.column_name, row.data_type);
-        }
+        await loadSchemaCache();
       } catch {}
 
       dbInitialized = true;
@@ -1499,12 +1557,16 @@ export async function getTableColumns(tableName: string, forceRefresh = false): 
 
   try {
     const res = await runQuery(
-      `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+      `SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
       [norm]
     );
     const colMap = new Map<string, string>();
     for (const row of res.rows) {
-      colMap.set(row.column_name, row.data_type);
+      const colType =
+        String(row.data_type).toUpperCase() === 'ARRAY' && row.udt_name
+          ? `ARRAY:${String(row.udt_name)}`
+          : String(row.data_type);
+      colMap.set(row.column_name, colType);
     }
     tableColumnsCache.set(norm, colMap);
     return colMap;
@@ -1582,6 +1644,76 @@ export function strictJsonSerialize(val: unknown): string {
 export function normalizeColumnValue(val: any, dataType: string): any {
   if (val === undefined || val === null) return null;
   const dt = (dataType || 'text').toLowerCase();
+
+  if (dt === 'array' || dt.startsWith('array:')) {
+    const udt = dt.startsWith('array:') ? dt.slice(6) : '_text';
+    let arr: any[] = [];
+    if (Array.isArray(val)) {
+      arr = val;
+    } else if (typeof val === 'string') {
+      const trimmed = val.replace(/\u0000/g, '').trim();
+      if (!trimmed || trimmed === 'null' || trimmed === 'undefined' || trimmed === '{}' || trimmed === '[]') {
+        arr = [];
+      } else if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          arr = Array.isArray(parsed) ? parsed : [parsed];
+        } catch {
+          arr = [trimmed];
+        }
+      } else if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        const inner = trimmed.slice(1, -1).trim();
+        arr = inner
+          ? inner.split(',').map((s) => s.trim().replace(/^"(.*)"$/, '$1'))
+          : [];
+      } else {
+        arr = [trimmed];
+      }
+    } else if (typeof val === 'object') {
+      arr = Object.values(val);
+    } else {
+      arr = [val];
+    }
+
+    if (udt.includes('int')) {
+      return arr
+        .map((item) => {
+          const n = Number(item);
+          return Number.isFinite(n) ? Math.round(n) : null;
+        })
+        .filter((x) => x !== null);
+    }
+    if (udt.includes('numeric') || udt.includes('float') || udt.includes('decimal')) {
+      return arr
+        .map((item) => {
+          const n = Number(item);
+          return Number.isFinite(n) ? n : null;
+        })
+        .filter((x) => x !== null);
+    }
+    if (udt.includes('bool')) {
+      return arr.map((item) =>
+        typeof item === 'string' ? item.toLowerCase() === 'true' || item === '1' : Boolean(item)
+      );
+    }
+    if (udt.includes('uuid')) {
+      return arr
+        .map((item) => {
+          const s = String(item || '').trim();
+          if (!s) return null;
+          if (isValidUUID(s)) return s.toLowerCase();
+          const hash = crypto.createHash('md5').update(s).digest('hex');
+          return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+        })
+        .filter((x) => x !== null);
+    }
+    if (udt.includes('json')) {
+      return arr.map((item) => (typeof item === 'string' ? item : strictJsonSerialize(item)));
+    }
+    return arr
+      .filter((item) => item !== undefined && item !== null)
+      .map((item) => (typeof item === 'object' ? strictJsonSerialize(item) : String(item).replace(/\u0000/g, '')));
+  }
 
   if (val === '' && (dt.includes('int') || dt.includes('numeric') || dt.includes('double') || dt.includes('real') || dt.includes('bool') || dt.includes('timestamp') || dt.includes('date') || dt.includes('uuid'))) {
     return null;

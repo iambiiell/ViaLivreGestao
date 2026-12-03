@@ -3,6 +3,7 @@ import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { TicketSale, Trip, BusRoute, Company, Vehicle } from '../types';
 import { db } from '../services/database';
+import { apiUrl, parseJsonResponse } from '../utils/api';
 
 export const downloadTicket = async (saleId: string, originName?: string, destinationName?: string) => {
   try {
@@ -17,9 +18,9 @@ export const downloadTicket = async (saleId: string, originName?: string, destin
 
     if (!sale) {
       try {
-        const res = await fetch(`/api/db/ticket_sales?id=${encodeURIComponent(saleId)}&bypass_system_id=true`);
+        const res = await fetch(apiUrl(`/api/db/ticket_sales?id=${encodeURIComponent(saleId)}&bypass_system_id=true`));
         if (res.ok) {
-          const rows = await res.json();
+          const rows = await parseJsonResponse<any>(res);
           if (Array.isArray(rows) && rows.length > 0) {
             sale = rows[0] as TicketSale;
           }

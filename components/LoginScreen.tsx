@@ -40,6 +40,7 @@ import { triggerHaptic } from '../utils/haptic';
 import { formatActivationKey, isValidActivationKey, ACTIVATION_KEY_PLACEHOLDER, ACTIVATION_KEY_ERROR_MESSAGE } from '../utils/activationKey';
 import { EmailService } from '../services/emailService';
 import VerificationCodeModal from './VerificationCodeModal';
+import { apiUrl, parseApiError, parseJsonResponse } from '../utils/api';
 
 interface LoginScreenProps {
   onLogin: (user: User) => void;
@@ -181,22 +182,22 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
         let authResOk = false;
 
         try {
-          const authRes = await fetch('/api/auth/login', {
+          const authRes = await fetch(apiUrl('/api/auth/login'), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify({ identifier: cleanInput, password })
           });
 
           if (authRes.status === 401) {
-            const errJson = await authRes.json().catch(() => ({}));
+            const errMsg = await parseApiError(authRes);
             setIsLoading(false);
             triggerHaptic('warning');
-            setErrorModal(errJson?.error || "Credenciais incorretas ou usuário não localizado.");
+            setErrorModal(errMsg.replace(/^HTTP 401:\s*/, '') || "Credenciais incorretas ou usuário não localizado.");
             return;
           }
 
           if (authRes.ok) {
-            const data = await authRes.json();
+            const data = await parseJsonResponse<any>(authRes);
             if (data?.user) {
               userProfile = data.user as User;
               authResOk = true;
@@ -558,13 +559,13 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
     try {
       let found: User | null = null;
       try {
-        const res = await fetch('/api/auth/lookup', {
+        const res = await fetch(apiUrl('/api/auth/lookup'), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
           body: JSON.stringify({ identifier: query })
         });
         if (res.ok) {
-          const json = await res.json();
+          const json = await parseJsonResponse<any>(res);
           if (json?.user) found = json.user as User;
         }
       } catch {}
@@ -619,9 +620,9 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onRegister, onPassen
 
     setIsResettingPassword(true);
     try {
-      const resetRes = await fetch('/api/auth/reset-password', {
+      const resetRes = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({ userId: forgotUser.id, newPassword: newResetPass })
       });
       if (!resetRes.ok) {
