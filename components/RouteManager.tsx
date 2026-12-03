@@ -1199,9 +1199,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white dark:bg-zinc-900 p-8 rounded-[2.5rem] border-2 border-yellow-400 gap-4">
-        <div className="flex-1 w-full">
-            <h2 className="text-3xl font-black text-slate-800 dark:text-zinc-100 uppercase italic">Gestão de Itinerários</h2>
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white dark:bg-zinc-900 p-4 sm:p-8 rounded-2xl sm:rounded-[2.5rem] border-2 border-yellow-400 gap-4">
+        <div className="flex-1 w-full min-w-0">
+            <h2 className="text-2xl sm:text-3xl font-black text-slate-800 dark:text-zinc-100 uppercase italic">Gestão de Itinerários</h2>
             <p className="text-xs font-bold text-slate-400 uppercase mt-1">Consulte e gerencie itinerários cadastrados por linha, destino ou empresa atuante</p>
             
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 mt-5">
@@ -1291,17 +1291,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               </div>
             )}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
           <button 
             onClick={() => setIsBatchExportOpen(true)} 
-            className="bg-slate-900 text-yellow-400 hover:bg-black px-6 py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-800 active:scale-95 transition-all flex items-center gap-2 shrink-0"
+            className="flex-1 sm:flex-none justify-center bg-slate-900 text-yellow-400 hover:bg-black px-5 sm:px-6 py-3.5 sm:py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-800 active:scale-95 transition-all flex items-center gap-2 shrink-0"
             title="Exportar várias rotas em arquivo compactado (ZIP)"
           >
             <FolderArchive size={18}/> Exportação em Lote (ZIP)
           </button>
           <button 
             onClick={() => handleOpenModal()} 
-            className="bg-yellow-400 text-slate-900 px-8 py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-900 active:scale-95 transition-all flex items-center gap-2 shrink-0"
+            className="flex-1 sm:flex-none justify-center bg-yellow-400 text-slate-900 px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-900 active:scale-95 transition-all flex items-center gap-2 shrink-0"
           >
             <Plus size={18}/> Novo Itinerário
           </button>
@@ -1607,27 +1607,27 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       </AnimatePresence>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-4 backdrop-blur-md">
-          <div className="bg-white dark:bg-zinc-950 w-full max-w-4xl rounded-[3rem] shadow-2xl flex flex-col h-[85vh] border-4 border-yellow-400 overflow-hidden">
-            <div className="p-8 border-b-2 border-yellow-400 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center">
-                <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic">Configuração de Linha</h3>
-                <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32}/></button>
+        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-2 sm:p-4 backdrop-blur-md">
+          <div className="bg-white dark:bg-zinc-950 w-full max-w-4xl rounded-2xl sm:rounded-[3rem] shadow-2xl flex flex-col h-[92dvh] sm:h-[85vh] border-4 border-yellow-400 overflow-hidden">
+            <div className="p-4 sm:p-8 border-b-2 border-yellow-400 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center gap-3 shrink-0">
+                <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic min-w-0 truncate">Configuração de Linha</h3>
+                <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform shrink-0"><X size={28}/></button>
             </div>
 
-            <div className="flex bg-slate-50 dark:bg-zinc-900 px-4 border-b-2 border-yellow-400 overflow-x-auto no-scrollbar">
+            <div className="flex flex-wrap bg-slate-50 dark:bg-zinc-900 px-2 sm:px-4 border-b-2 border-yellow-400 shrink-0">
                 {[
                     { id: 'geral', label: 'Cadastro', icon: Navigation },
                     { id: 'secoes', label: 'Seções', icon: ListChecks },
                     { id: 'horario', label: 'Grade Horária', icon: Clock },
                     { id: 'letreiro', label: 'Painel Digital', icon: Type }
                 ].map(tab => (
-                    <button key={tab.id} onClick={() => setActiveTab(tab.id as ModalTab)} className={`flex items-center gap-2 px-6 py-4 text-[10px] font-black uppercase transition-all border-b-4 ${activeTab === tab.id ? 'border-yellow-400 text-yellow-600' : 'border-transparent text-slate-400'}`}>
+                    <button key={tab.id} onClick={() => setActiveTab(tab.id as ModalTab)} className={`flex items-center gap-2 px-3 sm:px-6 py-3 sm:py-4 text-[10px] font-black uppercase transition-all border-b-4 shrink-0 ${activeTab === tab.id ? 'border-yellow-400 text-yellow-600' : 'border-transparent text-slate-400'}`}>
                         <tab.icon size={14} /> {tab.label}
                     </button>
                 ))}
             </div>
 
-            <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950">
+            <div className="p-4 sm:p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1 bg-white dark:bg-zinc-950">
                 {activeTab === 'geral' && (
                     <div className="space-y-6 animate-in fade-in">
                         {/* primeira linha: Empresa Operadora e Empresa Autuante na Rota */}
@@ -1833,9 +1833,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                 )}
 
                 {activeTab === 'horario' && (
-                    <div className="space-y-8 animate-in fade-in">
+                    <div className="space-y-6 sm:space-y-8 animate-in fade-in">
                         {/* Seletor de Escopo do Horário */}
-                        <div className="bg-amber-50 dark:bg-zinc-900/50 p-6 rounded-[2rem] border-2 border-yellow-400 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                        <div className="bg-amber-50 dark:bg-zinc-900/50 p-4 sm:p-6 rounded-2xl sm:rounded-[2rem] border-2 border-yellow-400 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                             <div>
                                 <h4 className="text-sm font-black uppercase text-slate-800 dark:text-zinc-100 flex items-center gap-2">
                                   <span>Escopo da Grade Horária</span>
@@ -1857,7 +1857,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   </button>
                                 )}
                                 <select 
-                                    className="px-6 py-4 bg-white dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs uppercase text-slate-900 dark:text-white shadow-md outline-none cursor-pointer flex-1 md:flex-none min-w-[260px]"
+                                    className="px-4 sm:px-6 py-3.5 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs uppercase text-slate-900 dark:text-white shadow-md outline-none cursor-pointer flex-1 md:flex-none w-full sm:w-auto sm:min-w-[240px]"
                                     value={selectedScope}
                                     onChange={e => setSelectedScope(e.target.value)}
                                 >
@@ -1868,7 +1868,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         </option>
                                     ))}
                                 </select>
-                                <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full">
+                                <div className="flex flex-wrap items-center gap-2 max-w-full">
                                     <button 
                                         type="button"
                                         onClick={() => setSelectedScope('')}
@@ -1892,10 +1892,10 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         </div>
 
                         {['weekdays', 'saturday', 'sunday'].map(dayId => (
-                            <div key={dayId} className="bg-slate-50 dark:bg-zinc-900 rounded-[2.5rem] p-8 border-2 border-slate-200 dark:border-zinc-800">
-                                <div className="flex justify-between items-center mb-6">
-                                    <div className="flex items-center gap-3">
-                                        <h4 className="text-xl font-black text-indigo-500 uppercase">{dayId === 'weekdays' ? 'Dias Úteis' : dayId === 'saturday' ? 'Sábados' : 'Domingos'}</h4>
+                            <div key={dayId} className="bg-slate-50 dark:bg-zinc-900 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-8 border-2 border-slate-200 dark:border-zinc-800">
+                                <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4 mb-6">
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        <h4 className="text-lg sm:text-xl font-black text-indigo-500 uppercase">{dayId === 'weekdays' ? 'Dias Úteis' : dayId === 'saturday' ? 'Sábados' : 'Domingos'}</h4>
                                         {(() => {
                                             const totalCount = ((formData.schedule?.[dayId as keyof typeof formData.schedule] as any[]) || [])
                                                 .filter(t => t.direction === selectedDirection && (t.section_name || '') === (selectedScope || ''))
@@ -1907,13 +1907,13 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             );
                                         })()}
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <div className="flex flex-col">
+                                    <div className="flex flex-wrap items-end gap-2 w-full lg:w-auto">
+                                        <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
                                             <span className="text-[8px] font-black uppercase text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]" title={selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}>
                                                 {selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}
                                             </span>
                                             <select 
-                                                className="px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white"
+                                                className="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-0"
                                                 value={selectedDirection}
                                                 onChange={e => setSelectedDirection(e.target.value as 'IDA' | 'VOLTA')}
                                                 title="Selecione o sentido de partida"
@@ -1924,15 +1924,15 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         </div>
                                         <input 
                                             type="time" 
-                                            className="px-6 py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-xl dark:text-white w-40"
+                                            className="px-4 sm:px-6 py-3 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-base sm:text-xl dark:text-white w-32 sm:w-40"
                                             value={newTimes[dayId as keyof typeof newTimes]}
                                             onChange={e => setNewTimes(prev => ({ ...prev, [dayId]: e.target.value }))}
                                         />
-                                        <button onClick={() => addTime(dayId as any)} className="p-3 bg-indigo-600 text-white rounded-xl shadow-lg" title="Adicionar Horário Único"><Plus size={16}/></button>
+                                        <button onClick={() => addTime(dayId as any)} className="p-3 bg-indigo-600 text-white rounded-xl shadow-lg shrink-0" title="Adicionar Horário Único"><Plus size={16}/></button>
                                         <button 
                                             type="button" 
                                             onClick={() => setShowBulk(prev => ({ ...prev, [dayId]: !prev[dayId] }))} 
-                                            className={`p-3 rounded-xl shadow-lg transition-all ${showBulk[dayId as keyof typeof showBulk] ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950' : 'bg-slate-200 hover:bg-slate-300 dark:bg-zinc-700 dark:text-zinc-300 text-slate-700'}`}
+                                            className={`p-3 rounded-xl shadow-lg transition-all shrink-0 ${showBulk[dayId as keyof typeof showBulk] ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950' : 'bg-slate-200 hover:bg-slate-300 dark:bg-zinc-700 dark:text-zinc-300 text-slate-700'}`}
                                             title="Importação em Massa"
                                         >
                                             <FileSpreadsheet size={16}/>
@@ -1941,8 +1941,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 </div>
 
                                 {showBulk[dayId as keyof typeof showBulk] && (
-                                    <div className="mb-6 p-5 bg-white dark:bg-zinc-800 border-2 border-dashed border-yellow-400 rounded-3xl animate-in fade-in zoom-in-95">
-                                        <div className="flex justify-between items-center mb-3">
+                                    <div className="mb-6 p-4 sm:p-5 bg-white dark:bg-zinc-800 border-2 border-dashed border-yellow-400 rounded-3xl animate-in fade-in zoom-in-95">
+                                        <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
                                             <label className="text-[11px] font-black uppercase text-indigo-500 tracking-wider">Importação Rápida em Massa ({selectedScope ? `Seção: ${selectedScope}` : 'Rota Integral'})</label>
                                             <button 
                                                 type="button" 
@@ -1953,18 +1953,18 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             </button>
                                         </div>
                                         <p className="text-[9px] text-slate-400 dark:text-zinc-500 uppercase font-bold mb-3">Insira horários separados por espaço, vírgula ou quebra de linha. Exemplo: 06:15, 07:30, 08:45, 10:00</p>
-                                        <div className="flex gap-3">
+                                        <div className="flex flex-col sm:flex-row gap-3">
                                             <textarea 
                                                 rows={2}
-                                                className="flex-1 px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[11px] dark:text-white uppercase placeholder-slate-300 focus:border-yellow-400 outline-none transition-all resize-none"
+                                                className="flex-1 min-w-0 px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[11px] dark:text-white uppercase placeholder-slate-300 focus:border-yellow-400 outline-none transition-all resize-none"
                                                 placeholder="Ex: 06:00, 08:30, 12:15, 15:45, 20:00"
                                                 value={bulkInput[dayId as keyof typeof bulkInput]}
                                                 onChange={e => setBulkInput(prev => ({ ...prev, [dayId]: e.target.value }))}
                                             />
                                             <button 
-                                                type="button"
+                                                type="button" 
                                                 onClick={() => addBulkTimes(dayId as any)}
-                                                className="px-6 py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black uppercase text-[10px] tracking-wider shadow-lg transition-all self-end"
+                                                className="px-6 py-3.5 sm:py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black uppercase text-[10px] tracking-wider shadow-lg transition-all sm:self-end shrink-0"
                                             >
                                                 Importar
                                             </button>
@@ -2533,9 +2533,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                 )}
             </div>
 
-            <div className="p-8 border-t-2 border-yellow-400 bg-slate-50 dark:bg-zinc-900 flex gap-4">
-                <button onClick={() => setIsModalOpen(false)} className="flex-1 py-4 text-slate-400 font-black uppercase text-[10px]">Cancelar</button>
-                <button onClick={handleSave} className="flex-[2] py-4 bg-yellow-400 text-slate-900 rounded-[2rem] font-black uppercase text-xs shadow-xl border-2 border-slate-900 flex items-center justify-center gap-2"><Save size={20}/> Gravar Itinerário</button>
+            <div className="p-4 sm:p-8 border-t-2 border-yellow-400 bg-slate-50 dark:bg-zinc-900 flex flex-wrap gap-3 sm:gap-4 shrink-0">
+                <button onClick={() => setIsModalOpen(false)} className="flex-1 min-w-[110px] py-3.5 sm:py-4 text-slate-400 font-black uppercase text-[10px]">Cancelar</button>
+                <button onClick={handleSave} className="flex-[2] min-w-[180px] py-3.5 sm:py-4 bg-yellow-400 text-slate-900 rounded-2xl sm:rounded-[2rem] font-black uppercase text-xs shadow-xl border-2 border-slate-900 flex items-center justify-center gap-2"><Save size={18}/> Gravar Itinerário</button>
             </div>
           </div>
         </div>

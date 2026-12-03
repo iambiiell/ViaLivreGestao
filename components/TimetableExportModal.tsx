@@ -214,9 +214,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     sunday: { ida: '', volta: '' }
   });
 
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const userAdjustedZoomRef = useRef(false);
   const [activeDrawerTab, setActiveDrawerTab] = useState<'weekdays' | 'saturday' | 'sunday'>('weekdays');
   const [showConfigDrawer, setShowConfigDrawer] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(0.75);
+  const [fitZoom, setFitZoom] = useState(0.75);
+  const [posterHeight, setPosterHeight] = useState(1123);
 
   // Legendas e outras direções da rota (ex: passa pelo centro, não passa pelo centro)
   const [timeLegends, setTimeLegends] = useState<TimeLegendEntry[]>(() => {
@@ -553,18 +557,49 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     setEffectiveDate(defaultDateStr);
   }, [initialTimes, route, defaultPrice, defaultDateStr, isOpen]);
 
-  // Adjust default zoom on smaller screens
+  // Adjust zoom automatically to fit viewport width (especially on tablets & phones)
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      if (window.innerWidth < 640) {
-        setZoomLevel(0.42);
-      } else if (window.innerWidth < 1024) {
-        setZoomLevel(0.62);
-      } else {
-        setZoomLevel(0.82);
-      }
+    if (!isOpen) {
+      userAdjustedZoomRef.current = false;
+      return;
     }
-  }, []);
+
+    const updateSizes = () => {
+      const container = previewContainerRef.current;
+      if (container) {
+        const horizontalPadding = window.innerWidth < 640 ? 20 : 48;
+        const availableWidth = Math.max(240, container.clientWidth - horizontalPadding);
+        const calculatedFit = Math.min(0.85, Math.max(0.3, Math.floor((availableWidth / 794) * 100) / 100));
+        setFitZoom(calculatedFit);
+        if (!userAdjustedZoomRef.current) {
+          setZoomLevel(calculatedFit);
+        }
+      }
+      if (posterRef.current) {
+        const measuredHeight = posterRef.current.offsetHeight;
+        if (measuredHeight > 0) {
+          setPosterHeight(measuredHeight);
+        }
+      }
+    };
+
+    updateSizes();
+    const rafId = requestAnimationFrame(updateSizes);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateSizes);
+      if (previewContainerRef.current) observer.observe(previewContainerRef.current);
+      if (posterRef.current) observer.observe(posterRef.current);
+    }
+
+    window.addEventListener('resize', updateSizes);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updateSizes);
+      observer?.disconnect();
+    };
+  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, times, timeLegends]);
 
   const handleToggleIda = (checked: boolean) => {
     if (!checked && !includeVolta) {
@@ -866,30 +901,39 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-2 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-4 overflow-y-auto">
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        className="bg-white dark:bg-zinc-900 w-full max-w-7xl max-h-[96vh] rounded-3xl shadow-2xl border-2 border-slate-200 dark:border-zinc-800 flex flex-col overflow-hidden"
+        className="bg-white dark:bg-zinc-900 w-full max-w-full xl:max-w-7xl max-h-[96dvh] rounded-2xl sm:rounded-3xl shadow-2xl border-2 border-slate-200 dark:border-zinc-800 flex flex-col overflow-hidden"
       >
         {/* Modal Top Header */}
-        <div className="p-4 sm:px-6 bg-slate-900 text-white flex justify-between items-center border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#ff6a00] flex items-center justify-center text-white font-black shadow-md">
-              <Bus size={22} />
+        <div className="p-3 sm:p-4 sm:px-6 bg-slate-900 text-white flex flex-wrap justify-between items-center gap-3 border-b border-slate-800 shrink-0 max-w-full">
+          <div className="flex items-center gap-3 min-w-0 flex-1 basis-[210px] order-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#ff6a00] flex items-center justify-center text-white font-black shadow-md shrink-0">
+              <Bus size={20} />
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-black uppercase italic tracking-tight text-white leading-tight">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-lg font-black uppercase italic tracking-tight text-white leading-tight break-words">
                 Exportar Grade de Horários (PNG)
               </h2>
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider break-words">
                 {route.prefixo_linha ? `${route.prefixo_linha} • ` : ''}{route.origin} x {route.destination}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <button
+            onClick={onClose}
+            className="p-2 text-slate-300 hover:text-white rounded-xl hover:bg-slate-800 transition-colors shrink-0 order-2 lg:order-3"
+            title="Fechar"
+            aria-label="Fechar"
+          >
+            <X size={22} />
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start sm:justify-end order-3 lg:order-2">
             <button
               onClick={() => {
                 if (onAdjustSchedule) {
@@ -898,7 +942,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   setShowConfigDrawer(!showConfigDrawer);
                 }
               }}
-              className="px-3.5 py-2 rounded-xl text-xs font-black uppercase flex items-center gap-1.5 transition-all border bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-300 shadow-md active:scale-95"
+              className="px-3 sm:px-3.5 py-2 rounded-xl text-xs font-black uppercase flex items-center gap-1.5 transition-all border bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-300 shadow-md active:scale-95 shrink-0"
               title="Abrir tela de cadastro da rota na área Grade Horária"
             >
               <Clock size={15} />
@@ -907,7 +951,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
             <button
               onClick={() => setShowConfigDrawer(!showConfigDrawer)}
-              className={`p-2 rounded-xl text-xs font-black uppercase flex items-center justify-center transition-all border ${
+              className={`px-3 py-2 rounded-xl text-xs font-black uppercase flex items-center justify-center gap-1.5 transition-all border shrink-0 ${
                 showConfigDrawer 
                   ? 'bg-slate-700 text-amber-300 border-amber-400 shadow-sm' 
                   : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
@@ -915,22 +959,23 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               title="Ajuste rápido de horários para a folha A4"
             >
               <SlidersHorizontal size={15} />
+              <span className="lg:hidden">{showConfigDrawer ? 'Ocultar Painel' : 'Configurar'}</span>
             </button>
 
             <button
               onClick={handleDownloadPDF}
               disabled={isExporting}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 shadow-md active:scale-95 transition-all border border-slate-700 disabled:opacity-50"
+              className="px-3 sm:px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 shadow-md active:scale-95 transition-all border border-slate-700 disabled:opacity-50 shrink-0"
               title="Exportar grade em documento PDF formatado para folha A4"
             >
               <FileText size={15} className="text-rose-400" />
-              <span className="hidden sm:inline">PDF (A4)</span>
+              <span>PDF (A4)</span>
             </button>
 
             <button
               onClick={handleDownloadPNG}
               disabled={isExporting}
-              className="px-4 py-2 bg-[#ff6a00] hover:bg-[#e65f00] text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-lg active:scale-95 transition-all border border-orange-400 disabled:opacity-50"
+              className="px-3.5 sm:px-4 py-2 bg-[#ff6a00] hover:bg-[#e65f00] text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-lg active:scale-95 transition-all border border-orange-400 disabled:opacity-50 shrink-0"
               title="Baixar imagem em alta resolução ajustada em folha A4 (300 DPI)"
             >
               {isExporting ? (
@@ -945,28 +990,20 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 </>
               )}
             </button>
-
-            <button
-              onClick={onClose}
-              className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors"
-              title="Fechar"
-            >
-              <X size={22} />
-            </button>
           </div>
         </div>
 
         {/* Barra Superior de Controles e Seleção de Sentidos (Ida / Volta) */}
-        <div className="p-3 sm:px-6 bg-slate-100 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="p-3 sm:px-6 bg-slate-100 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2.5 text-xs shrink-0 max-w-full">
           {/* Controles de Sentido Solicitados */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 mr-1 hidden sm:inline">
+          <div className="flex items-center gap-2 flex-wrap w-full xl:w-auto min-w-0">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 mr-1 w-full sm:w-auto">
               Sentidos na Grade:
             </span>
 
             {/* Checkbox Opção Horário de Ida */}
             <label 
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all select-none ${
+              className={`flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-bold transition-all select-none max-w-full min-w-0 ${
                 simultaneousDepartures
                   ? 'opacity-60 cursor-not-allowed bg-slate-100 dark:bg-zinc-800/80 border-slate-200 dark:border-zinc-700 text-slate-500'
                   : includeIda 
@@ -980,13 +1017,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 checked={includeIda}
                 disabled={simultaneousDepartures}
                 onChange={(e) => handleToggleIda(e.target.checked)}
-                className="w-4 h-4 text-yellow-500 rounded border-slate-300 focus:ring-yellow-400 focus:ring-2 cursor-pointer disabled:cursor-not-allowed"
+                className="w-4 h-4 shrink-0 text-yellow-500 rounded border-slate-300 focus:ring-yellow-400 focus:ring-2 cursor-pointer disabled:cursor-not-allowed"
               />
-              <span className="flex items-center gap-1.5">
-                <span className="px-1.5 py-0.5 bg-yellow-400 text-slate-950 rounded text-[9px] font-black uppercase">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="px-1.5 py-0.5 bg-yellow-400 text-slate-950 rounded text-[9px] font-black uppercase shrink-0">
                   IDA
                 </span>
-                <span className="truncate max-w-[140px] sm:max-w-[200px]" title={route.origin}>
+                <span className="truncate max-w-[150px] sm:max-w-[200px]" title={route.origin}>
                   Origem: {route.origin}
                 </span>
               </span>
@@ -994,7 +1031,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
             {/* Checkbox Opção Horário de Volta */}
             <label 
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all select-none ${
+              className={`flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-bold transition-all select-none max-w-full min-w-0 ${
                 simultaneousDepartures
                   ? 'opacity-60 cursor-not-allowed bg-slate-100 dark:bg-zinc-800/80 border-slate-200 dark:border-zinc-700 text-slate-500'
                   : includeVolta 
@@ -1008,20 +1045,20 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 checked={includeVolta}
                 disabled={simultaneousDepartures}
                 onChange={(e) => handleToggleVolta(e.target.checked)}
-                className="w-4 h-4 text-amber-500 rounded border-slate-300 focus:ring-amber-400 focus:ring-2 cursor-pointer disabled:cursor-not-allowed"
+                className="w-4 h-4 shrink-0 text-amber-500 rounded border-slate-300 focus:ring-amber-400 focus:ring-2 cursor-pointer disabled:cursor-not-allowed"
               />
-              <span className="flex items-center gap-1.5">
-                <span className="px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded text-[9px] font-black uppercase">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded text-[9px] font-black uppercase shrink-0">
                   VOLTA
                 </span>
-                <span className="truncate max-w-[140px] sm:max-w-[200px]" title={route.destination}>
+                <span className="truncate max-w-[150px] sm:max-w-[200px]" title={route.destination}>
                   Destino: {route.destination}
                 </span>
               </span>
             </label>
 
             {/* Checkbox Partidas Simultâneas */}
-            <label className={`flex items-center gap-2 cursor-pointer select-none px-3 py-1.5 rounded-xl border transition-all ${
+            <label className={`flex items-center gap-2 cursor-pointer select-none px-2.5 sm:px-3 py-1.5 rounded-xl border transition-all max-w-full ${
               simultaneousDepartures
                 ? 'bg-amber-400 border-amber-500 text-slate-950 font-black shadow-sm'
                 : 'bg-white dark:bg-zinc-900 border-slate-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-amber-400 shadow-sm'
@@ -1030,7 +1067,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 type="checkbox"
                 checked={simultaneousDepartures}
                 onChange={(e) => handleToggleSimultaneous(e.target.checked)}
-                className="w-4 h-4 text-amber-600 rounded border-slate-300 focus:ring-amber-400 focus:ring-2 cursor-pointer"
+                className="w-4 h-4 shrink-0 text-amber-600 rounded border-slate-300 focus:ring-amber-400 focus:ring-2 cursor-pointer"
               />
               <span className="text-xs font-bold">
                 Partidas simultâneas
@@ -1041,73 +1078,85 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
             <button
               type="button"
               onClick={() => handleOpenLegendModal()}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
                 activeLegendsList.length > 0
                   ? 'bg-amber-100 dark:bg-amber-950/60 border-amber-400 text-slate-900 dark:text-amber-200 shadow-sm'
                   : 'bg-white dark:bg-zinc-900 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-amber-400 shadow-sm'
               }`}
               title="Adicionar ou editar legendas/direções para horários específicos (ex: Passa pelo Centro)"
             >
-              <Tag size={13} className="text-amber-500" />
+              <Tag size={13} className="text-amber-500 shrink-0" />
               <span>Legendas ({activeLegendsList.length})</span>
             </button>
           </div>
 
-          {/* Quick Date, Tariff e Zoom Controls */}
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-            <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 shadow-sm">
-              <Calendar size={13} className="text-slate-400" />
-              <span className="text-[10px] font-black uppercase text-slate-500">Vigência:</span>
+          {/* Quick Date, Tariff, Folha e Zoom Controls */}
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap w-full xl:w-auto">
+            <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 shadow-sm min-w-0">
+              <Calendar size={13} className="text-slate-400 shrink-0" />
+              <span className="text-[10px] font-black uppercase text-slate-500 shrink-0">Vigência:</span>
               <input
                 type="text"
                 value={effectiveDate}
                 onChange={(e) => setEffectiveDate(e.target.value)}
                 placeholder="DD/MM/AAAA"
-                className="w-24 text-xs font-bold bg-transparent outline-none text-slate-800 dark:text-zinc-200"
+                className="w-24 min-w-0 text-xs font-bold bg-transparent outline-none text-slate-800 dark:text-zinc-200"
               />
             </div>
 
-            <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 shadow-sm">
-              <DollarSign size={13} className="text-emerald-500" />
-              <span className="text-[10px] font-black uppercase text-slate-500">Tarifa:</span>
+            <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 shadow-sm min-w-0">
+              <DollarSign size={13} className="text-emerald-500 shrink-0" />
+              <span className="text-[10px] font-black uppercase text-slate-500 shrink-0">Tarifa:</span>
               <input
                 type="text"
                 value={tariff}
                 onChange={(e) => setTariff(e.target.value)}
                 placeholder="0,00"
-                className="w-16 text-xs font-bold bg-transparent outline-none text-slate-800 dark:text-zinc-200"
+                className="w-16 min-w-0 text-xs font-bold bg-transparent outline-none text-slate-800 dark:text-zinc-200"
               />
             </div>
 
             {/* Folha A4 Badge */}
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/40 text-[#08456c] dark:text-blue-300 rounded-xl border border-blue-200 dark:border-blue-800 text-[11px] font-black uppercase tracking-wider shadow-xs">
+            <div className="flex flex-wrap items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-blue-50 dark:bg-blue-950/40 text-[#08456c] dark:text-blue-300 rounded-xl border border-blue-200 dark:border-blue-800 text-[11px] font-black uppercase tracking-wider shadow-xs">
               <span>Folha A4</span>
               <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 font-mono">(210 × 297 mm)</span>
             </div>
 
             {/* Zoom Controls */}
-            <div className="flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-xl border border-slate-300 dark:border-zinc-700 shadow-sm">
+            <div className="flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-xl border border-slate-300 dark:border-zinc-700 shadow-sm shrink-0">
               <button
-                onClick={() => setZoomLevel(prev => Math.max(0.35, prev - 0.1))}
+                type="button"
+                onClick={() => {
+                  userAdjustedZoomRef.current = true;
+                  setZoomLevel(prev => Math.max(0.3, Number((prev - 0.1).toFixed(2))));
+                }}
                 className="p-1.5 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded-lg"
                 title="Reduzir Visualização"
               >
                 <ZoomOut size={13} />
               </button>
-              <span className="text-[10px] font-black px-1 text-slate-600 dark:text-zinc-300">
+              <span className="text-[10px] font-black px-1 text-slate-600 dark:text-zinc-300 min-w-[36px] text-center">
                 {Math.round(zoomLevel * 100)}%
               </span>
               <button
-                onClick={() => setZoomLevel(prev => Math.min(1.2, prev + 0.1))}
+                type="button"
+                onClick={() => {
+                  userAdjustedZoomRef.current = true;
+                  setZoomLevel(prev => Math.min(1.2, Number((prev + 0.1).toFixed(2))));
+                }}
                 className="p-1.5 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded-lg"
                 title="Aumentar Visualização"
               >
                 <ZoomIn size={13} />
               </button>
               <button
-                onClick={() => setZoomLevel(0.75)}
+                type="button"
+                onClick={() => {
+                  userAdjustedZoomRef.current = false;
+                  setZoomLevel(fitZoom);
+                }}
                 className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
-                title="Redefinir Zoom (100% A4)"
+                title="Ajustar à Tela"
               >
                 <RotateCcw size={12} />
               </button>
@@ -1122,21 +1171,21 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              className="bg-slate-50 dark:bg-zinc-900 border-b-2 border-slate-200 dark:border-zinc-700 overflow-hidden"
+              className="bg-slate-50 dark:bg-zinc-900 border-b-2 border-slate-200 dark:border-zinc-700 overflow-hidden shrink-0"
             >
-              <div className="p-4 sm:p-5 space-y-4 text-xs">
+              <div className="p-3 sm:p-5 space-y-4 text-xs max-h-[42vh] overflow-y-auto custom-scrollbar">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-zinc-800 pb-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="font-black uppercase text-[11px] text-slate-700 dark:text-zinc-300">
                       Dia da Semana:
                     </span>
-                    <div className="flex gap-1 bg-slate-200 dark:bg-zinc-800 p-1 rounded-xl">
+                    <div className="flex flex-wrap gap-1 bg-slate-200 dark:bg-zinc-800 p-1 rounded-xl max-w-full">
                       {daysConfig.map(day => (
                         <button
                           key={day.key}
                           type="button"
                           onClick={() => setActiveDrawerTab(day.key)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all ${
+                          className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all ${
                             activeDrawerTab === day.key
                               ? 'bg-amber-400 text-slate-950 shadow-sm'
                               : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
@@ -1148,7 +1197,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => handleCopyTimes(activeDrawerTab, 'ida', 'volta')}
@@ -1210,7 +1259,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex gap-2 max-w-md">
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2 w-full max-w-md">
                       <input
                         type="text"
                         placeholder="HH:MM (ex: 06:30)"
@@ -1220,11 +1269,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           [activeDrawerTab]: { ida: e.target.value, volta: e.target.value }
                         }))}
                         onKeyDown={(e) => e.key === 'Enter' && handleAddTime(activeDrawerTab, 'ida')}
-                        className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-zinc-700 text-xs font-mono dark:bg-zinc-900 dark:text-zinc-200 outline-none focus:border-amber-400"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 dark:border-zinc-700 text-xs font-mono dark:bg-zinc-900 dark:text-zinc-200 outline-none focus:border-amber-400"
                       />
                       <button
                         onClick={() => handleAddTime(activeDrawerTab, 'ida')}
-                        className="px-4 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl font-black uppercase text-xs flex items-center gap-1.5 shadow-sm transition-all"
+                        className="px-4 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl font-black uppercase text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all shrink-0"
                         title="Adicionar Horário de Saída Simultânea"
                       >
                         <Plus size={15} />
@@ -1273,22 +1322,22 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   /* Subseções Lado a Lado: Horário de Ida (Origem) e Horário de Volta (Destino) */
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Bloco de Horários: IDA */}
-                    <div className="bg-white dark:bg-zinc-950 p-3.5 rounded-2xl border-2 border-yellow-400/60 dark:border-yellow-400/40 space-y-2.5 shadow-sm">
-                      <div className="flex justify-between items-center border-b border-slate-100 dark:border-zinc-800 pb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black rounded text-[10px] uppercase">
+                    <div className="bg-white dark:bg-zinc-950 p-3.5 rounded-2xl border-2 border-yellow-400/60 dark:border-yellow-400/40 space-y-2.5 shadow-sm min-w-0">
+                      <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-100 dark:border-zinc-800 pb-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black rounded text-[10px] uppercase shrink-0">
                             IDA
                           </span>
-                          <span className="font-black uppercase text-slate-800 dark:text-zinc-200 text-xs">
+                          <span className="font-black uppercase text-slate-800 dark:text-zinc-200 text-xs truncate">
                             Ponto de Origem: {route.origin}
                           </span>
                         </div>
-                        <span className="text-[10px] bg-yellow-50 dark:bg-yellow-950 text-yellow-700 dark:text-yellow-300 px-2 py-0.5 rounded-full font-bold border border-yellow-200 dark:border-yellow-800">
+                        <span className="text-[10px] bg-yellow-50 dark:bg-yellow-950 text-yellow-700 dark:text-yellow-300 px-2 py-0.5 rounded-full font-bold border border-yellow-200 dark:border-yellow-800 shrink-0">
                           {times[activeDrawerTab].ida.length} horários
                         </span>
                       </div>
 
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap sm:flex-nowrap gap-1.5">
                         <input
                           type="text"
                           placeholder="HH:MM (ex: 06:30)"
@@ -1298,11 +1347,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                             [activeDrawerTab]: { ...p[activeDrawerTab], ida: e.target.value }
                           }))}
                           onKeyDown={(e) => e.key === 'Enter' && handleAddTime(activeDrawerTab, 'ida')}
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-mono dark:bg-zinc-900 dark:text-zinc-200"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-mono dark:bg-zinc-900 dark:text-zinc-200"
                         />
                         <button
                           onClick={() => handleAddTime(activeDrawerTab, 'ida')}
-                          className="px-3 py-1.5 bg-yellow-400 hover:bg-yellow-500 text-slate-950 rounded-lg font-black uppercase text-xs flex items-center gap-1 shadow-sm"
+                          className="px-3 py-1.5 bg-yellow-400 hover:bg-yellow-500 text-slate-950 rounded-lg font-black uppercase text-xs flex items-center justify-center gap-1 shadow-sm shrink-0"
                           title="Adicionar Horário de Ida"
                         >
                           <Plus size={15} />
@@ -1354,22 +1403,22 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     </div>
 
                     {/* Bloco de Horários: VOLTA */}
-                    <div className="bg-white dark:bg-zinc-950 p-3.5 rounded-2xl border-2 border-amber-400/60 dark:border-amber-400/40 space-y-2.5 shadow-sm">
-                      <div className="flex justify-between items-center border-b border-slate-100 dark:border-zinc-800 pb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 bg-amber-400 text-slate-950 font-black rounded text-[10px] uppercase">
+                    <div className="bg-white dark:bg-zinc-950 p-3.5 rounded-2xl border-2 border-amber-400/60 dark:border-amber-400/40 space-y-2.5 shadow-sm min-w-0">
+                      <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-100 dark:border-zinc-800 pb-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 bg-amber-400 text-slate-950 font-black rounded text-[10px] uppercase shrink-0">
                             VOLTA
                           </span>
-                          <span className="font-black uppercase text-slate-800 dark:text-zinc-200 text-xs">
+                          <span className="font-black uppercase text-slate-800 dark:text-zinc-200 text-xs truncate">
                             Ponto de Destino: {route.destination}
                           </span>
                         </div>
-                        <span className="text-[10px] bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full font-bold border border-amber-200 dark:border-amber-800">
+                        <span className="text-[10px] bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full font-bold border border-amber-200 dark:border-amber-800 shrink-0">
                           {times[activeDrawerTab].volta.length} horários
                         </span>
                       </div>
 
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap sm:flex-nowrap gap-1.5">
                         <input
                           type="text"
                           placeholder="HH:MM (ex: 07:00)"
@@ -1379,11 +1428,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                             [activeDrawerTab]: { ...p[activeDrawerTab], volta: e.target.value }
                           }))}
                           onKeyDown={(e) => e.key === 'Enter' && handleAddTime(activeDrawerTab, 'volta')}
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-mono dark:bg-zinc-900 dark:text-zinc-200"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-mono dark:bg-zinc-900 dark:text-zinc-200"
                         />
                         <button
                           onClick={() => handleAddTime(activeDrawerTab, 'volta')}
-                          className="px-3 py-1.5 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-lg font-black uppercase text-xs flex items-center gap-1 shadow-sm"
+                          className="px-3 py-1.5 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-lg font-black uppercase text-xs flex items-center justify-center gap-1 shadow-sm shrink-0"
                           title="Adicionar Horário de Volta"
                         >
                           <Plus size={15} />
@@ -1568,7 +1617,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-                    <div className="flex-1 min-w-[170px]">
+                    <div className="flex-1 min-w-0 sm:min-w-[170px] w-full sm:w-auto">
                       <label className="block text-[9px] font-black uppercase text-slate-400 mb-0.5">
                         Telefone (Cadastro da Empresa)
                       </label>
@@ -1579,12 +1628,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           value={contactPhone}
                           onChange={(e) => setContactPhone(e.target.value)}
                           placeholder={company?.contact_phone || '(00) 0000-0000'}
-                          className="w-full text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
+                          className="w-full min-w-0 text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
                         />
                       </div>
                     </div>
 
-                    <div className="flex-1 min-w-[190px]">
+                    <div className="flex-1 min-w-0 sm:min-w-[190px] w-full sm:w-auto">
                       <label className="block text-[9px] font-black uppercase text-slate-400 mb-0.5">
                         E-mail (Cadastro da Empresa)
                       </label>
@@ -1595,7 +1644,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           value={contactEmail}
                           onChange={(e) => setContactEmail(e.target.value)}
                           placeholder={company?.contact_email || 'contato@empresa.com'}
-                          className="w-full text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
+                          className="w-full min-w-0 text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
                         />
                       </div>
                     </div>
@@ -1607,21 +1656,32 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
         </AnimatePresence>
 
         {/* Live Poster Preview Container */}
-        <div className="flex-1 overflow-auto p-4 sm:p-8 flex items-start justify-center bg-slate-200 dark:bg-zinc-950/70 custom-scrollbar">
-          <div 
-            style={{ 
-              transform: `scale(${zoomLevel})`, 
-              transformOrigin: 'top center',
-              transition: 'transform 0.15s ease-out'
+        <div
+          ref={previewContainerRef}
+          className="w-full max-w-full flex-1 overflow-x-auto overflow-y-auto p-2 sm:p-6 bg-slate-200 dark:bg-zinc-950/70 custom-scrollbar"
+        >
+          <div
+            className="mx-auto shrink-0 relative"
+            style={{
+              width: `${Math.round(794 * zoomLevel)}px`,
+              height: `${Math.round(posterHeight * zoomLevel)}px`,
             }}
-            className="shrink-0"
           >
-            {/* ========================================================================= */}
-            {/* O CARTAZ DE EXPORTAÇÃO (Formato Folha A4: 794x1123px / 210x297mm)         */}
-            {/* ========================================================================= */}
-            <div
-              ref={posterRef}
-              id="timetable-poster-element"
+            <div 
+              style={{ 
+                width: '794px',
+                transform: `scale(${zoomLevel})`, 
+                transformOrigin: 'top left',
+                transition: 'transform 0.15s ease-out'
+              }}
+              className="shrink-0"
+            >
+              {/* ========================================================================= */}
+              {/* O CARTAZ DE EXPORTAÇÃO (Formato Folha A4: 794x1123px / 210x297mm)         */}
+              {/* ========================================================================= */}
+              <div
+                ref={posterRef}
+                id="timetable-poster-element"
               className="bg-white text-slate-900 w-[794px] min-h-[1123px] flex flex-row border-[6px] border-[#08456c] shadow-2xl relative select-text"
               style={{
                 fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
@@ -1943,13 +2003,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
             </div>
             {/* Fim do Cartaz */}
-
+            </div>
           </div>
         </div>
 
         {/* Modal Bottom Footer Actions */}
-        <div className="p-4 sm:px-6 bg-white dark:bg-zinc-900 border-t border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row justify-between items-center gap-3 shrink-0">
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400 font-medium">
+        <div className="p-3 sm:p-4 sm:px-6 bg-white dark:bg-zinc-900 border-t border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row justify-between items-center gap-3 shrink-0 max-w-full">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-slate-500 dark:text-zinc-400 font-medium">
             <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-900/60 text-[#08456c] dark:text-blue-200 font-black rounded text-[10px] uppercase font-mono">
               Folha A4 • 210x297mm
             </span>
@@ -1957,36 +2017,36 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               Ajustado perfeitamente para impressão e exportação em folha A4 (proporção 1:√2 em 300 DPI).
             </span>
           </div>
-          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-stretch sm:justify-end">
             <button
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl text-xs font-black uppercase border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
+              className="flex-1 sm:flex-none justify-center px-3.5 sm:px-4 py-2.5 rounded-xl text-xs font-black uppercase border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors flex items-center"
             >
               Fechar
             </button>
             <button
               onClick={handleDownloadPDF}
               disabled={isExporting}
-              className="px-4 sm:px-5 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-md active:scale-95 transition-all border border-slate-700 disabled:opacity-50"
+              className="flex-1 sm:flex-none justify-center px-3.5 sm:px-5 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-md active:scale-95 transition-all border border-slate-700 disabled:opacity-50 whitespace-nowrap"
               title="Salvar grade em arquivo PDF de página única formato A4"
             >
-              <FileText size={16} className="text-rose-400" />
+              <FileText size={16} className="text-rose-400 shrink-0" />
               <span>Baixar PDF (A4)</span>
             </button>
             <button
               onClick={handleDownloadPNG}
               disabled={isExporting}
-              className="px-5 sm:px-6 py-2.5 bg-[#ff6a00] hover:bg-[#e65f00] text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-xl active:scale-95 transition-all border border-orange-400 disabled:opacity-50"
+              className="flex-1 sm:flex-none justify-center px-4 sm:px-6 py-2.5 bg-[#ff6a00] hover:bg-[#e65f00] text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 shadow-xl active:scale-95 transition-all border border-orange-400 disabled:opacity-50 whitespace-nowrap"
               title="Baixar imagem PNG de alta resolução ajustada para folha A4"
             >
               {isExporting ? (
                 <>
-                  <Loader2 size={16} className="animate-spin" />
+                  <Loader2 size={16} className="animate-spin shrink-0" />
                   <span>Gerando...</span>
                 </>
               ) : (
                 <>
-                  <Download size={16} />
+                  <Download size={16} className="shrink-0" />
                   <span>Baixar PNG (A4)</span>
                 </>
               )}
@@ -1999,21 +2059,21 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
         {/* ========================================================================= */}
         <AnimatePresence>
           {isLegendModalOpen && (
-            <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+            <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
               <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 10 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                className="bg-white dark:bg-zinc-900 border-2 border-amber-400 dark:border-amber-500/80 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]"
+                className="bg-white dark:bg-zinc-900 border-2 border-amber-400 dark:border-amber-500/80 rounded-2xl sm:rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[94dvh]"
               >
                 {/* Cabeçalho do Modal de Legenda */}
-                <div className="p-4 sm:p-5 bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 flex items-center justify-between shrink-0">
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 bg-slate-950 text-amber-400 rounded-xl shadow-md">
+                <div className="p-3.5 sm:p-5 bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 flex items-start sm:items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="p-2 bg-slate-950 text-amber-400 rounded-xl shadow-md shrink-0">
                       <Tag size={18} />
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-black text-sm sm:text-base uppercase tracking-tight text-slate-950 leading-tight">
                           {editingLegendId ? 'Editar Legenda de Horário' : 'Nova Legenda de Horário'}
                         </h3>
@@ -2023,7 +2083,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] font-bold text-slate-900/80 uppercase tracking-wide">
+                      <p className="text-[11px] font-bold text-slate-900/80 uppercase tracking-wide break-words">
                         Variações de itinerário com múltiplos horários e escolha de símbolo
                       </p>
                     </div>
@@ -2032,7 +2092,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsLegendModalOpen(false)}
-                    className="p-1.5 text-slate-900 hover:bg-black/10 rounded-xl transition-colors"
+                    className="p-1.5 text-slate-900 hover:bg-black/10 rounded-xl transition-colors shrink-0"
                   >
                     <X size={20} />
                   </button>
@@ -2210,19 +2270,19 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     })()}
 
                     {/* Adicionar horário avulso para o dia ativo */}
-                    <div className="flex gap-2 items-center pt-1">
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center pt-1">
                       <input
                         type="text"
                         value={legendFormCustomInput}
                         onChange={(e) => setLegendFormCustomInput(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleAddCustomLegendTime()}
                         placeholder={`Outro horário para ${legendFormActiveDay === 'weekdays' ? 'Dias Úteis' : legendFormActiveDay === 'saturday' ? 'Sábado' : 'Domingo'} (ex: 06:30, 08:00)`}
-                        className="flex-1 px-3 py-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-500"
+                        className="flex-1 min-w-0 px-3 py-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-500"
                       />
                       <button
                         type="button"
                         onClick={handleAddCustomLegendTime}
-                        className="px-3 py-2 bg-slate-200 dark:bg-zinc-700 hover:bg-amber-400 hover:text-slate-950 text-slate-800 dark:text-zinc-200 rounded-xl text-xs font-bold flex items-center gap-1 transition-all"
+                        className="px-3 py-2 bg-slate-200 dark:bg-zinc-700 hover:bg-amber-400 hover:text-slate-950 text-slate-800 dark:text-zinc-200 rounded-xl text-xs font-bold flex items-center gap-1 transition-all shrink-0"
                       >
                         <Plus size={14} />
                         <span>Adicionar</span>
@@ -2265,7 +2325,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
                   {/* 3. Identificação e Escolha do Símbolo */}
                   <div className="bg-slate-50 dark:bg-zinc-800/40 p-4 rounded-2xl border border-slate-200 dark:border-zinc-700 space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-200 dark:border-zinc-700 pb-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-700 pb-2">
                       <div>
                         <label className="text-xs font-black uppercase text-slate-800 dark:text-zinc-200 flex items-center gap-1.5">
                           <Tag size={15} className="text-amber-500" />
@@ -2585,7 +2645,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 </div>
 
                 {/* Rodapé de Ações do Modal de Legenda */}
-                <div className="p-4 bg-slate-50 dark:bg-zinc-950 border-t border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+                <div className="p-3.5 sm:p-4 bg-slate-50 dark:bg-zinc-950 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
                   <div>
                     {editingLegendId && (
                       <button
@@ -2599,7 +2659,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 ml-auto">
                     <button
                       type="button"
                       onClick={() => setIsLegendModalOpen(false)}
@@ -2610,7 +2670,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     <button
                       type="button"
                       onClick={handleSaveLegend}
-                      className="px-5 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md transition-all active:scale-95"
+                      className="px-4 sm:px-5 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md transition-all active:scale-95"
                     >
                       <CheckCircle2 size={15} />
                       <span>Salvar Legenda ({totalSelectedLegendTimesCount} horários)</span>

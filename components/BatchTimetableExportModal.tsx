@@ -409,27 +409,27 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-3 sm:p-6 overflow-y-auto">
+    <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-6 overflow-y-auto">
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        className="bg-white dark:bg-zinc-900 w-full max-w-5xl max-h-[92vh] rounded-3xl shadow-2xl border-2 border-yellow-400 flex flex-col overflow-hidden"
+        className="bg-white dark:bg-zinc-900 w-full max-w-full xl:max-w-5xl max-h-[96dvh] rounded-2xl sm:rounded-3xl shadow-2xl border-2 border-yellow-400 flex flex-col overflow-hidden"
       >
         {/* Modal Header */}
-        <div className="p-5 sm:px-8 bg-slate-900 text-white flex justify-between items-center border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-[#ff6a00] flex items-center justify-center text-slate-950 font-black shadow-lg">
-              <FolderArchive size={26} />
+        <div className="p-4 sm:p-5 sm:px-8 bg-slate-900 text-white flex flex-wrap justify-between items-start sm:items-center gap-3 border-b border-slate-800 shrink-0 max-w-full">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-[#ff6a00] flex items-center justify-center text-slate-950 font-black shadow-lg shrink-0">
+              <FolderArchive size={22} />
             </div>
-            <div>
-              <h2 className="text-xl font-black uppercase italic tracking-tight text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-xl font-black uppercase italic tracking-tight text-white flex flex-wrap items-center gap-2">
                 <span>Exportação em Lote de Grades (ZIP)</span>
-                <span className="text-[10px] not-italic font-sans font-black bg-amber-400 text-slate-950 px-2.5 py-0.5 rounded-full uppercase tracking-normal">
+                <span className="text-[10px] not-italic font-sans font-black bg-amber-400 text-slate-950 px-2.5 py-0.5 rounded-full uppercase tracking-normal shrink-0">
                   Alta Resolução (PNG)
                 </span>
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5 break-words">
                 Selecione as rotas desejadas para gerar e baixar um arquivo compactado (.ZIP) com todas as grades em PNG.
               </p>
             </div>
@@ -437,16 +437,16 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           <button
             onClick={onClose}
             disabled={isExporting}
-            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors disabled:opacity-50"
+            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0"
           >
             <X size={24} />
           </button>
         </div>
 
         {/* Modal Controls and Filter Bar */}
-        <div className="p-5 bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 shrink-0">
+        <div className="p-3.5 sm:p-5 bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4 shrink-0 max-w-full">
           {/* Search bar */}
-          <div className="relative flex-1 max-w-md">
+          <div className="relative flex-1 md:max-w-md min-w-0">
             <Search className="absolute left-3.5 top-3.5 text-slate-400" size={16} />
             <input
               type="text"
@@ -454,14 +454,14 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               disabled={isExporting}
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-400 transition-all shadow-xs"
+              className="w-full min-w-0 pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-400 transition-all shadow-xs"
             />
           </div>
 
           {/* Quick Configuration Options */}
-          <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
             {/* Partidas Simultâneas */}
-            <label className={`flex items-center gap-2 cursor-pointer select-none px-3.5 py-2 rounded-xl border text-xs font-bold transition-all ${
+            <label className={`flex items-center gap-2 cursor-pointer select-none px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
               simultaneousDepartures
                 ? 'bg-amber-400 border-amber-500 text-slate-950 font-black shadow-sm'
                 : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-amber-400 shadow-xs'
@@ -471,30 +471,30 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 checked={simultaneousDepartures}
                 onChange={(e) => setSimultaneousDepartures(e.target.checked)}
                 disabled={isExporting}
-                className="w-4 h-4 text-amber-600 rounded border-slate-300 focus:ring-amber-400 cursor-pointer"
+                className="w-4 h-4 shrink-0 text-amber-600 rounded border-slate-300 focus:ring-amber-400 cursor-pointer"
               />
               <span>Partidas Simultâneas</span>
             </label>
 
             {/* Data de Vigência */}
-            <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 shadow-xs">
+            <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 shadow-xs min-w-0">
               <Calendar size={14} className="text-amber-500 shrink-0" />
-              <span className="text-[10px] font-black uppercase text-slate-400">Vigência:</span>
+              <span className="text-[10px] font-black uppercase text-slate-400 shrink-0">Vigência:</span>
               <input
                 type="text"
                 value={effectiveDate}
                 onChange={(e) => setEffectiveDate(e.target.value)}
                 disabled={isExporting}
                 placeholder="DD/MM/AAAA"
-                className="w-24 text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
+                className="w-24 min-w-0 text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
               />
             </div>
           </div>
         </div>
 
         {/* Selection Toolbar */}
-        <div className="px-5 py-3 bg-white dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-4 text-xs font-bold text-slate-600 dark:text-zinc-400 shrink-0">
-          <div className="flex items-center gap-2">
+        <div className="px-4 sm:px-5 py-3 bg-white dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-600 dark:text-zinc-400 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-black text-slate-900 dark:text-zinc-100">
               {selectedRouteIds.size} de {routes.length} rotas selecionadas
             </span>
@@ -504,14 +504,14 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleSelectAll}
               disabled={isExporting}
               className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 text-[11px] font-bold flex items-center gap-1.5 transition-colors"
             >
-              <CheckSquare size={13} className="text-amber-500" />
+              <CheckSquare size={13} className="text-amber-500 shrink-0" />
               <span>Selecionar Todas</span>
             </button>
             <button
@@ -520,7 +520,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               disabled={isExporting}
               className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 text-[11px] font-bold flex items-center gap-1.5 transition-colors"
             >
-              <Square size={13} className="text-slate-400" />
+              <Square size={13} className="text-slate-400 shrink-0" />
               <span>Desmarcar Todas</span>
             </button>
           </div>
@@ -604,22 +604,22 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               exit={{ opacity: 0, y: 30 }}
               className="p-5 bg-slate-900 text-white border-t-2 border-yellow-400 shrink-0 space-y-3 shadow-2xl"
             >
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center font-black animate-pulse">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center font-black animate-pulse shrink-0">
                     <Loader2 size={22} className="animate-spin text-slate-950" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h4 className="text-sm font-black uppercase tracking-wider text-yellow-300">
                       Processando {currentProgress.current} de {currentProgress.total} grades
                     </h4>
-                    <p className="text-xs text-slate-300 truncate max-w-md">
+                    <p className="text-xs text-slate-300 truncate max-w-full sm:max-w-md">
                       {currentProgress.routeName}
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <span className="text-xl font-mono font-black text-amber-400">
                     {currentProgress.percent}%
                   </span>
@@ -641,32 +641,32 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
         </AnimatePresence>
 
         {/* Modal Footer Actions */}
-        <div className="p-4 sm:px-8 bg-white dark:bg-zinc-900 border-t border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <p className="text-xs text-slate-500 dark:text-zinc-400">
+        <div className="p-3.5 sm:p-4 sm:px-8 bg-white dark:bg-zinc-900 border-t border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0 max-w-full">
+          <p className="text-xs text-slate-500 dark:text-zinc-400 text-center sm:text-left">
             Cada grade é gerada individualmente em <strong>PNG Alta Resolução (3x)</strong> e adicionada ao arquivo <strong>.ZIP</strong>.
           </p>
 
-          <div className="flex items-center gap-3 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <button
               onClick={onClose}
               disabled={isExporting}
-              className="flex-1 sm:flex-none px-6 py-3 rounded-xl text-xs font-black uppercase border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
+              className="flex-1 sm:flex-none px-5 sm:px-6 py-3 rounded-xl text-xs font-black uppercase border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               onClick={handleStartBatchExport}
               disabled={isExporting || selectedRouteIds.size === 0}
-              className="flex-1 sm:flex-none px-8 py-3 bg-gradient-to-r from-amber-400 to-[#ff6a00] hover:from-amber-500 hover:to-[#e65f00] text-slate-950 font-black rounded-xl text-xs uppercase flex items-center justify-center gap-2 shadow-xl border-2 border-slate-950 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-1 sm:flex-none px-5 sm:px-8 py-3 bg-gradient-to-r from-amber-400 to-[#ff6a00] hover:from-amber-500 hover:to-[#e65f00] text-slate-950 font-black rounded-xl text-xs uppercase flex items-center justify-center gap-2 shadow-xl border-2 border-slate-950 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {isExporting ? (
                 <>
-                  <Loader2 size={16} className="animate-spin text-slate-950" />
+                  <Loader2 size={16} className="animate-spin text-slate-950 shrink-0" />
                   <span>Gerando ZIP ({currentProgress.current}/{currentProgress.total})...</span>
                 </>
               ) : (
                 <>
-                  <FileArchive size={16} className="text-slate-950" />
+                  <FileArchive size={16} className="text-slate-950 shrink-0" />
                   <span>Baixar ZIP ({selectedRouteIds.size} Rotas)</span>
                 </>
               )}

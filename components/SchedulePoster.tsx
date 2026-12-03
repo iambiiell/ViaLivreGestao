@@ -51,86 +51,88 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({ route, trips }) => {
   };
 
   return (
-    <div className="bg-white p-8 max-w-[210mm] mx-auto shadow-2xl print:shadow-none print:p-0 my-8">
-      <div className="flex justify-end mb-4 print:hidden gap-2">
+    <div className="bg-white p-3 sm:p-8 w-full max-w-full sm:max-w-[210mm] mx-auto shadow-2xl print:shadow-none print:p-0 my-4 sm:my-8 rounded-2xl sm:rounded-none print:rounded-none overflow-hidden">
+      <div className="flex flex-wrap justify-between sm:justify-end items-center mb-4 print:hidden gap-2">
         <button onClick={handlePrint} className="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-lg font-bold text-xs uppercase tracking-widest">
           <Printer size={16} /> Imprimir Poster (A4)
         </button>
       </div>
 
-      <div className="border-4 border-slate-900 p-8 min-h-[297mm] flex flex-col bg-white">
+      <div className="border-2 sm:border-4 border-slate-900 p-3 sm:p-8 min-h-[297mm] flex flex-col bg-white max-w-full overflow-hidden">
         {/* Header */}
-        <div className="flex items-center gap-6 pb-6 border-b-4 border-slate-900">
-          <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center border-4 border-slate-900">
-             <Landmark size={48} className="text-slate-900" />
+        <div className="flex flex-col sm:flex-row items-center text-center sm:text-left gap-3 sm:gap-6 pb-4 sm:pb-6 border-b-4 border-slate-900">
+          <div className="w-16 h-16 sm:w-24 sm:h-24 bg-slate-100 rounded-full flex items-center justify-center border-4 border-slate-900 shrink-0">
+             <Landmark size={36} className="text-slate-900 sm:w-12 sm:h-12" />
           </div>
-          <div>
-            <h1 className="text-4xl font-black text-slate-900 tracking-tighter leading-none">HORÁRIOS DE ÔNIBUS</h1>
-            <p className="text-sm font-bold text-slate-500 uppercase tracking-[0.3em] mt-2">Transporte Coletivo Municipal</p>
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tighter leading-none break-words">HORÁRIOS DE ÔNIBUS</h1>
+            <p className="text-xs sm:text-sm font-bold text-slate-500 uppercase tracking-[0.2em] sm:tracking-[0.3em] mt-2">Transporte Coletivo Municipal</p>
           </div>
         </div>
 
         {/* Route Info */}
-        <div className="bg-slate-100 py-4 px-8 my-6 flex justify-center items-center">
-          <h2 className="text-2xl font-black text-slate-900 uppercase italic">
+        <div className="bg-slate-100 py-3 px-4 sm:py-4 sm:px-8 my-4 sm:my-6 flex justify-center items-center text-center max-w-full">
+          <h2 className="text-base sm:text-2xl font-black text-slate-900 uppercase italic break-words">
             {route.prefixo_linha} - {route.origin} / {route.destination}
           </h2>
         </div>
 
         {/* Schedule Grid */}
-        <div className="grid grid-cols-3 gap-0 border-4 border-slate-900 flex-1">
-          {/* Column headers */}
-          <div className="border-r-4 border-slate-900 bg-slate-900 text-white p-4 text-center">
-            <h3 className="text-lg font-black uppercase tracking-widest">DIAS ÚTEIS</h3>
-          </div>
-          <div className="border-r-4 border-slate-900 bg-slate-900 text-white p-4 text-center">
-            <h3 className="text-lg font-black uppercase tracking-widest">SÁBADOS</h3>
-          </div>
-          <div className="bg-slate-900 text-white p-4 text-center">
-            <h3 className="text-lg font-black uppercase tracking-widest">DOMINGOS / FERIADOS</h3>
-          </div>
+        <div className="w-full max-w-full overflow-x-auto print:overflow-visible flex-1 flex flex-col">
+          <div className="min-w-[620px] print:min-w-0 grid grid-cols-3 gap-0 border-4 border-slate-900 flex-1">
+            {/* Column headers */}
+            <div className="border-r-4 border-slate-900 bg-slate-900 text-white p-3 sm:p-4 text-center">
+              <h3 className="text-sm sm:text-lg font-black uppercase tracking-widest">DIAS ÚTEIS</h3>
+            </div>
+            <div className="border-r-4 border-slate-900 bg-slate-900 text-white p-3 sm:p-4 text-center">
+              <h3 className="text-sm sm:text-lg font-black uppercase tracking-widest">SÁBADOS</h3>
+            </div>
+            <div className="bg-slate-900 text-white p-3 sm:p-4 text-center">
+              <h3 className="text-sm sm:text-lg font-black uppercase tracking-widest">DOMINGOS / FERIADOS</h3>
+            </div>
 
-          {/* Sub-headers: IDA / VOLTA */}
-          <div className="contents">
-              {[groupedTrips.weekdays, groupedTrips.saturday, groupedTrips.sunday].map((dayData, idx) => (
-                <div key={idx} className={`grid grid-cols-2 ${idx < 2 ? 'border-r-4' : ''} border-slate-900 h-full`}>
-                   <div 
-                     className="border-r-2 border-slate-400 bg-slate-50 text-center py-2 px-1 font-black uppercase tracking-tight text-slate-800 leading-tight break-words flex items-center justify-center min-h-[30px]"
-                     style={{ fontSize: (route.origin || '').length > 16 ? '8px' : '9px' }}
-                     title={`Saída: ${route.origin}`}
-                   >
-                     Saída: {route.origin}
-                   </div>
-                   <div 
-                     className="bg-slate-50 text-center py-2 px-1 font-black uppercase tracking-tight text-slate-800 leading-tight break-words flex items-center justify-center min-h-[30px]"
-                     style={{ fontSize: (route.destination || '').length > 16 ? '8px' : '9px' }}
-                     title={`Saída: ${route.destination}`}
-                   >
-                     Saída: {route.destination}
-                   </div>
-                   
-                   <div className="p-4 border-r-2 border-slate-400 space-y-2">
-                      {dayData.ida.map(time => (
-                        <div key={time} className="text-xl font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1">{time}</div>
-                      ))}
-                   </div>
-                   <div className="p-4 space-y-2">
-                      {dayData.volta.map(time => (
-                        <div key={time} className="text-xl font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1">{time}</div>
-                      ))}
-                   </div>
-                </div>
-              ))}
+            {/* Sub-headers: IDA / VOLTA */}
+            <div className="contents">
+                {[groupedTrips.weekdays, groupedTrips.saturday, groupedTrips.sunday].map((dayData, idx) => (
+                  <div key={idx} className={`grid grid-cols-2 ${idx < 2 ? 'border-r-4' : ''} border-slate-900 h-full`}>
+                     <div 
+                       className="border-r-2 border-slate-400 bg-slate-50 text-center py-2 px-1 font-black uppercase tracking-tight text-slate-800 leading-tight break-words flex items-center justify-center min-h-[30px]"
+                       style={{ fontSize: (route.origin || '').length > 16 ? '8px' : '9px' }}
+                       title={`Saída: ${route.origin}`}
+                     >
+                       Saída: {route.origin}
+                     </div>
+                     <div 
+                       className="bg-slate-50 text-center py-2 px-1 font-black uppercase tracking-tight text-slate-800 leading-tight break-words flex items-center justify-center min-h-[30px]"
+                       style={{ fontSize: (route.destination || '').length > 16 ? '8px' : '9px' }}
+                       title={`Saída: ${route.destination}`}
+                     >
+                       Saída: {route.destination}
+                     </div>
+                     
+                     <div className="p-3 sm:p-4 border-r-2 border-slate-400 space-y-2">
+                        {dayData.ida.map(time => (
+                          <div key={time} className="text-base sm:text-xl font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1">{time}</div>
+                        ))}
+                     </div>
+                     <div className="p-3 sm:p-4 space-y-2">
+                        {dayData.volta.map(time => (
+                          <div key={time} className="text-base sm:text-xl font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1">{time}</div>
+                        ))}
+                     </div>
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="mt-8 pt-6 border-t-4 border-slate-900 flex justify-between items-end">
+        <div className="mt-6 sm:mt-8 pt-4 sm:pt-6 border-t-4 border-slate-900 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-3">
            <div className="text-[10px] font-black text-slate-400 uppercase leading-tight">
              <p>Sujeito a alterações sem aviso prévio.</p>
              <p>Consulte o site oficial para atualizações em tempo real.</p>
            </div>
-           <div className="text-right">
+           <div className="sm:text-right">
               <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Gerado por</p>
               <p className="text-sm font-black text-slate-900 uppercase italic">CONSIMP Gestão de Frotas</p>
            </div>
