@@ -23,6 +23,8 @@ import { toPng } from 'html-to-image';
 import JSZip from 'jszip';
 import { postgresClient } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
+import { AutoFitText } from './AutoFitText';
+import { computePosterTypographyMetrics } from '../utils/timetableFit';
 
 interface BatchTimetableExportModalProps {
   isOpen: boolean;
@@ -92,6 +94,39 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     schedule: ParsedRouteSchedule;
     legends: TimeLegendEntry[];
   } | null>(null);
+
+  const batchPosterMetrics = useMemo(() => {
+    if (!renderingRoute) return null;
+    const legendLengths = renderingRoute.legends.map(l => (l.text || '').trim().length);
+    const maxLegendTextLen = legendLengths.length > 0 ? Math.max(...legendLengths) : 0;
+    const avgLegendTextLen =
+      legendLengths.length > 0
+        ? legendLengths.reduce((acc, len) => acc + len, 0) / legendLengths.length
+        : 0;
+
+    return computePosterTypographyMetrics({
+      companyName: renderingRoute.companyName,
+      lineCode: renderingRoute.lineCode,
+      origin: renderingRoute.route.origin || '',
+      destination: renderingRoute.route.destination || '',
+      includeIda,
+      includeVolta,
+      simultaneousDepartures,
+      weekdaysIdaCount: renderingRoute.schedule.weekdays.ida.length,
+      weekdaysVoltaCount: renderingRoute.schedule.weekdays.volta.length,
+      saturdayIdaCount: renderingRoute.schedule.saturday.ida.length,
+      saturdayVoltaCount: renderingRoute.schedule.saturday.volta.length,
+      sundayIdaCount: renderingRoute.schedule.sunday.ida.length,
+      sundayVoltaCount: renderingRoute.schedule.sunday.volta.length,
+      legendCount: renderingRoute.legends.length,
+      maxLegendTextLen,
+      avgLegendTextLen,
+      tariffText: `Tarifa: R$ ${renderingRoute.tariff}`,
+      contactPhone: renderingRoute.contactPhone,
+      contactEmail: renderingRoute.contactEmail,
+      effectiveDate,
+    });
+  }, [renderingRoute, includeIda, includeVolta, simultaneousDepartures, effectiveDate]);
 
   // Filtered routes based on search
   const filteredRoutes = useMemo(() => {
@@ -331,8 +366,10 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           legends
         });
 
-        // Wait for DOM to paint fonts/images
-        await new Promise(res => setTimeout(res, 220));
+        // Wait for DOM, AutoFitText layout measurements, and fonts/images to settle
+        await new Promise<void>(res =>
+          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 240)))
+        );
 
         if (hiddenPosterRef.current) {
           const dataUrl = await toPng(hiddenPosterRef.current, {
@@ -688,7 +725,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           opacity: 0 
         }}
       >
-        {renderingRoute && (
+        {renderingRoute && batchPosterMetrics && (
           <div
             ref={hiddenPosterRef}
             className="bg-white text-slate-900 w-[794px] min-h-[1123px] flex flex-row border-[6px] border-[#08456c] shadow-2xl relative select-text"
@@ -698,12 +735,12 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             }}
           >
             {/* Coluna Principal (Formato Folha A4) */}
-            <div className="flex-1 flex flex-col justify-between bg-white">
+            <div className="flex-1 min-w-0 flex flex-col justify-between bg-white">
               {/* 1. CABEÇALHO SUPERIOR */}
-              <div className="bg-[#ff6a00] p-5 sm:p-6 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
-                <div className="flex items-center gap-4 sm:gap-5">
+              <div className="bg-[#ff6a00] p-5 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
+                <div className="flex items-center gap-4 min-w-0 w-full">
                   {renderingRoute.company?.logo_url ? (
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 bg-white rounded-2xl p-1.5 flex items-center justify-center shadow-xl border-4 border-white/90 shrink-0 overflow-hidden">
+                    <div className="w-16 h-16 bg-white rounded-2xl p-1.5 flex items-center justify-center shadow-xl border-4 border-white/90 shrink-0 overflow-hidden">
                       <img 
                         src={renderingRoute.company.logo_url} 
                         alt={renderingRoute.companyName} 
@@ -718,61 +755,144 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       />
                     </div>
                   ) : (
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 bg-white rounded-full flex flex-col items-center justify-center text-[#ff6a00] shadow-xl border-4 border-white/90 shrink-0">
-                      <Bus size={30} className="text-[#ff6a00]" />
-                      <span className="text-[10px] font-black uppercase tracking-tighter leading-none mt-0.5 text-slate-900">
+                    <div className="w-16 h-16 bg-white rounded-full flex flex-col items-center justify-center text-[#ff6a00] shadow-xl border-4 border-white/90 shrink-0">
+                      <Bus size={28} className="text-[#ff6a00]" />
+                      <span className="text-[9px] font-black uppercase tracking-tighter leading-none mt-0.5 text-slate-900">
                         {renderingRoute.companyName.slice(0, 8)}
                       </span>
                     </div>
                   )}
 
-                  <div>
-                    <h1 className="text-xl sm:text-2xl font-black uppercase tracking-wider text-white leading-none drop-shadow-sm whitespace-nowrap">
+                  <div className="min-w-0 flex-1">
+                    <AutoFitText
+                      as="h1"
+                      minFontSize={batchPosterMetrics.headerTitleMinPx}
+                      maxFontSize={batchPosterMetrics.headerTitleMaxPx}
+                      maxLines={1}
+                      lineHeight={1.1}
+                      fitKey={`btitle-${renderingRoute.route.id}-${batchPosterMetrics.headerTitleMaxPx}`}
+                      className="w-full font-black uppercase tracking-wider text-white drop-shadow-sm whitespace-nowrap"
+                    >
                       QUADRO DE HORÁRIOS
-                    </h1>
-                    <p className="text-sm sm:text-base font-black uppercase tracking-wide text-yellow-200 mt-1.5 leading-tight drop-shadow-sm">
+                    </AutoFitText>
+                    <AutoFitText
+                      as="p"
+                      minFontSize={batchPosterMetrics.companyNameMinPx}
+                      maxFontSize={batchPosterMetrics.companyNameMaxPx}
+                      maxLines={2}
+                      lineHeight={1.15}
+                      fitKey={`bcomp-${renderingRoute.route.id}-${renderingRoute.companyName}`}
+                      className="w-full font-black uppercase tracking-wide text-yellow-200 mt-1 drop-shadow-sm"
+                    >
                       {renderingRoute.companyName}
-                    </p>
+                    </AutoFitText>
                   </div>
                 </div>
               </div>
 
               {/* 2. LINHA / TRAJETO */}
-              <div className="py-3.5 px-6 bg-slate-50 border-b-4 border-slate-200 text-center shadow-inner">
-                <h2 className="text-2xl sm:text-3xl font-black uppercase italic tracking-tight text-slate-900 leading-tight flex items-center justify-center flex-wrap gap-2.5">
-                  {renderingRoute.lineCode && (
-                    <span className="not-italic font-mono font-black text-lg sm:text-xl px-3 py-1 bg-slate-900 text-yellow-400 rounded-xl shadow-md border border-slate-700 inline-flex items-center shrink-0">
-                      {renderingRoute.lineCode}
-                    </span>
+              <div
+                className="px-6 bg-slate-50 border-b-4 border-slate-200 text-center shadow-inner"
+                style={{
+                  paddingTop: `${batchPosterMetrics.routeBannerPadY}px`,
+                  paddingBottom: `${batchPosterMetrics.routeBannerPadY}px`,
+                }}
+              >
+                <AutoFitText
+                  as="h2"
+                  minFontSize={batchPosterMetrics.routeTitleMinPx}
+                  maxFontSize={batchPosterMetrics.routeTitleMaxPx}
+                  maxLines={2}
+                  lineHeight={1.22}
+                  fitKey={`broute-${renderingRoute.route.id}-${renderingRoute.lineCode}-${renderingRoute.route.origin}-${renderingRoute.route.destination}-${includeIda}-${includeVolta}`}
+                  className="w-full font-black uppercase italic tracking-tight text-slate-900 flex items-center justify-center flex-wrap gap-x-2 gap-y-1"
+                >
+                  {includeIda && includeVolta ? (
+                    <>
+                      {renderingRoute.lineCode && (
+                        <span
+                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                          style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                        >
+                          {renderingRoute.lineCode}
+                        </span>
+                      )}
+                      <span>{renderingRoute.route.origin}</span>
+                      <span className="text-slate-400 not-italic font-sans" style={{ fontSize: '0.8em' }}>x</span>
+                      <span>{renderingRoute.route.destination}</span>
+                    </>
+                  ) : includeIda ? (
+                    <>
+                      {renderingRoute.lineCode && (
+                        <span
+                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                          style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                        >
+                          {renderingRoute.lineCode}
+                        </span>
+                      )}
+                      <span>{renderingRoute.route.origin}</span>
+                      <span className="text-amber-500 font-sans font-bold not-italic">➔</span>
+                      <span>{renderingRoute.route.destination}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{renderingRoute.route.destination}</span>
+                      <span className="text-amber-500 font-sans font-bold not-italic">➔</span>
+                      {renderingRoute.lineCode && (
+                        <span
+                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                          style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                        >
+                          {renderingRoute.lineCode}
+                        </span>
+                      )}
+                      <span>{renderingRoute.route.origin}</span>
+                    </>
                   )}
-                  <span>{renderingRoute.route.origin}</span>
-                  <span className="text-slate-400 not-italic font-sans text-xl">x</span>
-                  <span>{renderingRoute.route.destination}</span>
-                </h2>
+                </AutoFitText>
 
                 {simultaneousDepartures && (
-                  <div className="mt-3 inline-block mx-auto py-1.5 px-6 bg-amber-300 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-widest rounded-lg border-2 border-slate-900 shadow-sm">
+                  <div className="mt-2.5 inline-block mx-auto py-1 px-5 bg-amber-300 text-slate-950 font-black text-xs uppercase tracking-widest rounded-lg border-2 border-slate-900 shadow-sm">
                     ★ Saídas Simultâneas ★
                   </div>
                 )}
               </div>
 
               {/* 3. SEÇÕES DE HORÁRIOS */}
-              <div className="p-4 sm:p-5 space-y-3.5 flex-1 flex flex-col justify-start">
+              <div
+                className="flex-1 flex flex-col justify-start"
+                style={{
+                  padding: `${batchPosterMetrics.posterSectionPad}px`,
+                  gap: `${batchPosterMetrics.posterSectionGap}px`,
+                }}
+              >
                 {[
                   { key: 'weekdays' as const, label: 'Segunda a Sexta-feira' },
                   { key: 'saturday' as const, label: 'Sábados' },
                   { key: 'sunday' as const, label: 'Domingos e Feriados' }
                 ].map(day => {
                   const dayTimes = renderingRoute.schedule[day.key];
-                  const hasTimes = dayTimes.ida.length > 0 || dayTimes.volta.length > 0;
 
                   const renderTimeList = (list: string[], dir: 'ida' | 'volta') => {
                     if (list.length === 0) {
-                      return <span className="text-xs text-white/50 italic py-1 block text-center">Nenhum horário cadastrado</span>;
+                      return (
+                        <span
+                          className="font-bold uppercase tracking-wider text-white/60 italic py-1 block text-center"
+                          style={{ fontSize: `${Math.max(10, Math.min(12, batchPosterMetrics.timeFontPx - 2))}px` }}
+                        >
+                          Nenhum horário cadastrado
+                        </span>
+                      );
                     }
                     return (
-                      <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2 py-1">
+                      <div
+                        className="flex flex-wrap items-center justify-center py-0.5"
+                        style={{
+                          columnGap: `${batchPosterMetrics.timeGapXPx}px`,
+                          rowGap: `${batchPosterMetrics.timeGapYPx}px`,
+                        }}
+                      >
                         {list.map((time, idx) => {
                           const leg = renderingRoute.legends.find(l => {
                             if (l.day !== day.key) return false;
@@ -783,16 +903,27 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
                           return (
                             <React.Fragment key={`${time}-${idx}`}>
-                              <span className={`inline-flex items-baseline font-black text-sm sm:text-base font-mono tracking-wider ${leg ? 'text-yellow-200' : 'text-white'}`}>
+                              <span
+                                className={`inline-flex items-baseline font-black font-mono tracking-wider ${leg ? 'text-yellow-200' : 'text-white'}`}
+                                style={{ fontSize: `${batchPosterMetrics.timeFontPx}px`, lineHeight: 1.2 }}
+                              >
                                 <span>{time}</span>
                                 {leg && (
-                                  <sup className="text-yellow-400 font-black ml-0.5 text-xs font-sans tracking-normal select-none drop-shadow-sm">
+                                  <sup
+                                    className="text-yellow-400 font-black ml-0.5 font-sans tracking-normal select-none drop-shadow-sm"
+                                    style={{ fontSize: `${batchPosterMetrics.timeSupPx}px` }}
+                                  >
                                     {leg.symbol}
                                   </sup>
                                 )}
                               </span>
                               {idx < list.length - 1 && (
-                                <span className="text-blue-300/40 select-none font-sans text-xs">•</span>
+                                <span
+                                  className="text-blue-300/40 select-none font-sans"
+                                  style={{ fontSize: `${batchPosterMetrics.timeBulletPx}px` }}
+                                >
+                                  •
+                                </span>
                               )}
                             </React.Fragment>
                           );
@@ -803,8 +934,19 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
                   return (
                     <div key={day.key} className="rounded-xl overflow-hidden border-2 border-[#0b5c8f] shadow-md bg-[#0b5c8f]">
-                      <div className="bg-[#08456c] py-2 px-4 text-white flex items-center justify-between border-b-2 border-blue-900">
-                        <h3 className="font-black text-sm sm:text-base uppercase tracking-widest">{day.label}</h3>
+                      <div
+                        className="bg-[#08456c] px-4 text-white flex items-center justify-between border-b-2 border-blue-900"
+                        style={{
+                          paddingTop: `${batchPosterMetrics.dayHeaderPadY}px`,
+                          paddingBottom: `${batchPosterMetrics.dayHeaderPadY}px`,
+                        }}
+                      >
+                        <h3
+                          className="font-black uppercase tracking-widest"
+                          style={{ fontSize: `${batchPosterMetrics.dayHeaderPx}px`, lineHeight: 1.2 }}
+                        >
+                          {day.label}
+                        </h3>
                         {simultaneousDepartures && (
                           <span className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
                             Saídas Simultâneas
@@ -815,53 +957,121 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       {simultaneousDepartures ? (
                         <div className="flex flex-col bg-[#0b5c8f]">
                           <div className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center gap-2">
-                            <span className="px-2.5 py-0.5 bg-yellow-400 text-slate-950 font-black text-xs uppercase rounded font-mono shadow-sm">
+                            <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black text-[11px] uppercase rounded font-mono shadow-sm">
                               SIMULTÂNEAS
                             </span>
-                            <span className="font-black text-sm sm:text-base uppercase tracking-wider text-white">
+                            <span
+                              className="font-black uppercase tracking-wider text-white"
+                              style={{ fontSize: `${batchPosterMetrics.columnHeaderMaxPx}px` }}
+                            >
                               Saídas Simultâneas
                             </span>
                           </div>
-                          <div className="p-4 flex-1 flex flex-col justify-center">
+                          <div
+                            className="flex-1 flex flex-col justify-center"
+                            style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
+                          >
                             {renderTimeList(dayTimes.ida, 'ida')}
                           </div>
                         </div>
-                      ) : (
+                      ) : includeIda && includeVolta ? (
                         <div className="grid grid-cols-2 divide-x-2 divide-[#08456c]">
                           {/* Coluna 1: Saída Origem */}
-                          <div className="flex flex-col bg-[#0b5c8f]">
-                            <div className="bg-[#073959] py-2 px-2.5 text-center border-b-2 border-[#08456c] flex items-center justify-center min-h-[38px]">
-                              <span 
-                                className="font-black uppercase tracking-wide text-white leading-tight break-words text-center"
-                                style={{
-                                  fontSize: (renderingRoute.route.origin || '').length > 25 ? '10px' : (renderingRoute.route.origin || '').length > 18 ? '11px' : '12px'
-                                }}
+                          <div className="flex flex-col bg-[#0b5c8f] min-w-0">
+                            <div
+                              className="bg-[#073959] py-2 px-2.5 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
+                              style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
+                            >
+                              <AutoFitText
+                                as="span"
+                                minFontSize={batchPosterMetrics.columnHeaderMinPx}
+                                maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
+                                maxLines={2}
+                                lineHeight={1.15}
+                                fitKey={`bcol-ida-${renderingRoute.route.id}-${renderingRoute.route.origin}`}
+                                className="w-full font-black uppercase tracking-wide text-white text-center block"
                                 title={`Saída: ${renderingRoute.route.origin}`}
                               >
                                 Saída: {renderingRoute.route.origin}
-                              </span>
+                              </AutoFitText>
                             </div>
-                            <div className="p-3.5 flex-1 flex flex-col justify-center">
+                            <div
+                              className="flex-1 flex flex-col justify-center"
+                              style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
+                            >
                               {renderTimeList(dayTimes.ida, 'ida')}
                             </div>
                           </div>
 
                           {/* Coluna 2: Saída Destino */}
-                          <div className="flex flex-col bg-[#0b5c8f]">
-                            <div className="bg-[#073959] py-2 px-2.5 text-center border-b-2 border-[#08456c] flex items-center justify-center min-h-[38px]">
-                              <span 
-                                className="font-black uppercase tracking-wide text-white leading-tight break-words text-center"
-                                style={{
-                                  fontSize: (renderingRoute.route.destination || '').length > 25 ? '10px' : (renderingRoute.route.destination || '').length > 18 ? '11px' : '12px'
-                                }}
+                          <div className="flex flex-col bg-[#0b5c8f] min-w-0">
+                            <div
+                              className="bg-[#073959] py-2 px-2.5 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
+                              style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
+                            >
+                              <AutoFitText
+                                as="span"
+                                minFontSize={batchPosterMetrics.columnHeaderMinPx}
+                                maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
+                                maxLines={2}
+                                lineHeight={1.15}
+                                fitKey={`bcol-volta-${renderingRoute.route.id}-${renderingRoute.route.destination}`}
+                                className="w-full font-black uppercase tracking-wide text-white text-center block"
                                 title={`Saída: ${renderingRoute.route.destination}`}
                               >
                                 Saída: {renderingRoute.route.destination}
-                              </span>
+                              </AutoFitText>
                             </div>
-                            <div className="p-3.5 flex-1 flex flex-col justify-center">
+                            <div
+                              className="flex-1 flex flex-col justify-center"
+                              style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
+                            >
                               {renderTimeList(dayTimes.volta, 'volta')}
                             </div>
+                          </div>
+                        </div>
+                      ) : includeIda ? (
+                        <div className="flex flex-col bg-[#0b5c8f] min-w-0">
+                          <div
+                            className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
+                            style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
+                          >
+                            <AutoFitText
+                              as="span"
+                              minFontSize={batchPosterMetrics.columnHeaderMinPx}
+                              maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
+                              maxLines={2}
+                              lineHeight={1.15}
+                              fitKey={`bcol-only-ida-${renderingRoute.route.id}-${renderingRoute.route.origin}`}
+                              className="w-full font-black uppercase tracking-wide text-white text-center block"
+                            >
+                              Ponto de Origem: Saídas de {renderingRoute.route.origin}
+                            </AutoFitText>
+                          </div>
+                          <div style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}>
+                            {renderTimeList(dayTimes.ida, 'ida')}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col bg-[#0b5c8f] min-w-0">
+                          <div
+                            className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
+                            style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
+                          >
+                            <AutoFitText
+                              as="span"
+                              minFontSize={batchPosterMetrics.columnHeaderMinPx}
+                              maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
+                              maxLines={2}
+                              lineHeight={1.15}
+                              fitKey={`bcol-only-volta-${renderingRoute.route.id}-${renderingRoute.route.destination}`}
+                              className="w-full font-black uppercase tracking-wide text-white text-center block"
+                            >
+                              Ponto de Destino: Saídas de {renderingRoute.route.destination}
+                            </AutoFitText>
+                          </div>
+                          <div style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}>
+                            {renderTimeList(dayTimes.volta, 'volta')}
                           </div>
                         </div>
                       )}
@@ -872,24 +1082,55 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
               {/* 3.5 LEGENDAS (SE EXISTIREM) */}
               {renderingRoute.legends.length > 0 && (
-                <div className="bg-slate-100 border-t-4 border-slate-300 px-5 py-3 text-slate-900 shadow-inner">
-                  <div className="flex items-center gap-2 mb-2 pb-1.5 border-b border-slate-200">
-                    <span className="px-2.5 py-0.5 bg-[#08456c] text-yellow-300 font-black text-[11px] uppercase rounded font-mono shadow-xs">
+                <div
+                  className="bg-slate-100 border-t-4 border-slate-300 px-5 text-slate-900 shadow-inner"
+                  style={{
+                    paddingTop: `${batchPosterMetrics.legendPadY}px`,
+                    paddingBottom: `${batchPosterMetrics.legendPadY}px`,
+                  }}
+                >
+                  <div className="flex items-center gap-2 mb-2 pb-1.5 border-b border-slate-200 min-w-0">
+                    <span className="px-2.5 py-0.5 bg-[#08456c] text-yellow-300 font-black text-[11px] uppercase rounded font-mono shadow-xs shrink-0">
                       LEGENDA
                     </span>
-                    <h4 className="font-black text-xs sm:text-sm uppercase tracking-wider text-slate-800">
+                    <h4
+                      className="font-black uppercase tracking-wider text-slate-800 truncate"
+                      style={{ fontSize: `${batchPosterMetrics.legendTitlePx}px` }}
+                    >
                       Observações de Itinerário / Outras Direções
                     </h4>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                  <div
+                    className="grid gap-x-4 gap-y-2"
+                    style={{
+                      gridTemplateColumns: `repeat(${batchPosterMetrics.legendCols}, minmax(0, 1fr))`,
+                    }}
+                  >
                     {renderingRoute.legends.map((item) => (
-                      <div key={item.id} className="flex items-start gap-2.5 p-2 bg-white rounded-xl border border-slate-200 shadow-xs">
-                        <span className="font-mono font-black text-slate-950 bg-yellow-400 px-2.5 py-0.5 rounded text-xs shrink-0 shadow-xs border border-yellow-500">
+                      <div
+                        key={item.id}
+                        className="flex items-start gap-2 bg-white rounded-xl border border-slate-200 shadow-xs min-w-0"
+                        style={{ padding: `${batchPosterMetrics.legendItemPad}px` }}
+                      >
+                        <span
+                          className="font-mono font-black text-slate-950 bg-yellow-400 px-2 py-0.5 rounded shrink-0 shadow-xs border border-yellow-500"
+                          style={{ fontSize: `${batchPosterMetrics.legendSymbolPx}px` }}
+                        >
                           {item.symbol}
                         </span>
-                        <span className="font-black text-slate-900 text-xs uppercase leading-snug">
-                          {item.text}
-                        </span>
+                        <div className="min-w-0 flex-1">
+                          <AutoFitText
+                            as="span"
+                            minFontSize={9}
+                            maxFontSize={batchPosterMetrics.legendTextPx}
+                            maxLines={3}
+                            lineHeight={1.25}
+                            fitKey={`bleg-${renderingRoute.route.id}-${item.id}-${item.text}`}
+                            className="w-full font-black text-slate-900 uppercase block"
+                          >
+                            {item.text}
+                          </AutoFitText>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -897,43 +1138,82 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               )}
 
               {/* 4. TARIFA */}
-              <div className="bg-[#ff6a00] py-3 px-6 text-white text-center border-t-4 border-orange-700 shadow-md">
-                <p className="text-xl sm:text-2xl font-black uppercase tracking-wider text-white drop-shadow-sm">
+              <div
+                className="bg-[#ff6a00] px-6 text-white text-center border-t-4 border-orange-700 shadow-md"
+                style={{
+                  paddingTop: `${batchPosterMetrics.tariffPadY}px`,
+                  paddingBottom: `${batchPosterMetrics.tariffPadY}px`,
+                }}
+              >
+                <AutoFitText
+                  as="p"
+                  minFontSize={batchPosterMetrics.tariffMinPx}
+                  maxFontSize={batchPosterMetrics.tariffMaxPx}
+                  maxLines={1}
+                  lineHeight={1.15}
+                  fitKey={`btariff-${renderingRoute.route.id}-${renderingRoute.tariff}`}
+                  className="w-full font-black uppercase tracking-wider text-white drop-shadow-sm"
+                >
                   Tarifa: R$ {renderingRoute.tariff}
-                </p>
+                </AutoFitText>
               </div>
 
               {/* 5. RODAPÉ DE ATENDIMENTO */}
-              <div className="bg-[#08456c] text-white py-3.5 px-6 border-t-4 border-slate-900">
-                <div className="flex flex-col items-center justify-center text-center space-y-1.5">
-                  <h4 className="text-xs sm:text-sm font-black uppercase tracking-[0.25em] text-yellow-300">
+              <div
+                className="bg-[#08456c] text-white px-6 border-t-4 border-slate-900"
+                style={{
+                  paddingTop: `${batchPosterMetrics.sacPadY}px`,
+                  paddingBottom: `${batchPosterMetrics.sacPadY}px`,
+                }}
+              >
+                <div className="flex flex-col items-center justify-center text-center space-y-1.5 min-w-0">
+                  <h4
+                    className="font-black uppercase tracking-[0.25em] text-yellow-300"
+                    style={{ fontSize: `${batchPosterMetrics.sacTitlePx}px` }}
+                  >
                     SERVIÇO DE ATENDIMENTO AO CLIENTE
                   </h4>
-                  <div className="text-xs sm:text-sm font-bold text-slate-100 flex flex-wrap items-center justify-center gap-6 sm:gap-10">
-                    <span className="flex items-center gap-2">
-                      <Phone size={14} className="text-yellow-400 shrink-0" />
-                      <span>{renderingRoute.contactPhone || 'Telefone não informado'}</span>
+                  <AutoFitText
+                    as="div"
+                    minFontSize={batchPosterMetrics.sacContactMinPx}
+                    maxFontSize={batchPosterMetrics.sacContactMaxPx}
+                    maxLines={2}
+                    lineHeight={1.25}
+                    fitKey={`bsac-${renderingRoute.route.id}-${renderingRoute.contactPhone}-${renderingRoute.contactEmail}`}
+                    className="w-full font-bold text-slate-100 flex flex-wrap items-center justify-center gap-x-8 gap-y-1"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Phone size={13} className="text-yellow-400 shrink-0" />
+                      <span className="tracking-wide break-all">{renderingRoute.contactPhone || 'Telefone não informado'}</span>
                     </span>
-                    <span className="flex items-center gap-2">
-                      <Mail size={14} className="text-yellow-400 shrink-0" />
-                      <span>{renderingRoute.contactEmail || 'E-mail não informado'}</span>
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Mail size={13} className="text-yellow-400 shrink-0" />
+                      <span className="tracking-wide break-all">{renderingRoute.contactEmail || 'E-mail não informado'}</span>
                     </span>
-                  </div>
+                  </AutoFitText>
                 </div>
               </div>
             </div>
 
             {/* DATA DE ATUALIZAÇÃO: Tarja Vertical */}
-            <div className="w-12 sm:w-14 bg-[#08456c] text-white border-l-4 border-slate-900 flex flex-col items-center justify-center py-6 px-1 select-none shrink-0">
-              <div 
-                className="font-black text-xs sm:text-sm uppercase tracking-[0.3em] whitespace-nowrap text-yellow-300"
+            <div className="w-14 bg-[#08456c] text-white border-l-4 border-slate-900 flex flex-col items-center justify-center py-6 px-1 select-none shrink-0 overflow-hidden">
+              <AutoFitText
+                as="div"
+                axis="vertical"
+                minFontSize={batchPosterMetrics.dateStripMinPx}
+                maxFontSize={batchPosterMetrics.dateStripMaxPx}
+                maxLines={0}
+                lineHeight={1.1}
+                fitKey={`bdate-${renderingRoute.route.id}-${effectiveDate}`}
+                className="font-black uppercase whitespace-nowrap text-yellow-300 max-h-full"
                 style={{
                   writingMode: 'vertical-rl',
-                  transform: 'rotate(180deg)'
+                  transform: 'rotate(180deg)',
+                  letterSpacing: batchPosterMetrics.dateStripLetterSpacing,
                 }}
               >
                 ATUALIZADO EM {effectiveDate}
-              </div>
+              </AutoFitText>
             </div>
           </div>
         )}

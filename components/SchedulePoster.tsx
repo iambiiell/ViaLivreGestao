@@ -2,6 +2,7 @@
 import React, { useMemo } from 'react';
 import { Trip, BusRoute } from '../types';
 import { Landmark, Printer } from 'lucide-react';
+import { AutoFitText } from './AutoFitText';
 
 interface SchedulePosterProps {
   route: BusRoute;
@@ -46,6 +47,20 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({ route, trips }) => {
     return days;
   }, [trips]);
 
+  const maxColumnCount = useMemo(() => {
+    return Math.max(
+      groupedTrips.weekdays.ida.length,
+      groupedTrips.weekdays.volta.length,
+      groupedTrips.saturday.ida.length,
+      groupedTrips.saturday.volta.length,
+      groupedTrips.sunday.ida.length,
+      groupedTrips.sunday.volta.length,
+      0
+    );
+  }, [groupedTrips]);
+
+  const timeSizePx = maxColumnCount > 24 ? 12 : maxColumnCount > 16 ? 14 : maxColumnCount > 10 ? 16 : 19;
+
   const handlePrint = () => {
     window.print();
   };
@@ -64,17 +79,34 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({ route, trips }) => {
           <div className="w-16 h-16 sm:w-24 sm:h-24 bg-slate-100 rounded-full flex items-center justify-center border-4 border-slate-900 shrink-0">
              <Landmark size={36} className="text-slate-900 sm:w-12 sm:h-12" />
           </div>
-          <div className="min-w-0">
-            <h1 className="text-2xl sm:text-4xl font-black text-slate-900 tracking-tighter leading-none break-words">HORÁRIOS DE ÔNIBUS</h1>
+          <div className="min-w-0 flex-1 w-full">
+            <AutoFitText
+              as="h1"
+              minFontSize={18}
+              maxFontSize={32}
+              maxLines={1}
+              lineHeight={1.05}
+              className="w-full font-black text-slate-900 tracking-tighter"
+            >
+              HORÁRIOS DE ÔNIBUS
+            </AutoFitText>
             <p className="text-xs sm:text-sm font-bold text-slate-500 uppercase tracking-[0.2em] sm:tracking-[0.3em] mt-2">Transporte Coletivo Municipal</p>
           </div>
         </div>
 
         {/* Route Info */}
         <div className="bg-slate-100 py-3 px-4 sm:py-4 sm:px-8 my-4 sm:my-6 flex justify-center items-center text-center max-w-full">
-          <h2 className="text-base sm:text-2xl font-black text-slate-900 uppercase italic break-words">
+          <AutoFitText
+            as="h2"
+            minFontSize={12}
+            maxFontSize={22}
+            maxLines={2}
+            lineHeight={1.2}
+            fitKey={`${route.prefixo_linha}-${route.origin}-${route.destination}`}
+            className="w-full font-black text-slate-900 uppercase italic"
+          >
             {route.prefixo_linha} - {route.origin} / {route.destination}
-          </h2>
+          </AutoFitText>
         </div>
 
         {/* Schedule Grid */}
@@ -82,42 +114,72 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({ route, trips }) => {
           <div className="min-w-[620px] print:min-w-0 grid grid-cols-3 gap-0 border-4 border-slate-900 flex-1">
             {/* Column headers */}
             <div className="border-r-4 border-slate-900 bg-slate-900 text-white p-3 sm:p-4 text-center">
-              <h3 className="text-sm sm:text-lg font-black uppercase tracking-widest">DIAS ÚTEIS</h3>
+              <h3 className="text-sm sm:text-base font-black uppercase tracking-widest">DIAS ÚTEIS</h3>
             </div>
             <div className="border-r-4 border-slate-900 bg-slate-900 text-white p-3 sm:p-4 text-center">
-              <h3 className="text-sm sm:text-lg font-black uppercase tracking-widest">SÁBADOS</h3>
+              <h3 className="text-sm sm:text-base font-black uppercase tracking-widest">SÁBADOS</h3>
             </div>
             <div className="bg-slate-900 text-white p-3 sm:p-4 text-center">
-              <h3 className="text-sm sm:text-lg font-black uppercase tracking-widest">DOMINGOS / FERIADOS</h3>
+              <h3 className="text-sm sm:text-base font-black uppercase tracking-widest">DOMINGOS / FERIADOS</h3>
             </div>
 
             {/* Sub-headers: IDA / VOLTA */}
             <div className="contents">
                 {[groupedTrips.weekdays, groupedTrips.saturday, groupedTrips.sunday].map((dayData, idx) => (
                   <div key={idx} className={`grid grid-cols-2 ${idx < 2 ? 'border-r-4' : ''} border-slate-900 h-full`}>
-                     <div 
-                       className="border-r-2 border-slate-400 bg-slate-50 text-center py-2 px-1 font-black uppercase tracking-tight text-slate-800 leading-tight break-words flex items-center justify-center min-h-[30px]"
-                       style={{ fontSize: (route.origin || '').length > 16 ? '8px' : '9px' }}
+                     <div
+                       className="border-r-2 border-slate-400 bg-slate-50 text-center py-2 px-1 flex items-center justify-center min-h-[32px] min-w-0"
                        title={`Saída: ${route.origin}`}
                      >
-                       Saída: {route.origin}
+                       <AutoFitText
+                         as="span"
+                         minFontSize={7.5}
+                         maxFontSize={10.5}
+                         maxLines={2}
+                         lineHeight={1.15}
+                         fitKey={`sp-ida-${route.origin}`}
+                         className="w-full font-black uppercase tracking-tight text-slate-800 block text-center"
+                       >
+                         Saída: {route.origin}
+                       </AutoFitText>
                      </div>
-                     <div 
-                       className="bg-slate-50 text-center py-2 px-1 font-black uppercase tracking-tight text-slate-800 leading-tight break-words flex items-center justify-center min-h-[30px]"
-                       style={{ fontSize: (route.destination || '').length > 16 ? '8px' : '9px' }}
+                     <div
+                       className="bg-slate-50 text-center py-2 px-1 flex items-center justify-center min-h-[32px] min-w-0"
                        title={`Saída: ${route.destination}`}
                      >
-                       Saída: {route.destination}
+                       <AutoFitText
+                         as="span"
+                         minFontSize={7.5}
+                         maxFontSize={10.5}
+                         maxLines={2}
+                         lineHeight={1.15}
+                         fitKey={`sp-volta-${route.destination}`}
+                         className="w-full font-black uppercase tracking-tight text-slate-800 block text-center"
+                       >
+                         Saída: {route.destination}
+                       </AutoFitText>
                      </div>
                      
-                     <div className="p-3 sm:p-4 border-r-2 border-slate-400 space-y-2">
+                     <div className="p-2.5 sm:p-3.5 border-r-2 border-slate-400 space-y-1.5">
                         {dayData.ida.map(time => (
-                          <div key={time} className="text-base sm:text-xl font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1">{time}</div>
+                          <div
+                            key={time}
+                            className="font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1"
+                            style={{ fontSize: `${timeSizePx}px` }}
+                          >
+                            {time}
+                          </div>
                         ))}
                      </div>
-                     <div className="p-3 sm:p-4 space-y-2">
+                     <div className="p-2.5 sm:p-3.5 space-y-1.5">
                         {dayData.volta.map(time => (
-                          <div key={time} className="text-base sm:text-xl font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1">{time}</div>
+                          <div
+                            key={time}
+                            className="font-black text-slate-800 text-center font-mono leading-none border-b border-slate-100 pb-1"
+                            style={{ fontSize: `${timeSizePx}px` }}
+                          >
+                            {time}
+                          </div>
                         ))}
                      </div>
                   </div>
