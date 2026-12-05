@@ -1051,6 +1051,52 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     }));
   };
 
+  const [pendingClearKey, setPendingClearKey] = useState<string | null>(null);
+
+  const handleClearDayTimesInModal = (
+    day: 'weekdays' | 'saturday' | 'sunday',
+    direction?: 'ida' | 'volta'
+  ) => {
+    const confirmKey = `${day}_${direction || 'all'}`;
+    if (pendingClearKey !== confirmKey) {
+      setPendingClearKey(confirmKey);
+      window.setTimeout(() => {
+        setPendingClearKey(prev => (prev === confirmKey ? null : prev));
+      }, 3500);
+      return;
+    }
+
+    setPendingClearKey(null);
+    const clearAllDirs = simultaneousDepartures || !direction;
+
+    commitTimeLegends(prev =>
+      prev.filter(l => {
+        if (l.day !== day) return true;
+        if (clearAllDirs) return false;
+        return !matchesLegendDirection(l.direction, direction!, false);
+      })
+    );
+
+    if (clearAllDirs) {
+      setTimes(prev => ({
+        ...prev,
+        [day]: { ida: [], volta: [] }
+      }));
+      const dayLabel = day === 'weekdays' ? 'Segunda a Sexta' : day === 'saturday' ? 'Sábado' : 'Domingo';
+      addToast?.(`Todos os horários de ${dayLabel} foram removidos da visualização!`, 'warning');
+    } else {
+      setTimes(prev => ({
+        ...prev,
+        [day]: {
+          ...prev[day],
+          [direction!]: []
+        }
+      }));
+      const dayLabel = day === 'weekdays' ? 'Segunda a Sexta' : day === 'saturday' ? 'Sábado' : 'Domingo';
+      addToast?.(`Horários de ${direction!.toUpperCase()} em ${dayLabel} removidos!`, 'warning');
+    }
+  };
+
   const handleCopyTimes = (day: 'weekdays' | 'saturday' | 'sunday', from: 'ida' | 'volta', to: 'ida' | 'volta') => {
     setTimes(prev => ({
       ...prev,
@@ -1613,10 +1659,32 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       <ArrowLeftRight size={12} />
                       <span>Equalizar Ida/Volta</span>
                     </button>
+                    {(times[activeDrawerTab].ida.length > 0 || times[activeDrawerTab].volta.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => handleClearDayTimesInModal(activeDrawerTab)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase flex items-center gap-1.5 transition-all border ${
+                          pendingClearKey === `${activeDrawerTab}_all`
+                            ? 'bg-red-600 text-white border-red-700 shadow-sm'
+                            : 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-800 hover:bg-red-600 hover:text-white'
+                        }`}
+                        title="Apagar todos os horários cadastrados neste dia"
+                      >
+                        <Trash2 size={12} />
+                        <span>
+                          {pendingClearKey === `${activeDrawerTab}_all`
+                            ? 'Confirmar Apagar Dia'
+                            : 'Apagar Todos do Dia'}
+                        </span>
+                      </button>
+                    )}
                     {onAdjustSchedule && (
                       <button
                         type="button"
-                        onClick={() => onAdjustSchedule(route)}
+                        onClick={() => {
+                          flushLegendsBeforeClose();
+                          onAdjustSchedule(route);
+                        }}
                         className="px-2.5 py-1.5 bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-black rounded-lg text-[10px] uppercase flex items-center gap-1.5 shadow-xs"
                         title="Ir para o cadastro deste itinerário na aba Grade Horária"
                       >

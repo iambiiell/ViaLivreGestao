@@ -1281,6 +1281,54 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     setFormData({ ...formData, schedule: newSchedule });
   };
 
+  const handleClearDayTimes = async (dayType: 'weekdays' | 'saturday' | 'sunday') => {
+    const currentSchedule = formData.schedule?.[dayType] || [];
+    const scopeVal = selectedScope || '';
+    const matchingItems = currentSchedule.filter(t => (t.section_name || '') === scopeVal);
+    if (matchingItems.length === 0) return;
+
+    const dayLabel =
+      dayType === 'weekdays' ? 'Dias Úteis' : dayType === 'saturday' ? 'Sábados' : 'Domingos';
+    const scopeText = scopeVal ? ` na seção "${scopeVal}"` : '';
+    const uniqueCount = formData.simultaneous_departures
+      ? new Set(matchingItems.map(i => i.time)).size
+      : matchingItems.length;
+
+    const ok = await confirm({
+      title: `Apagar horários de ${dayLabel}`,
+      message: `Tem certeza que deseja apagar todos os ${uniqueCount} horário(s) cadastrado(s) em ${dayLabel}${scopeText}?`,
+      confirmText: 'Apagar Todos',
+      type: 'danger'
+    });
+    if (!ok) return;
+
+    const remainingDayItems = currentSchedule.filter(t => (t.section_name || '') !== scopeVal);
+    const nextSchedule = {
+      weekdays: [...(formData.schedule?.weekdays || [])],
+      saturday: [...(formData.schedule?.saturday || [])],
+      sunday: [...(formData.schedule?.sunday || [])],
+      [dayType]: remainingDayItems
+    };
+
+    const updatedLegends = buildLegendEntriesFromSchedule(nextSchedule, routeLegends);
+
+    if (formData.id) {
+      try {
+        localStorage.setItem(`consimp_route_legends_${formData.id}`, JSON.stringify(updatedLegends));
+      } catch {
+        // ignore
+      }
+    }
+
+    setFormData(prev => ({
+      ...prev,
+      schedule: nextSchedule,
+      route_legends: updatedLegends
+    }));
+
+    addToast(`Todos os horários de ${dayLabel}${scopeText} foram removidos.`, 'warning');
+  };
+
   const handleCurrencyChange = (value: string, field: keyof BusRoute) => {
     const numericValue = value.replace(/\D/g, '');
     const floatValue = (parseFloat(numericValue) || 0) / 100;
@@ -2660,6 +2708,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         >
                                             <FileSpreadsheet size={16}/>
                                         </button>
+                                        {rawDayItems.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleClearDayTimes(dayId as 'weekdays' | 'saturday' | 'sunday')}
+                                            className="px-3 py-3 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white dark:bg-red-950/40 dark:hover:bg-red-600 dark:text-red-400 dark:hover:text-white border border-red-200 dark:border-red-800/70 rounded-xl shadow-sm transition-all shrink-0 flex items-center gap-1.5 text-[10px] font-black uppercase cursor-pointer"
+                                            title={`Apagar todos os horários de ${dayId === 'weekdays' ? 'Dias Úteis' : dayId === 'saturday' ? 'Sábados' : 'Domingos'}`}
+                                          >
+                                            <Trash2 size={14} />
+                                            <span>Apagar Todos</span>
+                                          </button>
+                                        )}
                                     </div>
                                 </div>
 
