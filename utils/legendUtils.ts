@@ -12,24 +12,21 @@ export function createEmptyDirectionalDayTimes(): DirectionalDayTimes {
 }
 
 /**
- * Ordena legendas em ordem alfabética (pt-BR, case-insensitive).
- * Prioriza o texto/descrição da legenda (ex.: "Atendimento...", "Passa pelo Centro...", "Via..."),
- * usando o símbolo como critério de desempate ou quando não houver descrição.
+ * Ordena legendas em ordem alfabética pela abreviação ou símbolo (pt-BR, case-insensitive).
+ * Usa a descrição (texto) apenas como critério de desempate caso dois símbolos sejam equivalentes.
  */
 export function sortLegendsAlphabetically<T extends { symbol: string; text?: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => {
-    const aText = (a.text || '').trim();
-    const bText = (b.text || '').trim();
-    const aPrimary = aText || (a.symbol || '').trim();
-    const bPrimary = bText || (b.symbol || '').trim();
+    const aSym = (a.symbol || '').trim();
+    const bSym = (b.symbol || '').trim();
 
-    const textCmp = aPrimary.localeCompare(bPrimary, 'pt-BR', {
+    const symCmp = aSym.localeCompare(bSym, 'pt-BR', {
       sensitivity: 'base',
       numeric: true,
     });
-    if (textCmp !== 0) return textCmp;
+    if (symCmp !== 0) return symCmp;
 
-    return (a.symbol || '').trim().localeCompare((b.symbol || '').trim(), 'pt-BR', {
+    return (a.text || '').trim().localeCompare((b.text || '').trim(), 'pt-BR', {
       sensitivity: 'base',
       numeric: true,
     });
@@ -56,4 +53,21 @@ export function matchesLegendDirection(
   const normalized = String(entryDirection).trim().toLowerCase();
   if (normalized === 'both' || normalized === 'ambos') return true;
   return normalized === targetDirection;
+}
+
+export function legendMatchesQuery(
+  legend: { symbol?: string | null; text?: string | null },
+  query: string,
+  exactSymbol = ''
+): boolean {
+  const sym = (legend.symbol || '').trim().toLowerCase();
+  const txt = (legend.text || '').trim().toLowerCase();
+  const q = (query || '').trim().toLowerCase();
+  const exact = (exactSymbol || '').trim().toLowerCase();
+
+  if (exact && sym !== exact) return false;
+  if (q) {
+    return sym.includes(q) || txt.includes(q);
+  }
+  return true;
 }

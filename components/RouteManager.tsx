@@ -14,6 +14,7 @@ import {
   DirectionalDayTimes,
   createEmptyDirectionalDayTimes,
   getLegendTimesList,
+  legendMatchesQuery,
   matchesLegendDirection,
   sortLegendsAlphabetically,
 } from '../utils/legendUtils';
@@ -153,6 +154,16 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   }>>([]);
   const [exportModalLegends, setExportModalLegends] = useState<TimeLegendEntry[]>([]);
 
+  // Busca e filtro rápido para auditoria visual de legendas (.schedule-legend-manager)
+  const [legendSearchQuery, setLegendSearchQuery] = useState('');
+  const [selectedLegendSymbolFilter, setSelectedLegendSymbolFilter] = useState('');
+  const isLegendAuditActive =
+    legendSearchQuery.trim().length > 0 || selectedLegendSymbolFilter.trim().length > 0;
+  const clearLegendAudit = () => {
+    setLegendSearchQuery('');
+    setSelectedLegendSymbolFilter('');
+  };
+
   // Mapeamento direcional (Origem/Ida e Destino/Volta) de horários por símbolo a partir de formData.schedule
   const symbolTimesDirMap = useMemo(() => {
     const map: Record<string, DirectionalDayTimes> = {};
@@ -237,6 +248,113 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
     return sortLegendsAlphabetically(Array.from(map.values()));
   }, [formData.schedule, routeLegends]);
+
+  const filteredDistinctLegends = useMemo(() => {
+    if (!isLegendAuditActive) return distinctRouteLegends;
+    return distinctRouteLegends.filter(leg =>
+      legendMatchesQuery(leg, legendSearchQuery, selectedLegendSymbolFilter)
+    );
+  }, [distinctRouteLegends, isLegendAuditActive, legendSearchQuery, selectedLegendSymbolFilter]);
+
+  const matchesScheduleItemLegendAudit = useCallback(
+    (item: { legend_symbol?: string; legend_text?: string }) => {
+      if (!isLegendAuditActive) return true;
+      const itemSym = (item.legend_symbol || '').trim();
+      if (!itemSym) return false;
+      const symLower = itemSym.toLowerCase();
+      const resolvedText =
+        item.legend_text ||
+        distinctRouteLegends.find(l => l.symbol.trim().toLowerCase() === symLower)?.text ||
+        '';
+      return legendMatchesQuery(
+        { symbol: itemSym, text: resolvedText },
+        legendSearchQuery,
+        selectedLegendSymbolFilter
+      );
+    },
+    [isLegendAuditActive, distinctRouteLegends, legendSearchQuery, selectedLegendSymbolFilter]
+  );
+
+  const legendAuditStats = useMemo(() => {
+    let idaCount = 0;
+    let voltaCount = 0;
+    let visibleDirScopeCount = 0;
+    (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
+      (formData.schedule?.[day] || []).forEach(item => {
+        if (!matchesScheduleItemLegendAudit(item)) return;
+        if (item.direction === 'VOLTA') voltaCount += 1;
+        else idaCount += 1;
+        if (item.direction === selectedDirection && (item.section_name || '') === (selectedScope || '')) {
+          visibleDirScopeCount += 1;
+        }
+      });
+    });
+    return {
+      idaCount,
+      voltaCount,
+      totalAllDirs: idaCount + voltaCount,
+      visibleDirScopeCount,
+    };
+  }, [formData.schedule, matchesScheduleItemLegendAudit, selectedDirection, selectedScope]);
+
+  const getRouteLegendEntriesForAudit = useCallback(
+    (route: BusRoute): Array<{ symbol: string; text: string; timesCount: number }> => {
+      const map = new Map<string, { symbol: string; text: string; timesCount: number }>();
+      const sched =
+        formData.id === route.id && formData.schedule ? formData.schedule : route.schedule;
+
+      if (sched) {
+        (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
+          (sched[day] || []).forEach((item: any) => {
+            if (!item?.legend_symbol) return;
+            const sym = String(item.legend_symbol).trim();
+            const key = sym.toLowerCase();
+            if (!map.has(key)) {
+              map.set(key, {
+                symbol: sym,
+                text: String(item.legend_text || '').trim(),
+                timesCount: 0,
+              });
+            }
+            const entry = map.get(key)!;
+            entry.timesCount += 1;
+            if (item.legend_text && !entry.text) entry.text = String(item.legend_text).trim();
+          });
+        });
+      }
+
+      try {
+        const saved = localStorage.getItem(`consimp_route_legends_${route.id}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((l: any) => {
+              if (!l?.symbol) return;
+              const sym = String(l.symbol).trim();
+              const key = sym.toLowerCase();
+              const tList = getLegendTimesList(l);
+              if (!map.has(key)) {
+                map.set(key, {
+                  symbol: sym,
+                  text: String(l.text || '').trim(),
+                  timesCount: tList.length,
+                });
+              } else {
+                const existing = map.get(key)!;
+                if (l.text && !existing.text) existing.text = String(l.text).trim();
+                if (existing.timesCount === 0 && tList.length > 0) existing.timesCount = tList.length;
+              }
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      return sortLegendsAlphabetically(Array.from(map.values()));
+    },
+    [formData.id, formData.schedule]
+  );
 
   const handleOpenExportModal = async (route: BusRoute) => {
     setIsFetchingTimetable(true);
@@ -812,7 +930,18 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         }
       }
 
-      // 2. Busca por termo (linha, destino, origem ou empresa atuante)
+      // 2. Filtro de Auditoria por Legenda (.schedule-legend-manager)
+      if (isLegendAuditActive) {
+        const routeLegendsList = getRouteLegendEntriesForAudit(r);
+        const hasMatchingLegend = routeLegendsList.some(leg =>
+          legendMatchesQuery(leg, legendSearchQuery, selectedLegendSymbolFilter)
+        );
+        if (!hasMatchingLegend) {
+          return false;
+        }
+      }
+
+      // 3. Busca por termo (linha, destino, origem, empresa atuante ou legenda)
       if (search) {
         const matchesPrefix = (r.prefixo_linha || '').toLowerCase().includes(search);
         const matchesDest = (r.destination || '').toLowerCase().includes(search);
@@ -824,15 +953,27 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           (comp.name || '').toLowerCase().includes(search) || 
           (comp.nome_fantasia || '').toLowerCase().includes(search)
         );
+        const matchesRouteLegend = getRouteLegendEntriesForAudit(r).some(leg =>
+          legendMatchesQuery(leg, search)
+        );
 
-        if (!matchesPrefix && !matchesDest && !matchesOrigin && !matchesAutuante && !matchesComp) {
+        if (!matchesPrefix && !matchesDest && !matchesOrigin && !matchesAutuante && !matchesComp && !matchesRouteLegend) {
           return false;
         }
       }
 
       return true;
     }).sort((a, b) => (a.prefixo_linha || '').localeCompare(b.prefixo_linha || '', undefined, { numeric: true }));
-  }, [routes, searchTerm, selectedAutuanteFilter, companies]);
+  }, [
+    routes,
+    searchTerm,
+    selectedAutuanteFilter,
+    companies,
+    isLegendAuditActive,
+    legendSearchQuery,
+    selectedLegendSymbolFilter,
+    getRouteLegendEntriesForAudit,
+  ]);
 
   const allServiceClasses = useMemo(() => {
     const base = [
@@ -1451,7 +1592,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             </div>
 
             {/* Badges de Filtros Ativos */}
-            {(selectedAutuanteFilter || searchTerm) && (
+            {(selectedAutuanteFilter || searchTerm || isLegendAuditActive) && (
               <div className="flex flex-wrap items-center gap-2 mt-3 pt-2">
                 <span className="text-[10px] font-black uppercase text-slate-400">Filtrando:</span>
                 {selectedAutuanteFilter && (
@@ -1482,9 +1623,23 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                     </button>
                   </span>
                 )}
+                {isLegendAuditActive && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/40 rounded-full font-black text-[10px] uppercase">
+                    <Tag size={12} />
+                    Legenda: {selectedLegendSymbolFilter ? `[${selectedLegendSymbolFilter}]` : `"${legendSearchQuery}"`}
+                    <button
+                      type="button"
+                      onClick={clearLegendAudit}
+                      className="hover:text-red-500 ml-1"
+                      title="Limpar filtro de legenda"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); }}
+                  onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); clearLegendAudit(); }}
                   className="text-[10px] text-slate-400 hover:text-red-500 underline ml-2 cursor-pointer font-bold uppercase"
                 >
                   Limpar filtros
@@ -1650,14 +1805,16 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             Nenhum Itinerário Encontrado
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto uppercase font-bold">
-            {selectedAutuanteFilter 
-              ? `Não há itinerários cadastrados para a empresa atuante selecionada.` 
-              : `Nenhum itinerário corresponde aos termos pesquisados.`}
+            {isLegendAuditActive
+              ? 'Nenhuma rota encontrada com a legenda filtrada.'
+              : selectedAutuanteFilter 
+                ? `Não há itinerários cadastrados para a empresa atuante selecionada.` 
+                : `Nenhum itinerário corresponde aos termos pesquisados.`}
           </p>
-          {(selectedAutuanteFilter || searchTerm) && (
+          {(selectedAutuanteFilter || searchTerm || isLegendAuditActive) && (
             <button
               type="button"
-              onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); }}
+              onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); clearLegendAudit(); }}
               className="px-6 py-3 bg-yellow-400 text-slate-900 rounded-2xl font-black text-xs uppercase shadow-md hover:bg-yellow-300 transition-all cursor-pointer"
             >
               Limpar Filtros e Ver Todos ({routes.length})
@@ -1666,7 +1823,13 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredRoutes.map(route => (
+          {filteredRoutes.map(route => {
+            const matchingAuditLegends = isLegendAuditActive
+              ? getRouteLegendEntriesForAudit(route).filter(leg =>
+                  legendMatchesQuery(leg, legendSearchQuery, selectedLegendSymbolFilter)
+                )
+              : [];
+            return (
             <div key={route.id} className="bg-white dark:bg-zinc-900 p-6 rounded-[2.5rem] border-2 border-yellow-400 shadow-sm hover:shadow-xl transition-all h-full flex flex-col">
               <div className="flex items-center gap-3 mb-6">
                   <div className="h-12 min-w-fit px-4 bg-slate-900 text-yellow-400 rounded-2xl flex items-center justify-center font-black text-xl border-2 border-slate-800 shrink-0">{route.prefixo_linha}</div>
@@ -1689,6 +1852,20 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                       <p className="text-[9px] font-bold text-yellow-600 dark:text-yellow-400 mt-1 uppercase">
                         Plat: {route.origin_station_platform} ➔ {route.destination_station_platform}
                       </p>
+                    )}
+                    {isLegendAuditActive && matchingAuditLegends.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {matchingAuditLegends.map((leg, lIdx) => (
+                          <span
+                            key={`${route.id}-leg-${lIdx}`}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-[9px] font-bold text-slate-800 dark:text-amber-200"
+                          >
+                            <span className="font-mono font-black text-amber-700 dark:text-yellow-400">{leg.symbol}</span>
+                            <span className="truncate max-w-[130px]">{leg.text || 'Associada'}</span>
+                            <span className="text-[8px] text-slate-500 dark:text-zinc-400">({leg.timesCount})</span>
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
               </div>
@@ -1715,7 +1892,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                 <Download size={14} /> Exportar Grade (PNG)
               </button>
             </div>
-          ))}
+          );
+          })}
         </div>
       )}
 
@@ -2100,21 +2278,64 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             </div>
                         </div>
 
-                        {['weekdays', 'saturday', 'sunday'].map(dayId => (
+                        {isLegendAuditActive && (
+                          <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-400/15 border-2 border-amber-400 flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Tag size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                              <div className="min-w-0">
+                                <span className="text-xs font-black uppercase text-slate-900 dark:text-yellow-300 block">
+                                  Auditoria Visual Ativa: {selectedLegendSymbolFilter ? `[${selectedLegendSymbolFilter}]` : `"${legendSearchQuery}"`}
+                                </span>
+                                <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 block">
+                                  Exibindo apenas horários associados ({legendAuditStats.idaCount} Ida • {legendAuditStats.voltaCount} Volta) — horários e rotas sem essa legenda estão ocultos.
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {legendAuditStats.visibleDirScopeCount === 0 && legendAuditStats.totalAllDirs > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (selectedScope) setSelectedScope('');
+                                    if (selectedDirection === 'IDA' && legendAuditStats.voltaCount > 0) setSelectedDirection('VOLTA');
+                                    else if (selectedDirection === 'VOLTA' && legendAuditStats.idaCount > 0) setSelectedDirection('IDA');
+                                  }}
+                                  className="px-3 py-1.5 bg-slate-900 text-yellow-400 rounded-xl text-[10px] font-black uppercase hover:bg-black transition"
+                                >
+                                  Ver horários encontrados ({legendAuditStats.totalAllDirs})
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={clearLegendAudit}
+                                className="px-3 py-1.5 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl text-[10px] font-black uppercase flex items-center gap-1 shadow-xs"
+                              >
+                                <X size={12} />
+                                <span>Limpar Filtro</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {['weekdays', 'saturday', 'sunday'].map(dayId => {
+                          const baseDayItems = (formData.schedule?.[dayId as keyof typeof formData.schedule] || [])
+                            .filter(t => t.direction === selectedDirection && (t.section_name || '') === (selectedScope || ''));
+                          const visibleDayItems = isLegendAuditActive
+                            ? baseDayItems.filter(matchesScheduleItemLegendAudit)
+                            : baseDayItems;
+
+                          if (isLegendAuditActive && visibleDayItems.length === 0) {
+                            return null;
+                          }
+
+                          return (
                             <div key={dayId} className="bg-slate-50 dark:bg-zinc-900 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-8 border-2 border-slate-200 dark:border-zinc-800">
                                 <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4 mb-6">
                                     <div className="flex flex-wrap items-center gap-3">
                                         <h4 className="text-lg sm:text-xl font-black text-indigo-500 uppercase">{dayId === 'weekdays' ? 'Dias Úteis' : dayId === 'saturday' ? 'Sábados' : 'Domingos'}</h4>
-                                        {(() => {
-                                            const totalCount = ((formData.schedule?.[dayId as keyof typeof formData.schedule] as any[]) || [])
-                                                .filter(t => t.direction === selectedDirection && (t.section_name || '') === (selectedScope || ''))
-                                                .length;
-                                            return (
-                                                <span className="px-3 py-1 bg-yellow-400 text-slate-900 border-2 border-slate-950 dark:border-zinc-800 font-extrabold text-[10px] rounded-full uppercase shadow-sm">
-                                                    {totalCount} horário{totalCount !== 1 ? 's' : ''}
-                                                </span>
-                                            );
-                                        })()}
+                                        <span className="px-3 py-1 bg-yellow-400 text-slate-900 border-2 border-slate-950 dark:border-zinc-800 font-extrabold text-[10px] rounded-full uppercase shadow-sm">
+                                            {visibleDayItems.length} horário{visibleDayItems.length !== 1 ? 's' : ''}
+                                        </span>
                                     </div>
                                     <div className="flex flex-wrap items-end gap-2 w-full lg:w-auto">
                                         <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
@@ -2182,10 +2403,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 )}
 
                                 <div className="flex flex-wrap gap-3">
-                                    {(formData.schedule?.[dayId as keyof typeof formData.schedule] || [])
-                                      .filter(t => t.direction === selectedDirection && (t.section_name || '') === (selectedScope || ''))
-                                      .map((item, idx) => (
-                                        <div key={idx} className="px-4 py-3 bg-white dark:bg-zinc-800 rounded-2xl border-2 shadow-sm flex flex-col min-w-[140px] justify-between transition-all hover:border-yellow-400">
+                                    {visibleDayItems.map((item, idx) => (
+                                        <div key={idx} className={`px-4 py-3 bg-white dark:bg-zinc-800 rounded-2xl border-2 shadow-sm flex flex-col min-w-[140px] justify-between transition-all hover:border-yellow-400 ${isLegendAuditActive ? 'border-yellow-400 ring-2 ring-yellow-400/25' : ''}`}>
                                             <div className="flex items-center justify-between gap-2">
                                                 <div className="flex items-center gap-2">
                                                   <span className="text-xl font-black font-mono dark:text-zinc-100">{item.time}</span>
@@ -2284,16 +2503,46 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             </span>
                                         </div>
                                       ))}
-                                    {(formData.schedule?.[dayId as keyof typeof formData.schedule] || [])
-                                      .filter(t => t.direction === selectedDirection && (t.section_name || '') === (selectedScope || '')).length === 0 && (
+                                    {visibleDayItems.length === 0 && (
                                         <p className="text-[10px] font-black text-slate-400 uppercase italic py-2">Nenhum horário cadastrado para {selectedScope ? `seção "${selectedScope}"` : 'rota integral'} nesta direção.</p>
                                     )}
                                 </div>
                             </div>
-                        ))}
+                          );
+                        })}
+
+                        {isLegendAuditActive && legendAuditStats.visibleDirScopeCount === 0 && (
+                          <div className="p-6 bg-slate-50 dark:bg-zinc-900 rounded-2xl border-2 border-dashed border-amber-400 text-center space-y-2.5">
+                            <p className="text-xs font-black uppercase text-slate-700 dark:text-zinc-200">
+                              Nenhum horário associado à legenda "{selectedLegendSymbolFilter || legendSearchQuery}" em {selectedDirection} ({selectedScope || 'Rota Integral'}).
+                            </p>
+                            <div className="flex flex-wrap items-center justify-center gap-2">
+                              {legendAuditStats.totalAllDirs > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (selectedScope) setSelectedScope('');
+                                    if (selectedDirection === 'IDA' && legendAuditStats.voltaCount > 0) setSelectedDirection('VOLTA');
+                                    else if (selectedDirection === 'VOLTA' && legendAuditStats.idaCount > 0) setSelectedDirection('IDA');
+                                  }}
+                                  className="px-4 py-2 bg-slate-900 text-yellow-400 rounded-xl text-[10px] font-black uppercase hover:bg-black transition"
+                                >
+                                  Alternar para sentido/escopo com horários ({legendAuditStats.totalAllDirs})
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={clearLegendAudit}
+                                className="px-4 py-2 bg-yellow-400 text-slate-950 rounded-xl text-[10px] font-black uppercase hover:bg-yellow-300 transition"
+                              >
+                                Mostrar Todos os Horários
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         {/* GERENCIADOR VISUAL DE LEGENDAS DA ROTA */}
-                        <div className="bg-slate-900 text-white p-6 md:p-8 rounded-[2.5rem] border-4 border-yellow-400 shadow-xl space-y-4">
+                        <div className="schedule-legend-manager bg-slate-900 text-white p-6 md:p-8 rounded-[2.5rem] border-4 border-yellow-400 shadow-xl space-y-4">
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-white/10 pb-4">
                                 <div className="flex items-center gap-3">
                                     <div className="w-10 h-10 rounded-2xl bg-yellow-400 text-slate-950 flex items-center justify-center font-black shadow-md">
@@ -2304,7 +2553,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             Gerenciador Visual de Legendas do Itinerário
                                         </h4>
                                         <p className="text-[10px] text-slate-300 font-bold uppercase">
-                                            Símbolos e variações de itinerário (Ex: Passa pelo Centro, Via Expressa, etc.)
+                                            Símbolos ordenados alfabeticamente pela abreviação • Busque ou filtre para auditoria visual
                                         </p>
                                     </div>
                                 </div>
@@ -2327,17 +2576,135 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 </button>
                             </div>
 
-                            {/* Lista de Legendas já cadastradas (Desduplicada) */}
+                            {/* Barra de Busca e Filtro Rápido para Auditoria Visual */}
+                            {(distinctRouteLegends.length > 0 || isLegendAuditActive) && (
+                              <div className="bg-slate-950/60 p-3.5 rounded-2xl border border-white/10 space-y-3">
+                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                                  <div className="relative flex-1 min-w-0">
+                                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-yellow-400 pointer-events-none" size={15} />
+                                    <input
+                                      type="text"
+                                      value={legendSearchQuery}
+                                      onChange={e => setLegendSearchQuery(e.target.value)}
+                                      placeholder="Buscar legenda por sigla, símbolo ou descrição (oculta horários e rotas sem essa legenda)..."
+                                      className="w-full pl-10 pr-9 py-2.5 bg-slate-900 border border-white/15 focus:border-yellow-400 rounded-xl text-xs font-bold text-white placeholder-slate-400 outline-none transition-colors"
+                                    />
+                                    {legendSearchQuery && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setLegendSearchQuery('')}
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+                                        title="Limpar texto da busca"
+                                      >
+                                        <X size={14} />
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="text-[10px] font-mono font-bold text-slate-300 bg-white/5 px-2.5 py-2 rounded-xl border border-white/10">
+                                      {filteredDistinctLegends.length} de {distinctRouteLegends.length} legenda(s)
+                                    </span>
+                                    {isLegendAuditActive && (
+                                      <button
+                                        type="button"
+                                        onClick={clearLegendAudit}
+                                        className="px-3 py-2 bg-yellow-400 hover:bg-yellow-300 text-slate-950 rounded-xl text-[10px] font-black uppercase flex items-center gap-1 shadow-xs transition cursor-pointer"
+                                      >
+                                        <X size={12} /> Limpar
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Chips de Filtro Rápido ordenados alfabeticamente pela abreviação/símbolo */}
+                                {distinctRouteLegends.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 mr-1">
+                                      Filtro Rápido:
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={clearLegendAudit}
+                                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition cursor-pointer ${
+                                        !isLegendAuditActive
+                                          ? 'bg-yellow-400 text-slate-950 shadow-xs'
+                                          : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                                      }`}
+                                    >
+                                      Todas ({distinctRouteLegends.length})
+                                    </button>
+                                    {distinctRouteLegends.map((leg, idx) => {
+                                      const isSelectedChip =
+                                        selectedLegendSymbolFilter.trim().toLowerCase() === leg.symbol.trim().toLowerCase();
+                                      return (
+                                        <button
+                                          key={`quick-${leg.id || idx}`}
+                                          type="button"
+                                          onClick={() =>
+                                            setSelectedLegendSymbolFilter(prev =>
+                                              prev.trim().toLowerCase() === leg.symbol.trim().toLowerCase() ? '' : leg.symbol
+                                            )
+                                          }
+                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 transition cursor-pointer border ${
+                                            isSelectedChip
+                                              ? 'bg-yellow-400 text-slate-950 border-yellow-300 font-black shadow-xs'
+                                              : 'bg-white/5 text-slate-200 border-white/10 hover:border-yellow-400/60 hover:bg-white/10'
+                                          }`}
+                                          title={`Filtrar e auditar legenda [${leg.symbol}] ${leg.text || ''}`}
+                                        >
+                                          <span className="font-mono font-black">{leg.symbol}</span>
+                                          {leg.text && (
+                                            <span className="truncate max-w-[110px] opacity-80">{leg.text}</span>
+                                          )}
+                                          <span className={`px-1 rounded text-[9px] font-mono ${isSelectedChip ? 'bg-slate-950 text-yellow-300' : 'bg-white/10 text-amber-300'}`}>
+                                            {leg.timesCount}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Lista de Legendas já cadastradas (Desduplicada e ordenada pela abreviação/símbolo) */}
                             {distinctRouteLegends.length === 0 ? (
                                 <div className="text-center py-6 text-slate-400 text-xs font-bold uppercase italic">
                                     Nenhuma legenda cadastrada nesta rota. Clique no ícone de etiqueta ao lado de qualquer horário ou no botão acima para adicionar.
                                 </div>
+                            ) : filteredDistinctLegends.length === 0 ? (
+                                <div className="text-center py-6 space-y-2">
+                                    <p className="text-slate-400 text-xs font-bold uppercase italic">
+                                      Nenhuma legenda corresponde ao filtro "{selectedLegendSymbolFilter || legendSearchQuery}".
+                                    </p>
+                                    <button
+                                      type="button"
+                                      onClick={clearLegendAudit}
+                                      className="px-3.5 py-1.5 bg-yellow-400 text-slate-950 rounded-xl text-[10px] font-black uppercase hover:bg-yellow-300 transition cursor-pointer"
+                                    >
+                                      Limpar Busca
+                                    </button>
+                                </div>
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                                    {distinctRouteLegends.map((leg, idx) => (
+                                    {filteredDistinctLegends.map((leg, idx) => {
+                                      const isAuditingThis =
+                                        selectedLegendSymbolFilter.trim().toLowerCase() === leg.symbol.trim().toLowerCase();
+                                      return (
                                         <div 
                                             key={leg.id || idx}
-                                            className="bg-white/5 hover:bg-white/10 p-3.5 rounded-2xl border border-white/10 flex items-center justify-between gap-3 transition-colors"
+                                            onClick={() =>
+                                              setSelectedLegendSymbolFilter(prev =>
+                                                prev.trim().toLowerCase() === leg.symbol.trim().toLowerCase() ? '' : leg.symbol
+                                              )
+                                            }
+                                            className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 transition-all cursor-pointer ${
+                                              isAuditingThis
+                                                ? 'bg-yellow-400/15 border-yellow-400 shadow-md'
+                                                : 'bg-white/5 hover:bg-white/10 border-white/10'
+                                            }`}
+                                            title="Clique para filtrar os horários desta legenda (auditoria visual)"
                                         >
                                             <div className="flex items-center gap-2.5 min-w-0">
                                                 <span className="px-2.5 py-1 bg-yellow-400 text-slate-950 font-black text-xs font-mono rounded-lg shrink-0 shadow-xs">
@@ -2355,7 +2722,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             <div className="flex items-center gap-1 shrink-0">
                                                 <button
                                                     type="button"
-                                                    onClick={() => {
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
                                                         setActiveLegendTimeContext({
                                                             day: 'weekdays',
                                                             time: '',
@@ -2373,7 +2741,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={() => {
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
                                                         handleRemoveLegendFromMultiTimes(leg.symbol);
                                                     }}
                                                     className="p-1.5 text-red-400 hover:bg-red-400/20 rounded-lg transition-colors cursor-pointer"
@@ -2383,7 +2752,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                 </button>
                                             </div>
                                         </div>
-                                    ))}
+                                      );
+                                    })}
                                 </div>
                             )}
                         </div>
