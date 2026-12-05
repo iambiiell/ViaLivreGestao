@@ -747,6 +747,10 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
 
     const autuanteName = obj.empresa_autuante || '';
     const autuanteId = obj.empresa_autuante_id || '';
+    const isSimultaneous = Boolean(obj.simultaneous_departures);
+    delete cleaned.simultaneous_departures;
+    const savedRouteLegends = Array.isArray(obj.route_legends) ? obj.route_legends : undefined;
+    delete cleaned.route_legends;
 
     let cleanSections: any[] = [];
     if (Array.isArray(cleaned.sections)) {
@@ -760,11 +764,20 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
       } catch {}
     }
 
+    const existingMeta = Array.isArray(obj.sections)
+      ? obj.sections.find((s: any) => s && s.__route_meta__)
+      : undefined;
+    const finalRouteLegends = savedRouteLegends !== undefined
+      ? savedRouteLegends
+      : (Array.isArray(existingMeta?.route_legends) ? existingMeta.route_legends : undefined);
+
     cleanSections.push({
       __route_meta__: true,
       letreiro_cor: chosenColor,
       empresa_autuante: autuanteName,
-      empresa_autuante_id: autuanteId
+      empresa_autuante_id: autuanteId,
+      simultaneous_departures: isSimultaneous,
+      ...(finalRouteLegends !== undefined ? { route_legends: finalRouteLegends } : {})
     });
     cleaned.sections = cleanSections;
   }
@@ -1286,7 +1299,11 @@ function enrichRow<T>(table: TableName, rawItem: any): T {
       via2_cor: item.via2_cor || routeColor,
       via3_cor: item.via3_cor || routeColor,
       empresa_autuante: item.empresa_autuante || meta?.empresa_autuante || '',
-      empresa_autuante_id: item.empresa_autuante_id || meta?.empresa_autuante_id || ''
+      empresa_autuante_id: item.empresa_autuante_id || meta?.empresa_autuante_id || '',
+      simultaneous_departures: Boolean(item.simultaneous_departures ?? meta?.simultaneous_departures),
+      route_legends: Array.isArray(item.route_legends)
+        ? item.route_legends
+        : (Array.isArray(meta?.route_legends) ? meta.route_legends : undefined)
     } as T;
   }
 

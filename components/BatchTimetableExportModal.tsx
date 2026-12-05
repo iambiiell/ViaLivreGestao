@@ -112,10 +112,12 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     lineCode: string;
     schedule: ParsedRouteSchedule;
     legends: TimeLegendEntry[];
+    isSimultaneous: boolean;
   } | null>(null);
 
   const activeBatchLegends = useMemo(() => {
     if (!renderingRoute) return [];
+    const isRouteSimultaneous = renderingRoute.isSimultaneous;
     const grouped = new Map<string, { id: string; symbol: string; text: string }>();
 
     renderingRoute.legends.forEach(leg => {
@@ -123,8 +125,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       if (!dayTimes || !leg.symbol) return;
       const tList = getLegendTimesList(leg);
       const hasMatch = tList.some(time => {
-        const inIda = matchesLegendDirection(leg.direction, 'ida', simultaneousDepartures) && dayTimes.ida?.includes(time);
-        const inVolta = matchesLegendDirection(leg.direction, 'volta', simultaneousDepartures) && dayTimes.volta?.includes(time);
+        const inIda = matchesLegendDirection(leg.direction, 'ida', isRouteSimultaneous) && dayTimes.ida?.includes(time);
+        const inVolta = matchesLegendDirection(leg.direction, 'volta', isRouteSimultaneous) && dayTimes.volta?.includes(time);
         return inIda || inVolta;
       });
       if (!hasMatch) return;
@@ -143,7 +145,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     });
 
     return sortLegendsAlphabetically(Array.from(grouped.values()));
-  }, [renderingRoute, simultaneousDepartures]);
+  }, [renderingRoute]);
 
   const batchPosterMetrics = useMemo(() => {
     if (!renderingRoute) return null;
@@ -161,7 +163,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       destination: renderingRoute.route.destination || '',
       includeIda,
       includeVolta,
-      simultaneousDepartures,
+      simultaneousDepartures: renderingRoute.isSimultaneous,
       weekdaysIdaCount: renderingRoute.schedule.weekdays.ida.length,
       weekdaysVoltaCount: renderingRoute.schedule.weekdays.volta.length,
       saturdayIdaCount: renderingRoute.schedule.saturday.ida.length,
@@ -176,7 +178,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       contactEmail: renderingRoute.contactEmail,
       effectiveDate,
     });
-  }, [renderingRoute, activeBatchLegends, includeIda, includeVolta, simultaneousDepartures, effectiveDate]);
+  }, [renderingRoute, activeBatchLegends, includeIda, includeVolta, effectiveDate]);
 
   const resolveRouteCompany = (route: BusRoute): Company | null => {
     if (!route.company_id) return null;
@@ -265,7 +267,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   };
 
   // Helper to fetch schedule for a single route
-  const fetchRouteSchedule = async (route: BusRoute): Promise<ParsedRouteSchedule> => {
+  const fetchRouteSchedule = async (route: BusRoute, isSimultaneous = false): Promise<ParsedRouteSchedule> => {
     let weekdaysIda: string[] = [];
     let weekdaysVolta: string[] = [];
     let saturdayIda: string[] = [];
@@ -386,7 +388,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       }
     };
 
-    if (simultaneousDepartures) {
+    if (isSimultaneous) {
       const syncDay = (d: { ida: string[]; volta: string[] }) => {
         const merged = Array.from(new Set([...d.ida, ...d.volta])).sort((a, b) => a.localeCompare(b));
         return { ida: [...merged], volta: [...merged] };
@@ -406,46 +408,55 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     const entriesMap = new Map<string, TimeLegendEntry>();
     const symbolTextMap = new Map<string, string>();
 
+    const addLegendArray = (arr: any[]) => {
+      arr.forEach((l: any) => {
+        if (!l || !l.symbol) return;
+        const sym = String(l.symbol).trim();
+        if (!sym) return;
+        const symKey = sym.toLowerCase();
+        if (l.text && !symbolTextMap.has(symKey)) {
+          symbolTextMap.set(symKey, String(l.text).trim());
+        }
+        if (l.day === 'weekdays' || l.day === 'saturday' || l.day === 'sunday') {
+          const dir: 'ida' | 'volta' | 'both' =
+            l.direction === 'volta' ? 'volta' : l.direction === 'both' ? 'both' : 'ida';
+          const tList = getLegendTimesList(l);
+          if (tList.length === 0) return;
+          const key = `${l.day}_${dir}_${symKey}`;
+          const existing = entriesMap.get(key);
+          if (existing) {
+            existing.times = Array.from(new Set([...(existing.times || []), ...tList])).sort();
+            existing.time = existing.times[0] || '';
+            if (!existing.text && l.text) existing.text = String(l.text).trim();
+          } else {
+            entriesMap.set(key, {
+              id: `leg_${key}`,
+              day: l.day,
+              direction: dir,
+              times: [...tList].sort(),
+              time: tList[0] || '',
+              symbol: sym,
+              text: (l.text || symbolTextMap.get(symKey) || '').trim(),
+            });
+          }
+        }
+      });
+    };
+
     try {
       const saved = localStorage.getItem(`consimp_route_legends_${route.id}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          parsed.forEach((l: any) => {
-            if (!l || !l.symbol) return;
-            const sym = String(l.symbol).trim();
-            const symKey = sym.toLowerCase();
-            if (l.text && !symbolTextMap.has(symKey)) {
-              symbolTextMap.set(symKey, String(l.text).trim());
-            }
-            if (l.day === 'weekdays' || l.day === 'saturday' || l.day === 'sunday') {
-              const dir: 'ida' | 'volta' | 'both' =
-                l.direction === 'volta' ? 'volta' : l.direction === 'both' ? 'both' : 'ida';
-              const tList = getLegendTimesList(l);
-              if (tList.length === 0) return;
-              const key = `${l.day}_${dir}_${symKey}`;
-              const existing = entriesMap.get(key);
-              if (existing) {
-                existing.times = Array.from(new Set([...(existing.times || []), ...tList])).sort();
-                existing.time = existing.times[0] || '';
-                if (!existing.text && l.text) existing.text = String(l.text).trim();
-              } else {
-                entriesMap.set(key, {
-                  id: l.id || `leg_${key}`,
-                  day: l.day,
-                  direction: dir,
-                  times: [...tList].sort(),
-                  time: tList[0] || '',
-                  symbol: sym,
-                  text: (l.text || symbolTextMap.get(symKey) || '').trim(),
-                });
-              }
-            }
-          });
+          addLegendArray(parsed);
         }
       }
     } catch (e) {
       // ignore
+    }
+
+    if (Array.isArray(route.route_legends)) {
+      addLegendArray(route.route_legends);
     }
 
     // Mescla também legendas definidas diretamente em route.schedule (Ida e Volta)
@@ -536,7 +547,16 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             const tariffStr = totalPrice > 0 ? formatFixed(totalPrice).replace('.', ',') : '0,00';
             const lineCodeStr = (currentRoute.prefixo_linha || currentRoute.code || '').trim();
 
-            const schedule = await fetchRouteSchedule(currentRoute);
+            let routeSimultaneous = simultaneousDepartures || Boolean(currentRoute.simultaneous_departures);
+            if (!routeSimultaneous && currentRoute.simultaneous_departures === undefined && currentRoute.id) {
+              try {
+                if (localStorage.getItem(`consimp_route_simultaneous_${currentRoute.id}`) === 'true') {
+                  routeSimultaneous = true;
+                }
+              } catch {}
+            }
+
+            const schedule = await fetchRouteSchedule(currentRoute, routeSimultaneous);
             const legends = getLegendsForRoute(currentRoute);
 
             const nextSeq = ++renderSeqRef.current;
@@ -552,7 +572,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               tariff: tariffStr,
               lineCode: lineCodeStr,
               schedule,
-              legends
+              legends,
+              isSimultaneous: routeSimultaneous
             });
 
             // Wait deterministically via MessageChannel + Worker timer (no requestAnimationFrame)
@@ -771,12 +792,15 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
             {/* Quick Configuration Options */}
             <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-              {/* Partidas Simultâneas */}
-              <label className={`flex items-center gap-2 cursor-pointer select-none px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
-                simultaneousDepartures
-                  ? 'bg-amber-400 border-amber-500 text-slate-950 font-black shadow-sm'
-                  : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-amber-400 shadow-xs'
-              }`}>
+              {/* Partidas / Paradas Simultâneas (por padrão segue o cadastro de cada rota) */}
+              <label
+                className={`flex items-center gap-2 cursor-pointer select-none px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+                  simultaneousDepartures
+                    ? 'bg-amber-400 border-amber-500 text-slate-950 font-black shadow-sm'
+                    : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-amber-400 shadow-xs'
+                }`}
+                title="Quando desmarcado, cada rota segue automaticamente a opção salva no cadastro da grade horária"
+              >
                 <input
                   type="checkbox"
                   checked={simultaneousDepartures}
@@ -784,7 +808,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   disabled={isExporting}
                   className="w-4 h-4 shrink-0 text-amber-600 rounded border-slate-300 focus:ring-amber-400 cursor-pointer"
                 />
-                <span>Partidas Simultâneas</span>
+                <span>Forçar Paradas Simultâneas</span>
               </label>
 
               {/* Data de Vigência */}
@@ -901,13 +925,18 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2 mb-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center flex-wrap gap-1.5">
                           <span className="font-mono font-black text-sm px-2.5 py-1 bg-slate-900 text-yellow-400 rounded-xl shadow-xs border border-slate-700">
                             {route.prefixo_linha || 'S/P'}
                           </span>
                           <span className="text-[10px] font-black uppercase text-slate-400">
                             {route.route_type || 'URBANO'}
                           </span>
+                          {(simultaneousDepartures || route.simultaneous_departures) && (
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 border border-amber-500/60">
+                              Simultâneas
+                            </span>
+                          )}
                         </div>
                         <div className="text-amber-500">
                           {isSelected ? <CheckSquare size={20} className="text-amber-500 fill-amber-100 dark:fill-amber-950" /> : <Square size={20} className="text-slate-300 dark:text-zinc-600" />}
@@ -1164,7 +1193,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   )}
                 </AutoFitText>
 
-                {simultaneousDepartures && (
+                {renderingRoute.isSimultaneous && (
                   <div className="mt-2.5 inline-block mx-auto py-1 px-5 bg-amber-300 text-slate-950 font-black text-xs uppercase tracking-widest rounded-lg border-2 border-slate-900 shadow-sm">
                     ★ Saídas Simultâneas ★
                   </div>
@@ -1208,7 +1237,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                         {list.map((time, idx) => {
                           const leg = renderingRoute.legends.find(l => {
                             if (l.day !== day.key) return false;
-                            if (!matchesLegendDirection(l.direction, dir, simultaneousDepartures)) return false;
+                            if (!matchesLegendDirection(l.direction, dir, renderingRoute.isSimultaneous)) return false;
                             return getLegendTimesList(l).includes(time);
                           });
 
@@ -1258,14 +1287,14 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                         >
                           {day.label}
                         </h3>
-                        {simultaneousDepartures && (
+                        {renderingRoute.isSimultaneous && (
                           <span className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
                             Saídas Simultâneas
                           </span>
                         )}
                       </div>
 
-                      {simultaneousDepartures ? (
+                      {renderingRoute.isSimultaneous ? (
                         <div className="flex flex-col bg-[#0b5c8f]">
                           <div className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center gap-2">
                             <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black text-[11px] uppercase rounded font-mono shadow-sm">

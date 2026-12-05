@@ -68,7 +68,8 @@ const initialForm: Partial<BusRoute> = {
   empresa_autuante: '',
   empresa_autuante_id: '',
   exibir_codigo_letreiro: false,
-  letreiro_cor: '#ffaa00'
+  letreiro_cor: '#ffaa00',
+  simultaneous_departures: false
 };
 
 const RouteManager: React.FC<RouteManagerProps> = ({ 
@@ -323,6 +324,26 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         });
       }
 
+      if (Array.isArray(route.route_legends)) {
+        route.route_legends.forEach((l: any) => {
+          if (!l?.symbol) return;
+          const sym = String(l.symbol).trim();
+          const key = sym.toLowerCase();
+          const tList = getLegendTimesList(l);
+          if (!map.has(key)) {
+            map.set(key, {
+              symbol: sym,
+              text: String(l.text || '').trim(),
+              timesCount: tList.length,
+            });
+          } else {
+            const existing = map.get(key)!;
+            if (l.text && !existing.text) existing.text = String(l.text).trim();
+            if (existing.timesCount === 0 && tList.length > 0) existing.timesCount = tList.length;
+          }
+        });
+      }
+
       try {
         const saved = localStorage.getItem(`consimp_route_legends_${route.id}`);
         if (saved) {
@@ -353,7 +374,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
       return sortLegendsAlphabetically(Array.from(map.values()));
     },
-    [formData.id, formData.schedule]
+    [formData.id, formData.schedule, formData.route_legends]
   );
 
   const handleOpenExportModal = async (route: BusRoute) => {
@@ -534,13 +555,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const list: TimeLegendEntry[] = [];
     symMap.forEach((entry) => {
       let totalCount = 0;
+      const symKey = entry.symbol.trim().toLowerCase();
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
         const idaTimes = Array.from(new Set(entry.timesByDayDir[day].ida)).sort();
         const voltaTimes = Array.from(new Set(entry.timesByDayDir[day].volta)).sort();
         totalCount += idaTimes.length + voltaTimes.length;
         if (idaTimes.length > 0) {
           list.push({
-            id: `leg_${day}_ida_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_ida_${symKey}`,
             day,
             direction: 'ida',
             times: idaTimes,
@@ -551,7 +573,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         }
         if (voltaTimes.length > 0) {
           list.push({
-            id: `leg_${day}_volta_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_volta_${symKey}`,
             day,
             direction: 'volta',
             times: voltaTimes,
@@ -564,7 +586,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
       if (totalCount === 0) {
         list.push({
-          id: `leg_placeholder_${entry.symbol}_${Date.now()}`,
+          id: `leg_placeholder_${symKey}`,
           day: 'weekdays',
           direction: 'ida',
           times: [],
@@ -597,38 +619,47 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       return entry;
     };
 
+    const mergeStoredArray = (arr: any[]) => {
+      arr.forEach((l: any) => {
+        if (!l || !l.symbol) return;
+        const entry = ensureEntry(String(l.symbol), l.text ? String(l.text) : '');
+        if (l.day === 'weekdays' || l.day === 'saturday' || l.day === 'sunday') {
+          const dayKey = l.day as OperationDayKey;
+          const dayTimes = getLegendTimesList(l);
+          const dirRaw = String(l.direction || '').toLowerCase();
+          dayTimes.forEach((t: string) => {
+            if (dirRaw === 'volta') {
+              if (!entry.timesByDayDir[dayKey].volta.includes(t)) entry.timesByDayDir[dayKey].volta.push(t);
+            } else if (dirRaw === 'both' || dirRaw === 'ambos') {
+              if (!entry.timesByDayDir[dayKey].ida.includes(t)) entry.timesByDayDir[dayKey].ida.push(t);
+              if (!entry.timesByDayDir[dayKey].volta.includes(t)) entry.timesByDayDir[dayKey].volta.push(t);
+            } else {
+              if (!entry.timesByDayDir[dayKey].ida.includes(t)) entry.timesByDayDir[dayKey].ida.push(t);
+            }
+          });
+        }
+      });
+    };
+
     // 1. Carrega dados salvos no localStorage para a rota (preservando ida/volta)
     try {
       const saved = localStorage.getItem(`consimp_route_legends_${targetRoute.id}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          parsed.forEach((l: any) => {
-            if (!l || !l.symbol) return;
-            const entry = ensureEntry(String(l.symbol), l.text ? String(l.text) : '');
-            if (l.day === 'weekdays' || l.day === 'saturday' || l.day === 'sunday') {
-              const dayKey = l.day as OperationDayKey;
-              const dayTimes = getLegendTimesList(l);
-              const dirRaw = String(l.direction || '').toLowerCase();
-              dayTimes.forEach((t: string) => {
-                if (dirRaw === 'volta') {
-                  if (!entry.timesByDayDir[dayKey].volta.includes(t)) entry.timesByDayDir[dayKey].volta.push(t);
-                } else if (dirRaw === 'both' || dirRaw === 'ambos') {
-                  if (!entry.timesByDayDir[dayKey].ida.includes(t)) entry.timesByDayDir[dayKey].ida.push(t);
-                  if (!entry.timesByDayDir[dayKey].volta.includes(t)) entry.timesByDayDir[dayKey].volta.push(t);
-                } else {
-                  if (!entry.timesByDayDir[dayKey].ida.includes(t)) entry.timesByDayDir[dayKey].ida.push(t);
-                }
-              });
-            }
-          });
+          mergeStoredArray(parsed);
         }
       }
     } catch (e) {
       console.warn("Erro ao carregar legendas do localStorage:", e);
     }
 
-    // 2. Mescla com legendas cadastradas no schedule da rota ou formData ativo (preservando IDA e VOLTA)
+    // 2. Mescla com route_legends persistidas na própria rota
+    if (Array.isArray(targetRoute.route_legends)) {
+      mergeStoredArray(targetRoute.route_legends);
+    }
+
+    // 3. Mescla com legendas cadastradas no schedule da rota ou formData ativo (preservando IDA e VOLTA)
     const sched = (formData.id === targetRoute.id && formData.schedule) ? formData.schedule : targetRoute.schedule;
     if (sched) {
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
@@ -647,14 +678,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       });
     }
 
-    // 3. Mescla com routeLegends em memória
-    routeLegends.forEach(l => {
-      if (l?.symbol) ensureEntry(l.symbol, l.text);
-    });
+    // 4. Mescla com routeLegends em memória somente se estiver editando a mesma rota
+    if (formData.id === targetRoute.id) {
+      routeLegends.forEach(l => {
+        if (l?.symbol) ensureEntry(l.symbol, l.text);
+      });
+    }
 
-    // 4. Converte map para lista de TimeLegendEntry (com entradas separadas para IDA e VOLTA)
+    // 5. Converte map para lista de TimeLegendEntry (com IDs determinísticos para evitar duplicidade)
     symMap.forEach((entry) => {
       let totalTimes = 0;
+      const symKey = entry.symbol.trim().toLowerCase();
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
         const idaTimes = Array.from(new Set(entry.timesByDayDir[day].ida)).sort();
         const voltaTimes = Array.from(new Set(entry.timesByDayDir[day].volta)).sort();
@@ -662,7 +696,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
         if (idaTimes.length > 0) {
           list.push({
-            id: `leg_${day}_ida_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_ida_${symKey}`,
             day,
             direction: 'ida',
             times: idaTimes,
@@ -673,7 +707,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         }
         if (voltaTimes.length > 0) {
           list.push({
-            id: `leg_${day}_volta_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_volta_${symKey}`,
             day,
             direction: 'volta',
             times: voltaTimes,
@@ -686,7 +720,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
       if (totalTimes === 0) {
         list.push({
-          id: `leg_placeholder_${entry.symbol}_${Date.now()}`,
+          id: `leg_placeholder_${symKey}`,
           day: 'weekdays',
           direction: 'ida',
           times: [],
@@ -705,8 +739,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const distinctMap = new Map<string, { id: string; symbol: string; text: string }>();
     syncedLegends.forEach(l => {
       if (l.symbol && !distinctMap.has(l.symbol.trim().toLowerCase())) {
-        distinctMap.set(l.symbol.trim().toLowerCase(), {
-          id: l.id || `leg_${Date.now()}`,
+        const symKey = l.symbol.trim().toLowerCase();
+        distinctMap.set(symKey, {
+          id: l.id || `leg_${symKey}`,
           symbol: l.symbol.trim(),
           text: l.text || ''
         });
@@ -722,13 +757,15 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         console.error(e);
       }
 
-      // 2. Se a rota aberta para edição no formulário for a mesma do pop-up de exportação, sincroniza os horários em formData.schedule (respeitando IDA e VOLTA)
-      if (formData.id === exportModalRoute.id && formData.schedule) {
+      // 2. Se a rota aberta para edição no formulário for a mesma do pop-up de exportação, sincroniza os horários e route_legends em formData
+      if (formData.id === exportModalRoute.id) {
         setFormData(prev => {
+          const prevSched = prev.schedule || { weekdays: [], saturday: [], sunday: [] };
+          const isSimForm = Boolean(prev.simultaneous_departures);
           const nextSchedule = {
-            weekdays: [...(prev.schedule?.weekdays || [])],
-            saturday: [...(prev.schedule?.saturday || [])],
-            sunday: [...(prev.schedule?.sunday || [])]
+            weekdays: [...(prevSched.weekdays || [])],
+            saturday: [...(prevSched.saturday || [])],
+            sunday: [...(prevSched.sunday || [])]
           };
 
           (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
@@ -736,7 +773,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               const itemDir = item.direction === 'VOLTA' ? 'volta' : 'ida';
               const matched = syncedLegends.find(l =>
                 l.day === day &&
-                matchesLegendDirection(l.direction, itemDir, false) &&
+                matchesLegendDirection(l.direction, itemDir, isSimForm) &&
                 getLegendTimesList(l).includes(item.time)
               );
               if (matched) {
@@ -757,25 +794,30 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
           return {
             ...prev,
-            schedule: nextSchedule
+            schedule: nextSchedule,
+            route_legends: syncedLegends
           };
         });
       }
 
-      // 3. Atualiza também a rota no estado global caso targetRoute exista
-      const targetRoute = routes.find(r => r.id === exportModalRoute.id);
-      if (targetRoute && targetRoute.schedule) {
+      // 3. Atualiza e persiste também no estado global e banco (schedule + route_legends)
+      const targetRoute = routes.find(r => r.id === exportModalRoute.id) || exportModalRoute;
+      if (targetRoute) {
+        const isSimRoute = Boolean(targetRoute.simultaneous_departures);
+        const baseSchedule = targetRoute.schedule || { weekdays: [], saturday: [], sunday: [] };
         const updatedSchedule = {
-          weekdays: [...(targetRoute.schedule.weekdays || [])],
-          saturday: [...(targetRoute.schedule.saturday || [])],
-          sunday: [...(targetRoute.schedule.sunday || [])]
+          weekdays: [...(baseSchedule.weekdays || [])],
+          saturday: [...(baseSchedule.saturday || [])],
+          sunday: [...(baseSchedule.sunday || [])]
         };
 
         (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
           updatedSchedule[day] = updatedSchedule[day].map(item => {
-            const matched = syncedLegends.find(l => 
+            const itemDir = item.direction === 'VOLTA' ? 'volta' : 'ida';
+            const matched = syncedLegends.find(l =>
               l.day === day &&
-              ((l.times && l.times.includes(item.time)) || l.time === item.time)
+              matchesLegendDirection(l.direction, itemDir, isSimRoute) &&
+              getLegendTimesList(l).includes(item.time)
             );
             if (matched) {
               return {
@@ -784,13 +826,10 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                 legend_text: matched.text
               };
             } else if (item.legend_symbol) {
-              const stillExists = syncedLegends.some(l => l.symbol.trim().toLowerCase() === item.legend_symbol?.trim().toLowerCase());
-              if (!stillExists) {
-                const copy = { ...item };
-                delete copy.legend_symbol;
-                delete copy.legend_text;
-                return copy;
-              }
+              const copy = { ...item };
+              delete copy.legend_symbol;
+              delete copy.legend_text;
+              return copy;
             }
             return item;
           });
@@ -798,7 +837,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
         onUpdateRoute({
           ...targetRoute,
-          schedule: updatedSchedule
+          schedule: updatedSchedule,
+          route_legends: syncedLegends
         });
       }
     }
@@ -999,6 +1039,70 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     }
   };
 
+  const handleToggleSimultaneousDepartures = (checked: boolean) => {
+    setFormData(prev => {
+      if (!checked) {
+        return { ...prev, simultaneous_departures: false };
+      }
+
+      const syncDayItems = (items: BusRoute['schedule']['weekdays']) => {
+        const scopeMap = new Map<string, Map<string, { ida?: typeof items[number]; volta?: typeof items[number] }>>();
+        items.forEach(item => {
+          const scopeKey = item.section_name || '';
+          if (!scopeMap.has(scopeKey)) scopeMap.set(scopeKey, new Map());
+          const timeMap = scopeMap.get(scopeKey)!;
+          const existing = timeMap.get(item.time) || {};
+          if (item.direction === 'VOLTA') existing.volta = item;
+          else existing.ida = item;
+          timeMap.set(item.time, existing);
+        });
+
+        const merged: typeof items = [];
+        scopeMap.forEach((timeMap, scopeKey) => {
+          Array.from(timeMap.keys())
+            .sort((a, b) => a.localeCompare(b))
+            .forEach(time => {
+              const pair = timeMap.get(time)!;
+              const sym = pair.ida?.legend_symbol || pair.volta?.legend_symbol;
+              const legText = pair.ida?.legend_text || pair.volta?.legend_text;
+              merged.push({
+                time,
+                direction: 'IDA',
+                section_name: scopeKey || undefined,
+                destination: prev.destination || pair.ida?.destination || 'Ponto de Destino',
+                ...(sym ? { legend_symbol: sym, legend_text: legText || '' } : {}),
+              });
+              merged.push({
+                time,
+                direction: 'VOLTA',
+                section_name: scopeKey || undefined,
+                origin: prev.origin || pair.volta?.origin || 'Ponto de Origem',
+                ...(sym ? { legend_symbol: sym, legend_text: legText || '' } : {}),
+              });
+            });
+        });
+
+        return merged.sort((a, b) => a.time.localeCompare(b.time));
+      };
+
+      return {
+        ...prev,
+        simultaneous_departures: true,
+        schedule: {
+          weekdays: syncDayItems(prev.schedule?.weekdays || []),
+          saturday: syncDayItems(prev.schedule?.saturday || []),
+          sunday: syncDayItems(prev.schedule?.sunday || []),
+        }
+      };
+    });
+    addToast(
+      checked
+        ? 'Paradas Simultâneas ativadas: horários unificados para Ida e Volta e aplicados na exportação!'
+        : 'Paradas Simultâneas desativadas: edição individual por sentido reativada.',
+      checked ? 'success' : 'warning'
+    );
+  };
+
   const addTime = (dayType: 'weekdays' | 'saturday' | 'sunday') => {
     const time = newTimes[dayType];
     if (!time) return;
@@ -1010,14 +1114,47 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     }
 
     const currentSchedule = [...(formData.schedule?.[dayType] || [])];
-    if (currentSchedule.some(t => t.time === formattedTime && t.direction === selectedDirection && t.section_name === (selectedScope || undefined))) return;
+    const scopeVal = selectedScope || undefined;
+
+    if (formData.simultaneous_departures) {
+      const hasIda = currentSchedule.some(t => t.time === formattedTime && t.direction === 'IDA' && t.section_name === scopeVal);
+      const hasVolta = currentSchedule.some(t => t.time === formattedTime && t.direction === 'VOLTA' && t.section_name === scopeVal);
+      if (hasIda && hasVolta) return;
+
+      const updated = [...currentSchedule];
+      if (!hasIda) {
+        updated.push({
+          time: formattedTime,
+          direction: 'IDA',
+          section_name: scopeVal,
+          destination: formData.destination || 'Ponto de Destino'
+        });
+      }
+      if (!hasVolta) {
+        updated.push({
+          time: formattedTime,
+          direction: 'VOLTA',
+          section_name: scopeVal,
+          origin: formData.origin || 'Ponto de Origem'
+        });
+      }
+      updated.sort((a, b) => a.time.localeCompare(b.time));
+      setFormData(prev => ({
+        ...prev,
+        schedule: { ...prev.schedule!, [dayType]: updated }
+      }));
+      setNewTimes(prev => ({ ...prev, [dayType]: '' }));
+      return;
+    }
+
+    if (currentSchedule.some(t => t.time === formattedTime && t.direction === selectedDirection && t.section_name === scopeVal)) return;
 
     const newSchedule = {
       ...formData.schedule!,
       [dayType]: [...currentSchedule, { 
         time: formattedTime, 
         direction: selectedDirection, 
-        section_name: selectedScope || undefined,
+        section_name: scopeVal,
         destination: selectedDirection === 'IDA' ? (formData.destination || 'Ponto de Destino') : undefined,
         origin: selectedDirection === 'VOLTA' ? (formData.origin || 'Ponto de Origem') : undefined
       }]
@@ -1043,6 +1180,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
     const currentSchedule = [...(formData.schedule?.[dayType] || [])];
     const updatedList = [...currentSchedule];
+    const scopeVal = selectedScope || undefined;
     let addedCount = 0;
     let formatError = false;
 
@@ -1053,11 +1191,32 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       }
 
       if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(formattedTime)) {
-        if (!updatedList.some(t => t.time === formattedTime && t.direction === selectedDirection && t.section_name === (selectedScope || undefined))) {
+        if (formData.simultaneous_departures) {
+          let addedThisTime = false;
+          if (!updatedList.some(t => t.time === formattedTime && t.direction === 'IDA' && t.section_name === scopeVal)) {
+            updatedList.push({
+              time: formattedTime,
+              direction: 'IDA',
+              section_name: scopeVal,
+              destination: formData.destination || 'Ponto de Destino'
+            });
+            addedThisTime = true;
+          }
+          if (!updatedList.some(t => t.time === formattedTime && t.direction === 'VOLTA' && t.section_name === scopeVal)) {
+            updatedList.push({
+              time: formattedTime,
+              direction: 'VOLTA',
+              section_name: scopeVal,
+              origin: formData.origin || 'Ponto de Origem'
+            });
+            addedThisTime = true;
+          }
+          if (addedThisTime) addedCount++;
+        } else if (!updatedList.some(t => t.time === formattedTime && t.direction === selectedDirection && t.section_name === scopeVal)) {
           updatedList.push({
             time: formattedTime,
             direction: selectedDirection,
-            section_name: selectedScope || undefined,
+            section_name: scopeVal,
             destination: selectedDirection === 'IDA' ? (formData.destination || 'Ponto de Destino') : undefined,
             origin: selectedDirection === 'VOLTA' ? (formData.origin || 'Ponto de Origem') : undefined
           });
@@ -1112,7 +1271,12 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const currentSchedule = formData.schedule?.[dayType] || [];
     const newSchedule = {
       ...formData.schedule!,
-      [dayType]: currentSchedule.filter(t => !(t.time === time && t.direction === direction && t.section_name === section_name))
+      [dayType]: currentSchedule.filter(t => {
+        if (formData.simultaneous_departures) {
+          return !(t.time === time && (t.section_name || '') === (section_name || ''));
+        }
+        return !(t.time === time && t.direction === direction && t.section_name === section_name);
+      })
     };
     setFormData({ ...formData, schedule: newSchedule });
   };
@@ -1134,6 +1298,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     setShowAllScopes(false);
     if (route) {
         setEditingId(route.id);
+        let resolvedSimultaneous = Boolean(route.simultaneous_departures);
+        if (!resolvedSimultaneous && route.id) {
+          try {
+            if (localStorage.getItem(`consimp_route_simultaneous_${route.id}`) === 'true') {
+              resolvedSimultaneous = true;
+            }
+          } catch {}
+        }
         const data = { 
           ...initialForm, 
           ...route,
@@ -1143,6 +1315,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           fees: toNum(route.fees),
           duration_minutes: toNum(route.duration_minutes),
           exibir_codigo_letreiro: route.exibir_codigo_letreiro ?? false,
+          simultaneous_departures: resolvedSimultaneous,
           sections: (route.sections || [])
             .filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination))
             .map((s: any) => ({ ...s, price: toNum(s.price) }))
@@ -1157,21 +1330,56 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           } catch {}
         }
 
-        // Carrega legendas vinculadas (estritamente desduplicadas por símbolo)
+        // Carrega legendas vinculadas (mesclando localStorage, route_legends e route.schedule)
         try {
           const saved = localStorage.getItem(`consimp_route_legends_${route.id}`);
           const parsed = saved ? JSON.parse(saved) : [];
+          const hasStoredEntries = Array.isArray(parsed) && parsed.length > 0;
+          const hasRouteEntries = Array.isArray(route.route_legends) && route.route_legends.length > 0;
+          const storedEntries: any[] = [
+            ...(Array.isArray(route.route_legends) ? route.route_legends : []),
+            ...(Array.isArray(parsed) ? parsed : []),
+          ];
+
+          if (hasStoredEntries || hasRouteEntries) {
+            const syncedSched = {
+              weekdays: [...(data.schedule?.weekdays || [])],
+              saturday: [...(data.schedule?.saturday || [])],
+              sunday: [...(data.schedule?.sunday || [])],
+            };
+            (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
+              syncedSched[day] = syncedSched[day].map((item: any) => {
+                const itemDir = item.direction === 'VOLTA' ? 'volta' : 'ida';
+                const matched = storedEntries.find((l: any) =>
+                  l?.day === day &&
+                  matchesLegendDirection(l.direction, itemDir, resolvedSimultaneous) &&
+                  getLegendTimesList(l).includes(item.time)
+                );
+                if (matched && matched.symbol) {
+                  return {
+                    ...item,
+                    legend_symbol: String(matched.symbol).trim(),
+                    legend_text: String(matched.text || '').trim(),
+                  };
+                }
+                return item;
+              });
+            });
+            data.schedule = syncedSched;
+            setFormData(data);
+          }
+
           const cleanMap = new Map<string, { id: string; symbol: string; text: string }>();
 
           // 1. Extrai dos horários cadastrados na rota
           (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
-            (route.schedule?.[day as keyof typeof route.schedule] || []).forEach((item: any) => {
+            (data.schedule?.[day as keyof typeof data.schedule] || []).forEach((item: any) => {
               if (item.legend_symbol) {
                 const sym = item.legend_symbol.trim();
                 const key = sym.toLowerCase();
                 if (!cleanMap.has(key)) {
                   cleanMap.set(key, {
-                    id: `leg_${key}_${Date.now()}`,
+                    id: `leg_${key}`,
                     symbol: sym,
                     text: item.legend_text || ''
                   });
@@ -1182,24 +1390,22 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             });
           });
 
-          // 2. Mescla com legendas do storage
-          if (Array.isArray(parsed)) {
-            parsed.forEach((l: any) => {
-              if (l && l.symbol) {
-                const sym = l.symbol.trim();
-                const key = sym.toLowerCase();
-                if (!cleanMap.has(key)) {
-                  cleanMap.set(key, {
-                    id: l.id || `leg_${key}`,
-                    symbol: sym,
-                    text: l.text || ''
-                  });
-                } else if (l.text && !cleanMap.get(key)!.text) {
-                  cleanMap.get(key)!.text = l.text;
-                }
+          // 2. Mescla com legendas do route_legends e storage
+          storedEntries.forEach((l: any) => {
+            if (l && l.symbol) {
+              const sym = String(l.symbol).trim();
+              const key = sym.toLowerCase();
+              if (!cleanMap.has(key)) {
+                cleanMap.set(key, {
+                  id: l.id || `leg_${key}`,
+                  symbol: sym,
+                  text: l.text || ''
+                });
+              } else if (l.text && !cleanMap.get(key)!.text) {
+                cleanMap.get(key)!.text = l.text;
               }
-            });
-          }
+            }
+          });
 
           setRouteLegends(Array.from(cleanMap.values()));
         } catch {
@@ -1249,12 +1455,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         const existingIdaTimes = new Set(list.filter(i => i.direction !== 'VOLTA').map(i => i.time));
         const existingVoltaTimes = new Set(list.filter(i => i.direction === 'VOLTA').map(i => i.time));
 
-        // 1. Atualiza horários existentes respeitando cada sentido (Origem = IDA, Destino = VOLTA)
+        // 1. Atualiza horários existentes respeitando cada sentido (ou unificado em Paradas Simultâneas)
         const updatedList = list.map(item => {
           const itemSymKey = item.legend_symbol ? item.legend_symbol.trim().toLowerCase() : null;
           const wasThisLegend = itemSymKey === cleanNewKey || (cleanOrigKey && itemSymKey === cleanOrigKey);
           const itemDir = item.direction === 'VOLTA' ? 'volta' : 'ida';
-          const isSelected = itemDir === 'volta' ? voltaSet.has(item.time) : idaSet.has(item.time);
+          const isSelected = prev.simultaneous_departures
+            ? (idaSet.has(item.time) || voltaSet.has(item.time))
+            : (itemDir === 'volta' ? voltaSet.has(item.time) : idaSet.has(item.time));
 
           if (isSelected) {
             appliedCount++;
@@ -1359,7 +1567,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       };
 
       nextSchedule[dayType] = nextSchedule[dayType].map(item => {
-        const matchDirection = !direction || item.direction === direction;
+        const matchDirection = prev.simultaneous_departures || !direction || item.direction === direction;
         const matchSection = section_name === undefined || (item.section_name || '') === (section_name || '');
         if (item.time === time && matchDirection && matchSection) {
           const copy = { ...item };
@@ -1521,6 +1729,27 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const selectedAutuante = companies.find(c => c.id === (formData.empresa_autuante_id || formData.company_id));
     const autuanteName = selectedAutuante?.nome_fantasia || selectedAutuante?.name || formData.empresa_autuante || '';
     const cleanSections = (formData.sections || []).filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination));
+    const isSimultaneous = Boolean(formData.simultaneous_departures);
+    const builtFromSchedule = buildLegendEntriesFromSchedule(formData.schedule, routeLegends);
+    const existingExtraEntries = Array.isArray(formData.route_legends) ? formData.route_legends : [];
+    const symbolsWithScheduleTimes = new Set(
+      builtFromSchedule
+        .filter(e => getLegendTimesList(e).length > 0)
+        .map(e => e.symbol.trim().toLowerCase())
+    );
+    const preservedTimedExtras = existingExtraEntries.filter((e: any) => {
+      if (!e?.symbol) return false;
+      const symKey = String(e.symbol).trim().toLowerCase();
+      return !symbolsWithScheduleTimes.has(symKey) &&
+        routeLegends.some(rl => rl.symbol.trim().toLowerCase() === symKey) &&
+        getLegendTimesList(e).length > 0;
+    });
+    const preservedSymKeys = new Set(preservedTimedExtras.map((e: any) => String(e.symbol).trim().toLowerCase()));
+    const finalRouteLegends = [
+      ...builtFromSchedule.filter(e => !preservedSymKeys.has(e.symbol.trim().toLowerCase())),
+      ...preservedTimedExtras
+    ];
+
     const route = { 
       ...formData,
       prefixo_linha: formData.prefixo_linha?.trim() || '',
@@ -1532,9 +1761,15 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       letreiro_principal_cor: panelLedColor,
       sections: cleanSections,
       empresa_autuante_id: formData.empresa_autuante_id || formData.company_id,
-      empresa_autuante: autuanteName
+      empresa_autuante: autuanteName,
+      simultaneous_departures: isSimultaneous,
+      route_legends: finalRouteLegends
     } as BusRoute;
     if (editingId) {
+      try {
+        localStorage.setItem(`consimp_route_simultaneous_${editingId}`, String(isSimultaneous));
+        localStorage.setItem(`consimp_route_legends_${editingId}`, JSON.stringify(finalRouteLegends));
+      } catch {}
       onUpdateRoute({ ...route, id: editingId });
     } else {
       onAddRoute(route);
@@ -1837,6 +2072,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                     <h3 className="text-sm font-black dark:text-white uppercase italic leading-tight break-words">{route.origin} x {route.destination}</h3>
                     <p className="text-[8px] font-black text-slate-400 uppercase flex items-center flex-wrap gap-1 mt-0.5">
                       <span>{route.route_type}</span>
+                      {route.simultaneous_departures && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 font-black border border-amber-500/60">
+                          • Paradas Simultâneas
+                        </span>
+                      )}
                       {route.empresa_autuante && (
                         <button
                           type="button"
@@ -2234,7 +2474,13 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   <button 
                                     type="button"
                                     onClick={() => {
-                                      const currentR = routes.find(r => r.id === formData.id) || (formData as BusRoute);
+                                      const baseR = routes.find(r => r.id === formData.id) || (formData as BusRoute);
+                                      const currentR = {
+                                        ...baseR,
+                                        ...formData,
+                                        simultaneous_departures: Boolean(formData.simultaneous_departures),
+                                        schedule: formData.schedule || baseR.schedule,
+                                      } as BusRoute;
                                       handleOpenExportModal(currentR);
                                     }}
                                     className="px-4 py-3 bg-[#ff6a00] hover:bg-[#e65f00] text-white rounded-2xl font-black text-xs uppercase flex items-center gap-2 shadow-md transition-all border border-orange-400/40"
@@ -2243,6 +2489,22 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     <Download size={15} /> Exportar Grade (PNG)
                                   </button>
                                 )}
+                                <label
+                                  className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl border-2 cursor-pointer select-none transition-all shadow-sm ${
+                                    formData.simultaneous_departures
+                                      ? 'bg-amber-400 border-slate-950 text-slate-950 font-black'
+                                      : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-amber-400 font-bold'
+                                  }`}
+                                  title="Ative caso as partidas da Origem e do Destino ocorram nos mesmos horários (será replicado automaticamente na exportação da grade horária)"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={!!formData.simultaneous_departures}
+                                    onChange={(e) => handleToggleSimultaneousDepartures(e.target.checked)}
+                                    className="w-4 h-4 accent-slate-950 rounded cursor-pointer shrink-0"
+                                  />
+                                  <span className="text-xs uppercase tracking-tight">Paradas Simultâneas</span>
+                                </label>
                                 <select 
                                     className="px-4 sm:px-6 py-3.5 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs uppercase text-slate-900 dark:text-white shadow-md outline-none cursor-pointer flex-1 md:flex-none w-full sm:w-auto sm:min-w-[240px]"
                                     value={selectedScope}
@@ -2277,6 +2539,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 </div>
                             </div>
                         </div>
+
+                        {formData.simultaneous_departures && (
+                          <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-400/20 border-2 border-amber-500 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2.5">
+                              <Sparkles size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                              <span className="font-black uppercase text-slate-900 dark:text-amber-200">
+                                Modo Paradas Simultâneas ativo — os horários adicionados valem para Origem (Ida) e Destino (Volta) e serão exportados no formato unificado.
+                              </span>
+                            </div>
+                          </div>
+                        )}
 
                         {isLegendAuditActive && (
                           <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-400/15 border-2 border-amber-400 flex flex-wrap items-center justify-between gap-3">
@@ -2318,8 +2591,22 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         )}
 
                         {['weekdays', 'saturday', 'sunday'].map(dayId => {
-                          const baseDayItems = (formData.schedule?.[dayId as keyof typeof formData.schedule] || [])
-                            .filter(t => t.direction === selectedDirection && (t.section_name || '') === (selectedScope || ''));
+                          const rawDayItems = (formData.schedule?.[dayId as keyof typeof formData.schedule] || [])
+                            .filter(t => (t.section_name || '') === (selectedScope || ''));
+
+                          const baseDayItems = formData.simultaneous_departures
+                            ? (() => {
+                                const byTime = new Map<string, (typeof rawDayItems)[number]>();
+                                rawDayItems.forEach(item => {
+                                  const existing = byTime.get(item.time);
+                                  if (!existing || (!existing.legend_symbol && item.legend_symbol)) {
+                                    byTime.set(item.time, item);
+                                  }
+                                });
+                                return Array.from(byTime.values()).sort((a, b) => a.time.localeCompare(b.time));
+                              })()
+                            : rawDayItems.filter(t => t.direction === selectedDirection);
+
                           const visibleDayItems = isLegendAuditActive
                             ? baseDayItems.filter(matchesScheduleItemLegendAudit)
                             : baseDayItems;
@@ -2338,20 +2625,26 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         </span>
                                     </div>
                                     <div className="flex flex-wrap items-end gap-2 w-full lg:w-auto">
-                                        <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
-                                            <span className="text-[8px] font-black uppercase text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]" title={selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}>
-                                                {selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}
-                                            </span>
-                                            <select 
-                                                className="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-0"
-                                                value={selectedDirection}
-                                                onChange={e => setSelectedDirection(e.target.value as 'IDA' | 'VOLTA')}
-                                                title="Selecione o sentido de partida"
-                                            >
-                                                <option value="IDA">IDA (Saída: {formData.origin || 'Ponto de Origem'})</option>
-                                                <option value="VOLTA">VOLTA (Saída: {formData.destination || 'Ponto de Destino'})</option>
-                                            </select>
-                                        </div>
+                                        {formData.simultaneous_departures ? (
+                                          <div className="px-3.5 py-3 bg-amber-100 dark:bg-amber-950/50 border-2 border-amber-400 rounded-2xl font-black text-[10px] uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                                            <span>★ Paradas Simultâneas (Ida e Volta)</span>
+                                          </div>
+                                        ) : (
+                                          <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
+                                              <span className="text-[8px] font-black uppercase text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]" title={selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}>
+                                                  {selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}
+                                              </span>
+                                              <select 
+                                                  className="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-0"
+                                                  value={selectedDirection}
+                                                  onChange={e => setSelectedDirection(e.target.value as 'IDA' | 'VOLTA')}
+                                                  title="Selecione o sentido de partida"
+                                              >
+                                                  <option value="IDA">IDA (Saída: {formData.origin || 'Ponto de Origem'})</option>
+                                                  <option value="VOLTA">VOLTA (Saída: {formData.destination || 'Ponto de Destino'})</option>
+                                              </select>
+                                          </div>
+                                        )}
                                         <input 
                                             type="time" 
                                             className="px-4 sm:px-6 py-3 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-base sm:text-xl dark:text-white w-32 sm:w-40"
@@ -3138,8 +3431,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           initialLegends={exportModalLegends}
           onSyncLegendsWithRoute={handleSyncLegendsWithRoute}
           onAdjustSchedule={(targetRoute) => {
+            const latestRoute = routes.find(r => r.id === targetRoute.id) || targetRoute;
             setExportModalRoute(null);
-            handleOpenModal(targetRoute, 'horario');
+            handleOpenModal(latestRoute, 'horario');
           }}
           addToast={addToast}
         />

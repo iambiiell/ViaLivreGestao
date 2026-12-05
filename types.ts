@@ -139,6 +139,8 @@ export interface BusRoute {
   letreiro_cor?: string;
   empresa_autuante?: string;
   empresa_autuante_id?: string;
+  simultaneous_departures?: boolean;
+  route_legends?: any[];
 }
 
 export interface Occurrence {

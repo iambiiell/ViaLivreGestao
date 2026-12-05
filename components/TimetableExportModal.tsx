@@ -239,40 +239,159 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const [fitZoom, setFitZoom] = useState(0.75);
   const [posterHeight, setPosterHeight] = useState(1123);
 
-  // Legendas e outras direções da rota (ex: passa pelo centro, não passa pelo centro)
-  const [timeLegends, setTimeLegends] = useState<TimeLegendEntry[]>(() => {
-    try {
-      const saved = localStorage.getItem(`consimp_route_legends_${route.id}`);
-      const fromLocal = saved ? JSON.parse(saved) : [];
-      if (initialLegends && initialLegends.length > 0) {
-        const map = new Map<string, TimeLegendEntry>();
-        initialLegends.forEach(l => map.set(l.id || `${l.day}_${l.direction || 'ida'}_${l.symbol}`, l));
-        if (Array.isArray(fromLocal)) {
-          fromLocal.forEach((l: any) => {
-            const key = l?.id || `${l?.day}_${l?.direction || 'ida'}_${l?.symbol}`;
-            if (l?.symbol && !map.has(key)) {
-              map.set(key, l);
-            }
-          });
-        }
-        return Array.from(map.values());
-      }
-      if (Array.isArray(fromLocal) && fromLocal.length > 0) return fromLocal;
-    } catch (e) {
-      // ignore
-    }
-    return initialLegends || [];
-  });
+  const normalizeLegendEntries = (entries: TimeLegendEntry[]): TimeLegendEntry[] => {
+    const map = new Map<string, TimeLegendEntry>();
+    const symbolTextMap = new Map<string, string>();
 
-  // Salvar legendas no localStorage e sincronizar de volta com a Grade Horária
-  useEffect(() => {
+    entries.forEach((l) => {
+      if (!l?.symbol) return;
+      const sym = String(l.symbol).trim();
+      if (!sym) return;
+      const symKey = sym.toLowerCase();
+      if (l.text && l.text.trim() && !symbolTextMap.has(symKey)) {
+        symbolTextMap.set(symKey, l.text.trim());
+      }
+    });
+
+    entries.forEach((l) => {
+      if (!l?.symbol) return;
+      const sym = String(l.symbol).trim();
+      if (!sym) return;
+      const symKey = sym.toLowerCase();
+      const day: LegendDayKey =
+        l.day === 'saturday' ? 'saturday' : l.day === 'sunday' ? 'sunday' : 'weekdays';
+      const dirRaw = String(l.direction || 'ida').toLowerCase();
+      const dir: 'ida' | 'volta' | 'both' =
+        dirRaw === 'volta' ? 'volta' : dirRaw === 'both' || dirRaw === 'ambos' ? 'both' : 'ida';
+      const tList = getLegendTimesList(l);
+      const isPlaceholder = tList.length === 0;
+      const compositeKey = isPlaceholder
+        ? `placeholder_${symKey}`
+        : `${day}_${dir}_${symKey}`;
+
+      const existing = map.get(compositeKey);
+      const resolvedText = (l.text || symbolTextMap.get(symKey) || '').trim();
+
+      if (existing) {
+        const mergedTimes = Array.from(new Set([...(existing.times || []), ...tList])).sort((a, b) =>
+          a.localeCompare(b)
+        );
+        existing.times = mergedTimes;
+        existing.time = mergedTimes[0] || '';
+        if (!existing.text && resolvedText) existing.text = resolvedText;
+      } else {
+        map.set(compositeKey, {
+          id: isPlaceholder ? `leg_placeholder_${symKey}` : `leg_${day}_${dir}_${symKey}`,
+          day,
+          direction: dir,
+          times: tList,
+          time: tList[0] || '',
+          symbol: sym,
+          text: resolvedText,
+        });
+      }
+    });
+
+    const timedSymbols = new Set<string>();
+    map.forEach((entry) => {
+      if (getLegendTimesList(entry).length > 0) {
+        timedSymbols.add(entry.symbol.trim().toLowerCase());
+      }
+    });
+
+    const result: TimeLegendEntry[] = [];
+    map.forEach((entry) => {
+      const symKey = entry.symbol.trim().toLowerCase();
+      if (getLegendTimesList(entry).length === 0 && timedSymbols.has(symKey)) {
+        return;
+      }
+      result.push(entry);
+    });
+    return result;
+  };
+
+  const loadMergedRouteLegends = (targetRouteId: string, providedInitial?: TimeLegendEntry[]): TimeLegendEntry[] => {
+    const combined: TimeLegendEntry[] = [];
+    if (Array.isArray(providedInitial)) {
+      combined.push(...providedInitial);
+    }
     try {
-      localStorage.setItem(`consimp_route_legends_${route.id}`, JSON.stringify(timeLegends));
-      onSyncLegendsWithRoute?.(timeLegends);
-    } catch (e) {
+      const saved = localStorage.getItem(`consimp_route_legends_${targetRouteId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          combined.push(...parsed);
+        }
+      }
+    } catch {
       // ignore
     }
-  }, [timeLegends, route.id]);
+    return normalizeLegendEntries(combined);
+  };
+
+  // Legendas e outras direções da rota (ex: passa pelo centro, não passa pelo centro)
+  const [timeLegends, setTimeLegends] = useState<TimeLegendEntry[]>(() =>
+    loadMergedRouteLegends(route.id, initialLegends)
+  );
+  const timeLegendsRef = useRef<TimeLegendEntry[]>(timeLegends);
+  const hasModifiedLegendsRef = useRef<boolean>(false);
+  const prevModalKeyRef = useRef<string>(`${route.id}_${isOpen}`);
+
+  const commitTimeLegends = (
+    updater: TimeLegendEntry[] | ((prev: TimeLegendEntry[]) => TimeLegendEntry[]),
+    syncRoute = true
+  ) => {
+    const current = timeLegendsRef.current;
+    const rawNext = typeof updater === 'function' ? updater(current) : updater;
+    const normalized = normalizeLegendEntries(rawNext);
+    hasModifiedLegendsRef.current = true;
+    timeLegendsRef.current = normalized;
+    setTimeLegends(normalized);
+    try {
+      localStorage.setItem(`consimp_route_legends_${route.id}`, JSON.stringify(normalized));
+      if (syncRoute) {
+        onSyncLegendsWithRoute?.(normalized);
+      }
+    } catch {
+      // ignore
+    }
+    return normalized;
+  };
+
+  const flushLegendsBeforeClose = () => {
+    try {
+      const latest = normalizeLegendEntries(timeLegendsRef.current);
+      timeLegendsRef.current = latest;
+      localStorage.setItem(`consimp_route_legends_${route.id}`, JSON.stringify(latest));
+      onSyncLegendsWithRoute?.(latest);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRequestClose = () => {
+    flushLegendsBeforeClose();
+    onClose();
+  };
+
+  // Re-sincroniza quando abrir o modal ou trocar de rota
+  useEffect(() => {
+    const modalKey = `${route.id}_${isOpen}`;
+    if (modalKey !== prevModalKeyRef.current) {
+      prevModalKeyRef.current = modalKey;
+      if (isOpen) {
+        hasModifiedLegendsRef.current = false;
+        const merged = loadMergedRouteLegends(route.id, initialLegends);
+        timeLegendsRef.current = merged;
+        setTimeLegends(merged);
+        try {
+          localStorage.setItem(`consimp_route_legends_${route.id}`, JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [isOpen, route.id, initialLegends]);
 
   // Modal de edição / criação de legenda para múltiplos dias e horários (independente de origem ou destino)
   const [isLegendModalOpen, setIsLegendModalOpen] = useState(false);
@@ -286,6 +405,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const [legendFormSymbol, setLegendFormSymbol] = useState<string>('*');
   const [legendFormText, setLegendFormText] = useState<string>('');
   const [editingLegendId, setEditingLegendId] = useState<string | null>(null);
+  const [editingOriginalSymbol, setEditingOriginalSymbol] = useState<string | null>(null);
 
   const getLegendForTime = (day: LegendDayKey, direction: LegendDirectionKey, time: string) => {
     return timeLegends.find(l => {
@@ -462,6 +582,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
   const handleEditLegend = (legend: TimeLegendEntry) => {
     setEditingLegendId(legend.id);
+    setEditingOriginalSymbol(legend.symbol.trim());
     setLegendFormSymbol(legend.symbol);
     setLegendFormText(legend.text);
     setLegendFormCustomDir(legend.direction === 'volta' ? 'volta' : 'ida');
@@ -538,6 +659,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     setLegendFormCustomDir(targetDirection);
     setLegendFormCustomInput('');
     setEditingLegendId(null);
+    setEditingOriginalSymbol(null);
 
     const initialDirMap = createEmptyDirectionalDayTimes();
     if (time) {
@@ -668,12 +790,16 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
     const cleanSymbol = legendFormSymbol.trim() || '*';
     const cleanText = legendFormText.trim();
+    const origSymKey = editingOriginalSymbol ? editingOriginalSymbol.trim().toLowerCase() : null;
+    const newSymKey = cleanSymbol.toLowerCase();
 
-    setTimeLegends(prev => {
-      // Remove entradas antigas associadas a este id ou símbolo para reconstruir limpo em todos os sentidos selecionados
+    commitTimeLegends(prev => {
+      // Remove todas as entradas antigas associadas ao símbolo editado ou ao símbolo destino antes de reconstruir
       const updated = prev.filter(l => {
         if (editingLegendId && l.id === editingLegendId) return false;
-        if (l.symbol.trim().toLowerCase() === cleanSymbol.toLowerCase()) return false;
+        const lKey = l.symbol.trim().toLowerCase();
+        if (origSymKey && lKey === origSymKey) return false;
+        if (lKey === newSymKey) return false;
         return true;
       });
 
@@ -683,7 +809,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
         if (idaSelected.length > 0) {
           updated.push({
-            id: `leg_${day}_ida_${cleanSymbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_ida_${newSymKey}`,
             day,
             direction: 'ida',
             times: idaSelected,
@@ -695,7 +821,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
         if (voltaSelected.length > 0) {
           updated.push({
-            id: `leg_${day}_volta_${cleanSymbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_volta_${newSymKey}`,
             day,
             direction: 'volta',
             times: voltaSelected,
@@ -709,16 +835,24 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       return updated;
     });
 
+    setEditingLegendId(null);
+    setEditingOriginalSymbol(null);
     addToast?.(`Legenda salva com sucesso para todos os ${totalSelectedLegendTimesCount} horário(s) selecionados!`, "success");
     setIsLegendModalOpen(false);
   };
 
-  const handleRemoveLegend = (id: string) => {
-    setTimeLegends(prev => {
-      const target = prev.find(l => l.id === id);
-      const sym = target ? target.symbol.trim().toLowerCase() : '';
-      return prev.filter(l => l.id !== id && (sym ? l.symbol.trim().toLowerCase() !== sym : true));
+  const handleRemoveLegend = (idOrSymbol: string) => {
+    commitTimeLegends(prev => {
+      const target = prev.find(l => l.id === idOrSymbol);
+      const sym = (
+        target?.symbol ||
+        editingOriginalSymbol ||
+        idOrSymbol
+      ).trim().toLowerCase();
+      return prev.filter(l => l.id !== idOrSymbol && (sym ? l.symbol.trim().toLowerCase() !== sym : true));
     });
+    setEditingLegendId(null);
+    setEditingOriginalSymbol(null);
     addToast?.("Legenda removida de todos os horários.", "warning");
     setIsLegendModalOpen(false);
   };
@@ -737,7 +871,19 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
     originalRegisteredTimesRef.current = registered;
 
-    if (simultaneousDepartures) {
+    let routeSimultaneous = Boolean(route.simultaneous_departures);
+    if (route.simultaneous_departures === undefined && route.id) {
+      try {
+        const savedSim = localStorage.getItem(`consimp_route_simultaneous_${route.id}`);
+        if (savedSim === 'true') routeSimultaneous = true;
+      } catch {}
+    }
+
+    setSimultaneousDepartures(routeSimultaneous);
+
+    if (routeSimultaneous) {
+      setIncludeIda(true);
+      setIncludeVolta(true);
       const syncDay = (d: DirectionalTimes) => {
         const merged = Array.from(new Set([...d.ida, ...d.volta])).sort((a, b) => a.localeCompare(b));
         return { ida: [...merged], volta: [...merged] };
@@ -869,8 +1015,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
   const handleRemoveTime = (day: 'weekdays' | 'saturday' | 'sunday', direction: 'ida' | 'volta', timeToRemove: string) => {
     // Também limpa horários de legendas associadas
-    setTimeLegends(prev => prev.map(l => {
-      if (l.day === day && (simultaneousDepartures || l.direction === direction)) {
+    commitTimeLegends(prev => prev.map(l => {
+      if (l.day === day && (simultaneousDepartures || matchesLegendDirection(l.direction, direction, false))) {
         const tList = (l.times && l.times.length > 0) ? l.times : (l.time ? [l.time] : []);
         const remaining = tList.filter(t => t !== timeToRemove);
         return {
@@ -1166,7 +1312,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           </div>
 
           <button
-            onClick={onClose}
+            onClick={handleRequestClose}
             className="p-2 text-slate-300 hover:text-white rounded-xl hover:bg-slate-800 transition-colors shrink-0 order-2 lg:order-3"
             title="Fechar"
             aria-label="Fechar"
@@ -1177,6 +1323,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start sm:justify-end order-3 lg:order-2">
             <button
               onClick={() => {
+                flushLegendsBeforeClose();
                 if (onAdjustSchedule) {
                   onAdjustSchedule(route);
                 } else {
@@ -2413,7 +2560,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-stretch sm:justify-end">
             <button
-              onClick={onClose}
+              onClick={handleRequestClose}
               className="flex-1 sm:flex-none justify-center px-3.5 sm:px-4 py-2.5 rounded-xl text-xs font-black uppercase border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors flex items-center"
             >
               Fechar
