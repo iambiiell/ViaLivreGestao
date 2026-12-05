@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { BusStation, User, Company } from '../types';
+import { BusStation, User, Company, TicketBooth } from '../types';
 import { 
   Plus, 
   Trash2, 
@@ -10,7 +10,10 @@ import {
   Pencil, 
   Search, 
   Save, 
-  Building2 
+  Building2,
+  Copy,
+  Check,
+  Ticket
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cepMask } from '../utils/masks';
@@ -19,6 +22,7 @@ import { collectMissingFields, isValidCEPDigits } from '../utils/validation';
 
 interface BusStationManagerProps {
   busStations?: BusStation[];
+  ticketBooths?: TicketBooth[];
   companies?: Company[];
   users?: User[];
   currentUser?: User | null;
@@ -30,6 +34,7 @@ interface BusStationManagerProps {
 
 const BusStationManager: React.FC<BusStationManagerProps> = ({ 
   busStations = [], 
+  ticketBooths = [],
   onAddStation, 
   onUpdateStation, 
   onDeleteStation,
@@ -51,10 +56,16 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
   const [complement, setComplement] = useState('');
   const [isLoadingCep, setIsLoadingCep] = useState(false);
   const [platforms, setPlatforms] = useState('');
+  const [selectedBoothIdToCopy, setSelectedBoothIdToCopy] = useState('');
+  const [copiedStationId, setCopiedStationId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Set<string>>(new Set());
   const [formError, setFormError] = useState<string | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
+
+  const sortedTicketBooths = useMemo(() => {
+    return [...(ticketBooths || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [ticketBooths]);
 
   // Helper to parse stored address string
   const parseStoredAddress = (addr: string) => {
@@ -117,6 +128,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
   const handleOpenStationModal = (station?: BusStation) => {
     setErrors(new Set());
     setFormError(null);
+    setSelectedBoothIdToCopy('');
     if (station) { 
       setEditingStationId(station.id); 
       setName(station.name); 
@@ -143,6 +155,118 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
       setPlatforms('');
     }
     setIsStationModalOpen(true);
+  };
+
+  const handleCopyAddressFromBooth = async (boothId: string) => {
+    setSelectedBoothIdToCopy(boothId);
+    if (!boothId) return;
+
+    const booth = ticketBooths.find(b => b.id === boothId);
+    if (!booth) return;
+
+    const raw = booth as any;
+    const rawCep = cepMask(booth.cep || raw.address_zip_code || raw.zip_code || '');
+    let nextStreet = (booth.address_street || raw.street || raw.logradouro || '').trim();
+    let nextNeighborhood = (booth.address_neighborhood || raw.neighborhood || raw.bairro || '').trim();
+    let nextCity = (booth.address_city || raw.city || raw.cidade || '').trim();
+    let nextState = (booth.address_state || raw.state || raw.uf || '').trim();
+    const nextNumber = (booth.address_number || raw.number || raw.numero || '').trim();
+    const nextComplement = (booth.address_complement || raw.complement || raw.complemento || '').trim();
+
+    setCep(rawCep);
+    setLogradouro(nextStreet);
+    setNumber(nextNumber);
+    setComplement(nextComplement);
+    setBairro(nextNeighborhood);
+    setCidade(nextCity);
+    setEstado(nextState);
+
+    const cleanCep = rawCep.replace(/\D/g, '');
+    if (cleanCep.length === 8 && (!nextStreet || !nextNeighborhood || !nextCity || !nextState)) {
+      setIsLoadingCep(true);
+      try {
+        const data = await fetchAddress(cleanCep);
+        if (data) {
+          if (!nextStreet && data.addressStreet) {
+            nextStreet = data.addressStreet;
+            setLogradouro(nextStreet);
+          }
+          if (!nextNeighborhood && data.addressNeighborhood) {
+            nextNeighborhood = data.addressNeighborhood;
+            setBairro(nextNeighborhood);
+          }
+          if (!nextCity && data.addressCity) {
+            nextCity = data.addressCity;
+            setCidade(nextCity);
+          }
+          if (!nextState && data.addressState) {
+            nextState = data.addressState;
+            setEstado(nextState);
+          }
+        }
+      } catch {
+        // ignore cep lookup failure when booth already had partial fields
+      } finally {
+        setIsLoadingCep(false);
+      }
+    }
+
+    setErrors(prev => {
+      const next = new Set(prev);
+      if (isValidCEPDigits(rawCep)) next.delete('cep');
+      if (nextStreet) next.delete('logradouro');
+      if (nextNumber) next.delete('number');
+      if (nextNeighborhood) next.delete('bairro');
+      if (nextCity) next.delete('cidade');
+      if (nextState) next.delete('estado');
+      return next;
+    });
+
+    addToast(`Endereço do guichê "${booth.name}" copiado para o cadastro!`, 'success');
+  };
+
+  const handleCopyStationAddress = async (station: BusStation) => {
+    const text = (station.address || '').trim();
+    if (!text) {
+      addToast('Esta rodoviária não possui endereço cadastrado para copiar.', 'warning');
+      return;
+    }
+
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setCopiedStationId(station.id);
+      window.setTimeout(() => {
+        setCopiedStationId(prev => (prev === station.id ? null : prev));
+      }, 2000);
+      addToast('Endereço da rodoviária copiado!', 'success');
+    } else {
+      addToast('Não foi possível copiar o endereço automaticamente.', 'error');
+    }
   };
 
   const handleStationCepChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -340,9 +464,26 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
 
                 <div>
                   <h4 className="text-lg font-black text-slate-800 dark:text-white leading-none tracking-tight">{station.name}</h4>
-                  <div className="mt-3 flex items-start gap-2 text-slate-500 dark:text-zinc-400">
-                    <MapPin size={14} className="mt-0.5 shrink-0 text-red-500" />
-                    <span className="text-[10px] font-black leading-tight">{station.address}</span>
+                  <div className="mt-3 flex items-start justify-between gap-2 text-slate-500 dark:text-zinc-400">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <MapPin size={14} className="mt-0.5 shrink-0 text-red-500" />
+                      <span className="text-[10px] font-black leading-tight break-words">{station.address}</span>
+                    </div>
+                    {station.address && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyStationAddress(station)}
+                        className={`p-1.5 rounded-lg border text-[9px] font-black uppercase flex items-center gap-1 shrink-0 transition-all cursor-pointer ${
+                          copiedStationId === station.id
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-slate-50 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-500 dark:text-zinc-300 hover:bg-yellow-50 hover:border-yellow-400 hover:text-slate-900 dark:hover:text-yellow-300'
+                        }`}
+                        title="Copiar endereço da rodoviária"
+                      >
+                        {copiedStationId === station.id ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedStationId === station.id ? 'Copiado' : 'Copiar'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -404,6 +545,42 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                     onChange={e => setName(e.target.value)}
                     className={fieldClass('name')}
                   />
+                </div>
+
+                <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 space-y-2">
+                  <label className="text-[10px] font-black text-amber-800 dark:text-amber-300 uppercase flex items-center gap-1.5">
+                    <Ticket size={13} className="text-amber-600 dark:text-amber-400" />
+                    <span>Copiar Endereço de um Guichê Cadastrado</span>
+                  </label>
+                  {sortedTicketBooths.length > 0 ? (
+                    <select
+                      value={selectedBoothIdToCopy}
+                      onChange={(e) => handleCopyAddressFromBooth(e.target.value)}
+                      className="w-full px-4 py-3 border-2 border-amber-300/80 dark:border-amber-700/70 rounded-xl font-bold bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-100 outline-none focus:border-yellow-400 text-xs cursor-pointer"
+                    >
+                      <option value="">Selecione um guichê para copiar o endereço...</option>
+                      {sortedTicketBooths.map((booth) => {
+                        const raw = booth as any;
+                        const city = (booth.address_city || raw.city || raw.cidade || '').trim();
+                        const uf = (booth.address_state || raw.state || raw.uf || '').trim();
+                        const street = (booth.address_street || raw.street || raw.logradouro || '').trim();
+                        const num = (booth.address_number || raw.number || raw.numero || '').trim();
+                        const previewParts = [
+                          street ? `${street}${num ? `, ${num}` : ''}` : '',
+                          city ? `${city}${uf ? `/${uf}` : ''}` : uf
+                        ].filter(Boolean);
+                        return (
+                          <option key={booth.id} value={booth.id}>
+                            {booth.name}{previewParts.length > 0 ? ` — ${previewParts.join(' • ')}` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  ) : (
+                    <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-400">
+                      Nenhum guichê cadastrado ainda para importar o endereço automaticamente.
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
