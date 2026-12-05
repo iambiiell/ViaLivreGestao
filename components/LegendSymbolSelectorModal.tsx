@@ -503,12 +503,12 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
   };
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-2 sm:p-4 lg:p-6 overflow-y-auto">
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        className="bg-white dark:bg-zinc-900 w-full max-w-3xl rounded-3xl shadow-2xl border-2 border-amber-400 flex flex-col overflow-hidden max-h-[92vh]"
+        className="bg-white dark:bg-zinc-900 w-full max-w-5xl rounded-3xl shadow-2xl border-2 border-amber-400 flex flex-col overflow-hidden max-h-[92vh]"
       >
         {/* Modal Top Header */}
         <div className="p-4 sm:px-6 bg-slate-900 text-white flex justify-between items-center border-b border-slate-800 shrink-0">

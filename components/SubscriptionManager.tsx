@@ -884,12 +884,12 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
       {/* Edit Modal */}
       <AnimatePresence>
         {editingKey && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 lg:p-6 bg-slate-900/60 backdrop-blur-sm">
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="bg-white dark:bg-zinc-900 w-full max-w-lg rounded-[3rem] shadow-2xl border border-slate-100 dark:border-zinc-800 overflow-hidden"
+              className="bg-white dark:bg-zinc-900 w-full max-w-3xl rounded-[3rem] shadow-2xl border border-slate-100 dark:border-zinc-800 overflow-hidden"
             >
               <div className="p-8 border-b border-slate-50 dark:border-zinc-800 flex items-center justify-between">
                 <div className="flex items-center gap-3">

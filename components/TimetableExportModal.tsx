@@ -2668,12 +2668,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
         {/* ========================================================================= */}
         <AnimatePresence>
           {isLegendModalOpen && (
-            <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
+            <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4 lg:p-6">
               <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 10 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                className="bg-white dark:bg-zinc-900 border-2 border-amber-400 dark:border-amber-500/80 rounded-2xl sm:rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[94dvh]"
+                className="bg-white dark:bg-zinc-900 border-2 border-amber-400 dark:border-amber-500/80 rounded-2xl sm:rounded-3xl shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[94dvh]"
               >
                 {/* Cabeçalho do Modal de Legenda */}
                 <div className="p-3.5 sm:p-5 bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 flex items-start sm:items-center justify-between gap-2 shrink-0">

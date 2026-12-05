@@ -207,8 +207,8 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-4 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-zinc-950 w-full max-w-lg rounded-[3rem] shadow-2xl flex flex-col max-h-[92vh] border-4 border-yellow-400 overflow-hidden animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="bg-white dark:bg-zinc-950 w-full max-w-3xl rounded-[3rem] shadow-2xl flex flex-col max-h-[92vh] border-4 border-yellow-400 overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="p-8 border-b-2 border-yellow-400 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center transition-colors">
                 <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic">Novo Comunicado</h3>
                 <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32}/></button>
@@ -266,8 +266,8 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
       )}
 
       {selectedNotice && (
-        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[130] flex items-center justify-center p-4 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-zinc-950 w-full max-w-lg rounded-[3rem] shadow-2xl border-4 border-yellow-400 overflow-hidden flex flex-col max-h-[85vh] transition-colors animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[130] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="bg-white dark:bg-zinc-950 w-full max-w-3xl rounded-[3rem] shadow-2xl border-4 border-yellow-400 overflow-hidden flex flex-col max-h-[85vh] transition-colors animate-in zoom-in-95 duration-200">
             <div className="p-8 border-b-2 border-yellow-400 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center transition-colors">
                 <div className="flex items-center gap-3">
                   <Megaphone className="text-yellow-400 animate-bounce" size={24}/>

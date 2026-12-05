@@ -1594,8 +1594,8 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
 
       {/* Modal de Solicitação de Justificativa de Ponto */}
       {showJustificationModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-[2.5rem] w-full max-w-lg overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 lg:p-6 animate-in fade-in">
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-[2.5rem] w-full max-w-3xl overflow-hidden shadow-2xl">
             <div className="p-6 border-b border-slate-100 dark:border-zinc-800 flex justify-between items-center">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-yellow-400 text-slate-950 rounded-2xl">
@@ -1726,8 +1726,8 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
 
       {/* Modal de Lançamento / Ajuste Manual (Admin/RH) */}
       {showManualModal && editingEntry && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-[2.5rem] w-full max-w-lg overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 lg:p-6 animate-in fade-in">
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-[2.5rem] w-full max-w-3xl overflow-hidden shadow-2xl">
             <div className="p-6 border-b border-slate-100 dark:border-zinc-800 flex justify-between items-center">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-yellow-400 text-slate-950 rounded-2xl">

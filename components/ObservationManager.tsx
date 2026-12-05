@@ -230,8 +230,8 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
       </div>
 
       {editingReport && (
-          <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[300] flex items-center justify-center p-4 backdrop-blur-md animate-in fade-in">
-              <div className="bg-white dark:bg-zinc-950 w-full max-w-lg rounded-[3rem] shadow-2xl border-4 border-indigo-500 overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[300] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-md animate-in fade-in">
+              <div className="bg-white dark:bg-zinc-950 w-full max-w-3xl rounded-[3rem] shadow-2xl border-4 border-indigo-500 overflow-hidden flex flex-col max-h-[90vh]">
                   <div className="p-8 border-b dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center">
                       <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic">Editar Registro</h3>
                       <button onClick={() => setEditingReport(null)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32}/></button>

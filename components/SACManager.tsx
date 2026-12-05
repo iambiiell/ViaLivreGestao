@@ -1304,12 +1304,12 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
       {/* MODAL OBRIGATÓRIO DE SELEÇÃO DE EMPRESA ANTES DE CADASTRAR */}
       <AnimatePresence>
         {showCompanySelectModal && (
-          <div className="fixed inset-0 bg-slate-900/70 dark:bg-black/80 z-[250] flex items-center justify-center p-4 backdrop-blur-md">
+          <div className="fixed inset-0 bg-slate-900/70 dark:bg-black/80 z-[250] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-md">
             <motion.div
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="bg-white dark:bg-zinc-950 w-full max-w-xl rounded-[2.5rem] shadow-2xl border-4 border-yellow-400 overflow-hidden flex flex-col"
+              className="bg-white dark:bg-zinc-950 w-full max-w-3xl rounded-[2.5rem] shadow-2xl border-4 border-yellow-400 overflow-hidden flex flex-col"
             >
               <div className="p-8 border-b border-slate-100 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center">
                 <div className="flex items-center gap-3">

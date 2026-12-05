@@ -1195,8 +1195,8 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
       
       {/* Modal de Autenticação / Cadastro Independente (Passageiro vs Vale Transporte) */}
       {showAuthModal && (
-          <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-              <div className={`bg-white dark:bg-zinc-900 w-full max-w-md rounded-[3rem] border-4 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] transition-all duration-500 ${authModalTab === 'PASSENGER' ? 'border-indigo-600' : 'border-yellow-400'}`}>
+          <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 lg:p-6">
+              <div className={`bg-white dark:bg-zinc-900 w-full max-w-2xl rounded-[3rem] border-4 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] transition-all duration-500 ${authModalTab === 'PASSENGER' ? 'border-indigo-600' : 'border-yellow-400'}`}>
                   {/* Header */}
                   <div className={`p-6 border-b flex justify-between items-center ${authModalTab === 'PASSENGER' ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-yellow-400 text-slate-900 border-yellow-500'}`}>
                       <div className="flex items-center gap-3">
@@ -1687,8 +1687,8 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
       </div>
 
       {selectedRouteDetails && (
-          <div className="fixed inset-0 z-[700] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white dark:bg-zinc-900 w-full max-w-lg rounded-[3rem] border-4 border-yellow-400 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="fixed inset-0 z-[700] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 lg:p-6">
+              <div className="bg-white dark:bg-zinc-900 w-full max-w-3xl rounded-[3rem] border-4 border-yellow-400 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
                   <div className="p-8 bg-yellow-400 text-slate-900 flex justify-between items-center shrink-0">
                       <div className="flex items-center gap-3">
                         <div>

@@ -2195,9 +2195,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                initial={{ opacity: 0, scale: 0.9, y: 20 }}
                animate={{ opacity: 1, scale: 1, y: 0 }}
                exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="w-full max-w-2xl"
+              className="w-full max-w-4xl"
             >
-              <div className="max-h-[90vh] overflow-y-auto w-full max-w-2xl bg-white dark:bg-zinc-950 rounded-[3rem] shadow-2xl flex flex-col border-4 border-indigo-400 overflow-hidden">
+              <div className="max-h-[90vh] overflow-y-auto w-full max-w-4xl bg-white dark:bg-zinc-950 rounded-[3rem] shadow-2xl flex flex-col border-4 border-indigo-400 overflow-hidden">
                 <div className="p-8 border-b-2 border-indigo-400 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center">
                     <div>
                       <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic">Estatísticas da Rota</h3>
@@ -2277,8 +2277,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       </AnimatePresence>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-2 sm:p-4 backdrop-blur-md">
-          <div className="bg-white dark:bg-zinc-950 w-full max-w-4xl rounded-2xl sm:rounded-[3rem] shadow-2xl flex flex-col h-[92dvh] sm:h-[85vh] border-4 border-yellow-400 overflow-hidden">
+        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-md">
+          <div className="bg-white dark:bg-zinc-950 w-full max-w-6xl rounded-2xl sm:rounded-[3rem] shadow-2xl flex flex-col h-[92dvh] sm:h-[88vh] border-4 border-yellow-400 overflow-hidden">
             <div className="p-4 sm:p-8 border-b-2 border-yellow-400 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center gap-3 shrink-0">
                 <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic min-w-0 truncate">Configuração de Linha</h3>
                 <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform shrink-0"><X size={28}/></button>

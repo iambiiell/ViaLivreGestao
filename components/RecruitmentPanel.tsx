@@ -530,19 +530,19 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
       {/* Vacancy Modal */}
       <AnimatePresence>
         {showVacancyModal && (
-          <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/80 z-[200] flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/80 z-[200] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-sm">
             <motion.div 
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="bg-white dark:bg-zinc-900 w-full max-w-2xl rounded-[3rem] shadow-2xl overflow-hidden border-2 border-slate-100 dark:border-zinc-800 flex flex-col max-h-[90vh]"
+              className="bg-white dark:bg-zinc-900 w-full max-w-4xl rounded-[3rem] shadow-2xl overflow-hidden border-2 border-slate-100 dark:border-zinc-800 flex flex-col max-h-[90vh]"
             >
               <div className="p-8 border-b border-slate-100 dark:border-zinc-800 flex justify-between items-center bg-yellow-400 text-slate-900">
                 <h3 className="text-xl font-black uppercase italic tracking-tighter">{editingVacancy ? 'Editar Vaga' : 'Nova Vaga'}</h3>
                 <button onClick={() => setShowVacancyModal(false)} className="p-2 bg-slate-900 text-white rounded-xl"><X size={20}/></button>
               </div>
 
-              <div className="p-10 space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar">
+              <div className="p-6 sm:p-10 space-y-6 flex-1 overflow-y-auto custom-scrollbar">
                 {vacancyFormError && (
                   <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
                     {vacancyFormError}

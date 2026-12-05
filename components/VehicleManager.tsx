@@ -533,8 +533,8 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
       <ConfirmDialogModal isOpen={isConfirmOpen} options={confirmOptions} onClose={handleConfirmClose} />
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-4 backdrop-blur-md">
-          <div className="bg-white dark:bg-zinc-950 w-full max-w-2xl rounded-[3rem] shadow-2xl flex flex-col max-h-[92vh] border-4 border-yellow-400 overflow-hidden transition-colors">
+        <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-md">
+          <div className="bg-white dark:bg-zinc-950 w-full max-w-5xl rounded-[3rem] shadow-2xl flex flex-col max-h-[92vh] border-4 border-yellow-400 overflow-hidden transition-colors">
             <div className="p-8 border-b dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center transition-colors">
                 <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic transition-colors">
                     {editingId ? 'Editar Veículo' : 'Cadastrar Novo Ativo'}

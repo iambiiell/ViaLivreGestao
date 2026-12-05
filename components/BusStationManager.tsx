@@ -510,12 +510,12 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
       {/* MODAL: ADICIONAR / EDITAR RODOVIÁRIA */}
       <AnimatePresence>
         {isStationModalOpen && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4 lg:p-6">
             <motion.div 
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white dark:bg-zinc-900 w-full max-w-xl rounded-[2.5rem] overflow-hidden border border-slate-100 dark:border-zinc-800 shadow-2xl flex flex-col"
+              className="bg-white dark:bg-zinc-900 w-full max-w-4xl max-h-[92vh] rounded-[2.5rem] overflow-hidden border border-slate-100 dark:border-zinc-800 shadow-2xl flex flex-col"
             >
               <div className="flex justify-between items-center p-8 border-b border-slate-50 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900">
                 <h3 className="text-xl font-black text-slate-900 dark:text-white uppercase tracking-tighter flex items-center gap-2.5">
@@ -530,7 +530,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                 </button>
               </div>
 
-              <div className="p-8 space-y-6 overflow-y-auto max-h-[70vh]">
+              <div className="p-6 sm:p-8 space-y-6 overflow-y-auto flex-1 custom-scrollbar">
                 {formError && (
                   <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border-2 border-red-400 text-red-700 dark:text-red-300 text-xs font-bold">
                     {formError}

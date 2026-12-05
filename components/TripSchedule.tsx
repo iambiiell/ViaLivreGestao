@@ -1112,8 +1112,8 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
       )}
 
       {isModalOpen && (
-          <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-4 backdrop-blur-md transition-colors">
-              <div className="bg-white dark:bg-zinc-950 w-full max-w-xl rounded-[3rem] shadow-2xl flex flex-col max-h-[92vh] border dark:border-zinc-800 overflow-hidden transition-colors">
+          <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 z-[120] flex items-center justify-center p-2 sm:p-4 lg:p-6 backdrop-blur-md transition-colors">
+              <div className="bg-white dark:bg-zinc-950 w-full max-w-5xl rounded-[3rem] shadow-2xl flex flex-col max-h-[92vh] border dark:border-zinc-800 overflow-hidden transition-colors">
                   <div className="p-8 border-b dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 flex justify-between items-center transition-colors">
                       <h3 className="text-xl font-black text-slate-900 dark:text-zinc-100 uppercase italic transition-colors">Configurar Escala</h3>
                       <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:rotate-90 transition-transform"><X size={32}/></button>
