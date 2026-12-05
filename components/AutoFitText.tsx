@@ -43,11 +43,16 @@ export const AutoFitText: React.FC<AutoFitTextProps> = ({
     const el = ref.current;
     if (!el) return;
 
-    const min = Math.max(7, minFontSize);
+    const min = Math.max(6, minFontSize);
     const max = Math.max(min, maxFontSize);
 
     if (axis === 'horizontal' && el.clientWidth <= 0) return;
     if (axis === 'vertical' && el.clientHeight <= 0) return;
+
+    const isSingleHorizontalLine = axis === 'horizontal' && maxLines === 1;
+    el.style.whiteSpace = isSingleHorizontalLine ? 'nowrap' : '';
+    el.style.overflowWrap = isSingleHorizontalLine ? 'normal' : 'anywhere';
+    el.style.wordBreak = isSingleHorizontalLine ? 'normal' : 'break-word';
 
     const fitsAtSize = (size: number): boolean => {
       el.style.fontSize = `${size}px`;
@@ -58,7 +63,7 @@ export const AutoFitText: React.FC<AutoFitTextProps> = ({
         return heightOk;
       }
 
-      const widthOk = el.scrollWidth <= el.clientWidth + 1.5;
+      const widthOk = el.scrollWidth <= el.clientWidth + 1;
       if (!widthOk) return false;
 
       if (maxLines > 0) {
@@ -76,7 +81,7 @@ export const AutoFitText: React.FC<AutoFitTextProps> = ({
     if (fitsAtSize(max)) {
       best = max;
     } else {
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 14; i++) {
         const mid = Math.round(((low + high) / 2) / step) * step;
         if (fitsAtSize(mid)) {
           best = mid;
@@ -95,6 +100,7 @@ export const AutoFitText: React.FC<AutoFitTextProps> = ({
   }, [children, minFontSize, maxFontSize, maxLines, lineHeight, step, fitKey, axis]);
 
   const Component = as as any;
+  const isSingleHorizontalLine = axis === 'horizontal' && maxLines === 1;
 
   return (
     <Component
@@ -105,8 +111,9 @@ export const AutoFitText: React.FC<AutoFitTextProps> = ({
         ...style,
         fontSize: `${fontSize}px`,
         lineHeight,
-        overflowWrap: 'anywhere',
-        wordBreak: 'break-word',
+        whiteSpace: isSingleHorizontalLine ? 'nowrap' : style?.whiteSpace,
+        overflowWrap: isSingleHorizontalLine ? 'normal' : 'anywhere',
+        wordBreak: isSingleHorizontalLine ? 'normal' : 'break-word',
       }}
     >
       {children}

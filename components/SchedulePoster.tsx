@@ -98,12 +98,12 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({ route, trips }) => {
         <div className="bg-slate-100 py-3 px-4 sm:py-4 sm:px-8 my-4 sm:my-6 flex justify-center items-center text-center max-w-full">
           <AutoFitText
             as="h2"
-            minFontSize={12}
+            minFontSize={8}
             maxFontSize={22}
-            maxLines={2}
+            maxLines={1}
             lineHeight={1.2}
             fitKey={`${route.prefixo_linha}-${route.origin}-${route.destination}`}
-            className="w-full font-black text-slate-900 uppercase italic"
+            className="w-full font-black text-slate-900 uppercase italic whitespace-nowrap"
           >
             {route.prefixo_linha} - {route.origin} / {route.destination}
           </AutoFitText>

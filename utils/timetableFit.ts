@@ -209,7 +209,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
       ? 17
       : 14.5;
   const routeTitleMaxPx = clamp(routeTitleBaseMax - routeDensityPenalty, 13, 26);
-  const routeTitleMinPx = 11.5;
+  const routeTitleMinPx = 7.5;
   const routeBadgePx = clamp(Math.round(routeTitleMaxPx * 0.74), 12, 19);
 
   // Column direction headers (Saída: ...)
@@ -223,7 +223,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     : maxEndpointLen <= 22
     ? 15.5
     : 13.5;
-  const columnHeaderMinPx = 9;
+  const columnHeaderMinPx = 7.5;
   const columnHeaderMinH = densityLevel === 'ultra' ? 32 : densityLevel === 'dense' ? 36 : 40;
 
   // Legends sizing

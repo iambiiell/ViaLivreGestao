@@ -10,6 +10,13 @@ import BatchTimetableExportModal from './BatchTimetableExportModal';
 import LegendSymbolSelectorModal, { OperationDayKey } from './LegendSymbolSelectorModal';
 import { toNum, formatFixed } from '../utils/number';
 import { collectMissingFields, isPositiveNumber } from '../utils/validation';
+import {
+  DirectionalDayTimes,
+  createEmptyDirectionalDayTimes,
+  getLegendTimesList,
+  matchesLegendDirection,
+  sortLegendsAlphabetically,
+} from '../utils/legendUtils';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -146,31 +153,46 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   }>>([]);
   const [exportModalLegends, setExportModalLegends] = useState<TimeLegendEntry[]>([]);
 
-  // Mapeamento de horários por símbolo a partir de formData.schedule
-  const symbolTimesMap = useMemo(() => {
-    const map: Record<string, Record<OperationDayKey, string[]>> = {};
+  // Mapeamento direcional (Origem/Ida e Destino/Volta) de horários por símbolo a partir de formData.schedule
+  const symbolTimesDirMap = useMemo(() => {
+    const map: Record<string, DirectionalDayTimes> = {};
     (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
       (formData.schedule?.[day] || []).forEach(item => {
         if (item.legend_symbol && item.time) {
           const symKey = item.legend_symbol.trim().toLowerCase();
           if (!map[symKey]) {
-            map[symKey] = { weekdays: [], saturday: [], sunday: [] };
+            map[symKey] = createEmptyDirectionalDayTimes();
           }
-          if (!map[symKey][day].includes(item.time)) {
-            map[symKey][day].push(item.time);
+          const dirKey = item.direction === 'VOLTA' ? 'volta' : 'ida';
+          if (!map[symKey][day][dirKey].includes(item.time)) {
+            map[symKey][day][dirKey].push(item.time);
           }
         }
       });
     });
     Object.values(map).forEach(dayObj => {
-      dayObj.weekdays.sort((a, b) => a.localeCompare(b));
-      dayObj.saturday.sort((a, b) => a.localeCompare(b));
-      dayObj.sunday.sort((a, b) => a.localeCompare(b));
+      (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
+        dayObj[day].ida.sort((a, b) => a.localeCompare(b));
+        dayObj[day].volta.sort((a, b) => a.localeCompare(b));
+      });
     });
     return map;
   }, [formData.schedule]);
 
-  // Lista consolidada e estritamente desduplicada de legendas do itinerário
+  // Mapeamento consolidado (compatibilidade)
+  const symbolTimesMap = useMemo(() => {
+    const map: Record<string, Record<OperationDayKey, string[]>> = {};
+    Object.entries(symbolTimesDirMap).forEach(([symKey, dirObj]) => {
+      map[symKey] = {
+        weekdays: Array.from(new Set([...dirObj.weekdays.ida, ...dirObj.weekdays.volta])).sort((a, b) => a.localeCompare(b)),
+        saturday: Array.from(new Set([...dirObj.saturday.ida, ...dirObj.saturday.volta])).sort((a, b) => a.localeCompare(b)),
+        sunday: Array.from(new Set([...dirObj.sunday.ida, ...dirObj.sunday.volta])).sort((a, b) => a.localeCompare(b)),
+      };
+    });
+    return map;
+  }, [symbolTimesDirMap]);
+
+  // Lista consolidada e estritamente desduplicada de legendas do itinerário (em ordem alfabética)
   const distinctRouteLegends = useMemo(() => {
     const map = new Map<string, { id: string; symbol: string; text: string; timesCount: number }>();
 
@@ -213,7 +235,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       }
     });
 
-    return Array.from(map.values()).sort((a, b) => a.symbol.localeCompare(b.symbol));
+    return sortLegendsAlphabetically(Array.from(map.values()));
   }, [formData.schedule, routeLegends]);
 
   const handleOpenExportModal = async (route: BusRoute) => {
@@ -347,36 +369,139 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     setIsFetchingTimetable(false);
   };
 
+  const buildLegendEntriesFromSchedule = (
+    sched: BusRoute['schedule'] | undefined,
+    extraLegends: Array<{ symbol: string; text: string }> = []
+  ): TimeLegendEntry[] => {
+    const symMap = new Map<string, { symbol: string; text: string; timesByDayDir: DirectionalDayTimes }>();
+
+    if (sched) {
+      (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
+        (sched[day] || []).forEach((item: any) => {
+          if (!item?.legend_symbol || !item?.time) return;
+          const sym = String(item.legend_symbol).trim();
+          const key = sym.toLowerCase();
+          if (!symMap.has(key)) {
+            symMap.set(key, {
+              symbol: sym,
+              text: (item.legend_text || '').trim(),
+              timesByDayDir: createEmptyDirectionalDayTimes(),
+            });
+          }
+          const entry = symMap.get(key)!;
+          if (item.legend_text && !entry.text) entry.text = String(item.legend_text).trim();
+          const dirKey = item.direction === 'VOLTA' ? 'volta' : 'ida';
+          if (!entry.timesByDayDir[day][dirKey].includes(item.time)) {
+            entry.timesByDayDir[day][dirKey].push(item.time);
+          }
+        });
+      });
+    }
+
+    extraLegends.forEach(l => {
+      if (!l?.symbol) return;
+      const sym = l.symbol.trim();
+      const key = sym.toLowerCase();
+      if (!symMap.has(key)) {
+        symMap.set(key, {
+          symbol: sym,
+          text: (l.text || '').trim(),
+          timesByDayDir: createEmptyDirectionalDayTimes(),
+        });
+      } else if (l.text && !symMap.get(key)!.text) {
+        symMap.get(key)!.text = l.text.trim();
+      }
+    });
+
+    const list: TimeLegendEntry[] = [];
+    symMap.forEach((entry) => {
+      let totalCount = 0;
+      (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
+        const idaTimes = Array.from(new Set(entry.timesByDayDir[day].ida)).sort();
+        const voltaTimes = Array.from(new Set(entry.timesByDayDir[day].volta)).sort();
+        totalCount += idaTimes.length + voltaTimes.length;
+        if (idaTimes.length > 0) {
+          list.push({
+            id: `leg_${day}_ida_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            day,
+            direction: 'ida',
+            times: idaTimes,
+            time: idaTimes[0] || '',
+            symbol: entry.symbol,
+            text: entry.text,
+          });
+        }
+        if (voltaTimes.length > 0) {
+          list.push({
+            id: `leg_${day}_volta_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            day,
+            direction: 'volta',
+            times: voltaTimes,
+            time: voltaTimes[0] || '',
+            symbol: entry.symbol,
+            text: entry.text,
+          });
+        }
+      });
+
+      if (totalCount === 0) {
+        list.push({
+          id: `leg_placeholder_${entry.symbol}_${Date.now()}`,
+          day: 'weekdays',
+          direction: 'ida',
+          times: [],
+          time: '',
+          symbol: entry.symbol,
+          text: entry.text,
+        });
+      }
+    });
+
+    return list;
+  };
+
   const getInitialLegendsForRoute = (targetRoute: BusRoute): TimeLegendEntry[] => {
     const list: TimeLegendEntry[] = [];
-    const symMap = new Map<string, { symbol: string; text: string; timesByDay: Record<'weekdays' | 'saturday' | 'sunday', string[]> }>();
+    const symMap = new Map<string, { symbol: string; text: string; timesByDayDir: DirectionalDayTimes }>();
 
-    // 1. Carrega dados salvos no localStorage para a rota
+    const ensureEntry = (symRaw: string, textRaw?: string) => {
+      const sym = symRaw.trim();
+      const key = sym.toLowerCase();
+      if (!symMap.has(key)) {
+        symMap.set(key, {
+          symbol: sym,
+          text: (textRaw || '').trim(),
+          timesByDayDir: createEmptyDirectionalDayTimes(),
+        });
+      }
+      const entry = symMap.get(key)!;
+      if (textRaw && !entry.text) entry.text = textRaw.trim();
+      return entry;
+    };
+
+    // 1. Carrega dados salvos no localStorage para a rota (preservando ida/volta)
     try {
       const saved = localStorage.getItem(`consimp_route_legends_${targetRoute.id}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
           parsed.forEach((l: any) => {
-            if (l.symbol) {
-              const sym = l.symbol.trim();
-              if (!symMap.has(sym)) {
-                symMap.set(sym, {
-                  symbol: sym,
-                  text: l.text || '',
-                  timesByDay: { weekdays: [], saturday: [], sunday: [] }
-                });
-              }
-              const entry = symMap.get(sym)!;
-              if (l.text && !entry.text) entry.text = l.text;
-              if (l.day && (l.day === 'weekdays' || l.day === 'saturday' || l.day === 'sunday')) {
-                const dayTimes = Array.isArray(l.times) ? l.times : (l.time ? [l.time] : []);
-                dayTimes.forEach((t: string) => {
-                  if (!entry.timesByDay[l.day as 'weekdays' | 'saturday' | 'sunday'].includes(t)) {
-                    entry.timesByDay[l.day as 'weekdays' | 'saturday' | 'sunday'].push(t);
-                  }
-                });
-              }
+            if (!l || !l.symbol) return;
+            const entry = ensureEntry(String(l.symbol), l.text ? String(l.text) : '');
+            if (l.day === 'weekdays' || l.day === 'saturday' || l.day === 'sunday') {
+              const dayKey = l.day as OperationDayKey;
+              const dayTimes = getLegendTimesList(l);
+              const dirRaw = String(l.direction || '').toLowerCase();
+              dayTimes.forEach((t: string) => {
+                if (dirRaw === 'volta') {
+                  if (!entry.timesByDayDir[dayKey].volta.includes(t)) entry.timesByDayDir[dayKey].volta.push(t);
+                } else if (dirRaw === 'both' || dirRaw === 'ambos') {
+                  if (!entry.timesByDayDir[dayKey].ida.includes(t)) entry.timesByDayDir[dayKey].ida.push(t);
+                  if (!entry.timesByDayDir[dayKey].volta.includes(t)) entry.timesByDayDir[dayKey].volta.push(t);
+                } else {
+                  if (!entry.timesByDayDir[dayKey].ida.includes(t)) entry.timesByDayDir[dayKey].ida.push(t);
+                }
+              });
             }
           });
         }
@@ -385,7 +510,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       console.warn("Erro ao carregar legendas do localStorage:", e);
     }
 
-    // 2. Mescla com legendas cadastradas no schedule da rota ou formData ativo
+    // 2. Mescla com legendas cadastradas no schedule da rota ou formData ativo (preservando IDA e VOLTA)
     const sched = (formData.id === targetRoute.id && formData.schedule) ? formData.schedule : targetRoute.schedule;
     if (sched) {
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
@@ -393,18 +518,10 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         if (Array.isArray(items)) {
           items.forEach((item: any) => {
             if (item.legend_symbol && item.time) {
-              const sym = item.legend_symbol.trim();
-              if (!symMap.has(sym)) {
-                symMap.set(sym, {
-                  symbol: sym,
-                  text: item.legend_text || '',
-                  timesByDay: { weekdays: [], saturday: [], sunday: [] }
-                });
-              }
-              const entry = symMap.get(sym)!;
-              if (item.legend_text && !entry.text) entry.text = item.legend_text;
-              if (!entry.timesByDay[day].includes(item.time)) {
-                entry.timesByDay[day].push(item.time);
+              const entry = ensureEntry(String(item.legend_symbol), item.legend_text ? String(item.legend_text) : '');
+              const dirKey = item.direction === 'VOLTA' ? 'volta' : 'ida';
+              if (!entry.timesByDayDir[day][dirKey].includes(item.time)) {
+                entry.timesByDayDir[day][dirKey].push(item.time);
               }
             }
           });
@@ -414,44 +531,49 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
     // 3. Mescla com routeLegends em memória
     routeLegends.forEach(l => {
-      const sym = l.symbol.trim();
-      if (!symMap.has(sym)) {
-        symMap.set(sym, {
-          symbol: sym,
-          text: l.text || '',
-          timesByDay: { weekdays: [], saturday: [], sunday: [] }
-        });
-      } else if (l.text && !symMap.get(sym)!.text) {
-        symMap.get(sym)!.text = l.text;
-      }
+      if (l?.symbol) ensureEntry(l.symbol, l.text);
     });
 
-    // 4. Converte map para lista de TimeLegendEntry
-    symMap.forEach((entry, sym) => {
+    // 4. Converte map para lista de TimeLegendEntry (com entradas separadas para IDA e VOLTA)
+    symMap.forEach((entry) => {
+      let totalTimes = 0;
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
-        const times = Array.from(new Set(entry.timesByDay[day])).sort();
-        if (times.length > 0) {
+        const idaTimes = Array.from(new Set(entry.timesByDayDir[day].ida)).sort();
+        const voltaTimes = Array.from(new Set(entry.timesByDayDir[day].volta)).sort();
+        totalTimes += idaTimes.length + voltaTimes.length;
+
+        if (idaTimes.length > 0) {
           list.push({
-            id: `leg_${day}_${sym}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_ida_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
             day,
             direction: 'ida',
-            times,
-            time: times[0] || '',
-            symbol: sym,
+            times: idaTimes,
+            time: idaTimes[0] || '',
+            symbol: entry.symbol,
+            text: entry.text
+          });
+        }
+        if (voltaTimes.length > 0) {
+          list.push({
+            id: `leg_${day}_volta_${entry.symbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            day,
+            direction: 'volta',
+            times: voltaTimes,
+            time: voltaTimes[0] || '',
+            symbol: entry.symbol,
             text: entry.text
           });
         }
       });
 
-      const totalTimes = entry.timesByDay.weekdays.length + entry.timesByDay.saturday.length + entry.timesByDay.sunday.length;
       if (totalTimes === 0) {
         list.push({
-          id: `leg_placeholder_${sym}_${Date.now()}`,
+          id: `leg_placeholder_${entry.symbol}_${Date.now()}`,
           day: 'weekdays',
           direction: 'ida',
           times: [],
           time: '',
-          symbol: sym,
+          symbol: entry.symbol,
           text: entry.text
         });
       }
@@ -482,7 +604,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         console.error(e);
       }
 
-      // 2. Se a rota aberta para edição no formulário for a mesma do pop-up de exportação, sincroniza os horários em formData.schedule
+      // 2. Se a rota aberta para edição no formulário for a mesma do pop-up de exportação, sincroniza os horários em formData.schedule (respeitando IDA e VOLTA)
       if (formData.id === exportModalRoute.id && formData.schedule) {
         setFormData(prev => {
           const nextSchedule = {
@@ -493,9 +615,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
           (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
             nextSchedule[day] = nextSchedule[day].map(item => {
-              const matched = syncedLegends.find(l => 
+              const itemDir = item.direction === 'VOLTA' ? 'volta' : 'ida';
+              const matched = syncedLegends.find(l =>
                 l.day === day &&
-                ((l.times && l.times.includes(item.time)) || l.time === item.time)
+                matchesLegendDirection(l.direction, itemDir, false) &&
+                getLegendTimesList(l).includes(item.time)
               );
               if (matched) {
                 return {
@@ -504,13 +628,10 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                   legend_text: matched.text
                 };
               } else if (item.legend_symbol) {
-                const stillExists = syncedLegends.some(l => l.symbol.trim().toLowerCase() === item.legend_symbol?.trim().toLowerCase());
-                if (!stillExists) {
-                  const copy = { ...item };
-                  delete copy.legend_symbol;
-                  delete copy.legend_text;
-                  return copy;
-                }
+                const copy = { ...item };
+                delete copy.legend_symbol;
+                delete copy.legend_text;
+                return copy;
               }
               return item;
             });
@@ -956,7 +1077,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     symbol: string,
     text: string,
     selectedTimesByDay: Record<'weekdays' | 'saturday' | 'sunday', string[]>,
-    originalSymbol?: string
+    originalSymbol?: string,
+    selectedTimesByDayDir?: DirectionalDayTimes
   ) => {
     const cleanSym = symbol.trim();
     const cleanText = text.trim();
@@ -966,6 +1088,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
     let appliedCount = 0;
 
+    let updatedScheduleSnapshot: BusRoute['schedule'] | undefined;
+
     setFormData(prev => {
       const nextSchedule = {
         weekdays: [...(prev.schedule?.weekdays || [])],
@@ -974,16 +1098,24 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       };
 
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
-        const timesForDay = new Set(selectedTimesByDay[day] || []);
+        const idaSet = new Set(
+          selectedTimesByDayDir ? selectedTimesByDayDir[day]?.ida || [] : selectedTimesByDay[day] || []
+        );
+        const voltaSet = new Set(
+          selectedTimesByDayDir ? selectedTimesByDayDir[day]?.volta || [] : selectedTimesByDay[day] || []
+        );
         const list = [...nextSchedule[day]];
-        const existingTimes = new Set(list.map(i => i.time));
+        const existingIdaTimes = new Set(list.filter(i => i.direction !== 'VOLTA').map(i => i.time));
+        const existingVoltaTimes = new Set(list.filter(i => i.direction === 'VOLTA').map(i => i.time));
 
-        // 1. Atualiza horários existentes
+        // 1. Atualiza horários existentes respeitando cada sentido (Origem = IDA, Destino = VOLTA)
         const updatedList = list.map(item => {
           const itemSymKey = item.legend_symbol ? item.legend_symbol.trim().toLowerCase() : null;
           const wasThisLegend = itemSymKey === cleanNewKey || (cleanOrigKey && itemSymKey === cleanOrigKey);
+          const itemDir = item.direction === 'VOLTA' ? 'volta' : 'ida';
+          const isSelected = itemDir === 'volta' ? voltaSet.has(item.time) : idaSet.has(item.time);
 
-          if (timesForDay.has(item.time)) {
+          if (isSelected) {
             appliedCount++;
             return {
               ...item,
@@ -1000,16 +1132,29 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           return item;
         });
 
-        // 2. Adiciona horários customizados inseridos no seletor caso não existam
-        timesForDay.forEach(t => {
-          if (!existingTimes.has(t)) {
+        // 2. Adiciona horários customizados inseridos no seletor nos seus respectivos sentidos
+        idaSet.forEach(t => {
+          if (!existingIdaTimes.has(t)) {
             appliedCount++;
             updatedList.push({
               time: t,
-              direction: selectedDirection || 'IDA',
+              direction: 'IDA',
               section_name: selectedScope || undefined,
-              destination: selectedDirection === 'IDA' ? (formData.destination || 'Ponto de Destino') : undefined,
-              origin: selectedDirection === 'VOLTA' ? (formData.origin || 'Ponto de Origem') : undefined,
+              destination: prev.destination || 'Ponto de Destino',
+              legend_symbol: cleanSym,
+              legend_text: cleanText
+            });
+          }
+        });
+
+        voltaSet.forEach(t => {
+          if (!existingVoltaTimes.has(t)) {
+            appliedCount++;
+            updatedList.push({
+              time: t,
+              direction: 'VOLTA',
+              section_name: selectedScope || undefined,
+              origin: prev.origin || 'Ponto de Origem',
               legend_symbol: cleanSym,
               legend_text: cleanText
             });
@@ -1020,13 +1165,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         nextSchedule[day] = updatedList;
       });
 
+      updatedScheduleSnapshot = nextSchedule;
       return {
         ...prev,
         schedule: nextSchedule
       };
     });
 
-    // Mantém exatamente uma definição por símbolo em routeLegends
+    // Mantém exatamente uma definição por símbolo em routeLegends e sincroniza o localStorage completo
     setRouteLegends(prev => {
       const filtered = prev.filter(l => {
         const k = l.symbol.trim().toLowerCase();
@@ -1046,7 +1192,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
       if (formData.id) {
         try {
-          localStorage.setItem(`consimp_route_legends_${formData.id}`, JSON.stringify(nextList));
+          const fullEntries = buildLegendEntriesFromSchedule(updatedScheduleSnapshot || formData.schedule, nextList);
+          localStorage.setItem(`consimp_route_legends_${formData.id}`, JSON.stringify(fullEntries));
         } catch (e) {
           console.error(e);
         }
@@ -1082,6 +1229,15 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         return item;
       });
 
+      if (prev.id) {
+        try {
+          const fullEntries = buildLegendEntriesFromSchedule(nextSchedule, routeLegends);
+          localStorage.setItem(`consimp_route_legends_${prev.id}`, JSON.stringify(fullEntries));
+        } catch (e) {
+          console.error(e);
+        }
+      }
+
       return {
         ...prev,
         schedule: nextSchedule
@@ -1097,6 +1253,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     targetTime?: string
   ) => {
     const cleanSymKey = symbol.trim().toLowerCase();
+    let nextScheduleSnapshot: BusRoute['schedule'] | undefined;
 
     setFormData(prev => {
       const nextSchedule = {
@@ -1124,6 +1281,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         });
       });
 
+      nextScheduleSnapshot = nextSchedule;
       return {
         ...prev,
         schedule: nextSchedule
@@ -1135,7 +1293,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         const nextList = prev.filter(l => l.symbol.trim().toLowerCase() !== cleanSymKey);
         if (formData.id) {
           try {
-            localStorage.setItem(`consimp_route_legends_${formData.id}`, JSON.stringify(nextList));
+            const fullEntries = buildLegendEntriesFromSchedule(nextScheduleSnapshot || formData.schedule, nextList);
+            localStorage.setItem(`consimp_route_legends_${formData.id}`, JSON.stringify(fullEntries));
           } catch (e) {
             console.error(e);
           }
@@ -1156,11 +1315,20 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     symbol: string,
     text: string
   ) => {
-    handleSaveLegendForMultiTimes(symbol, text, {
-      weekdays: dayType === 'weekdays' ? [time] : [],
-      saturday: dayType === 'saturday' ? [time] : [],
-      sunday: dayType === 'sunday' ? [time] : []
-    });
+    const dirMap = createEmptyDirectionalDayTimes();
+    const dirKey = direction === 'VOLTA' ? 'volta' : 'ida';
+    dirMap[dayType][dirKey] = [time];
+    handleSaveLegendForMultiTimes(
+      symbol,
+      text,
+      {
+        weekdays: dayType === 'weekdays' ? [time] : [],
+        saturday: dayType === 'saturday' ? [time] : [],
+        sunday: dayType === 'sunday' ? [time] : []
+      },
+      symbol,
+      dirMap
+    );
   };
 
   const handleRemoveLegendFromTime = (
@@ -2630,32 +2798,48 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           }}
           targetTime={activeLegendTimeContext.time}
           targetDay={activeLegendTimeContext.day}
+          targetDirection={activeLegendTimeContext.direction}
+          originLabel={formData.origin || 'Origem'}
+          destinationLabel={formData.destination || 'Destino'}
           initialSymbol={activeLegendTimeContext.currentSymbol || '*'}
           originalSymbol={activeLegendTimeContext.originalSymbol || (activeLegendTimeContext.currentSymbol !== '*' ? activeLegendTimeContext.currentSymbol : undefined)}
           initialText={activeLegendTimeContext.currentText || ''}
           existingLegends={distinctRouteLegends}
           symbolTimesMap={symbolTimesMap}
+          symbolTimesDirMap={symbolTimesDirMap}
           availableTimesByDay={{
             weekdays: Array.from(new Set((formData.schedule?.weekdays || []).map(i => i.time))).sort(),
             saturday: Array.from(new Set((formData.schedule?.saturday || []).map(i => i.time))).sort(),
             sunday: Array.from(new Set((formData.schedule?.sunday || []).map(i => i.time))).sort()
           }}
-          initialSelectedTimesByDay={(() => {
+          availableTimesByDayDir={{
+            weekdays: {
+              ida: Array.from(new Set((formData.schedule?.weekdays || []).filter(i => i.direction !== 'VOLTA').map(i => i.time))).sort(),
+              volta: Array.from(new Set((formData.schedule?.weekdays || []).filter(i => i.direction === 'VOLTA').map(i => i.time))).sort(),
+            },
+            saturday: {
+              ida: Array.from(new Set((formData.schedule?.saturday || []).filter(i => i.direction !== 'VOLTA').map(i => i.time))).sort(),
+              volta: Array.from(new Set((formData.schedule?.saturday || []).filter(i => i.direction === 'VOLTA').map(i => i.time))).sort(),
+            },
+            sunday: {
+              ida: Array.from(new Set((formData.schedule?.sunday || []).filter(i => i.direction !== 'VOLTA').map(i => i.time))).sort(),
+              volta: Array.from(new Set((formData.schedule?.sunday || []).filter(i => i.direction === 'VOLTA').map(i => i.time))).sort(),
+            },
+          }}
+          initialSelectedTimesByDayDir={(() => {
             const sym = activeLegendTimeContext.originalSymbol || activeLegendTimeContext.currentSymbol;
             if (sym && sym !== '*') {
               const symKey = sym.trim().toLowerCase();
-              if (symbolTimesMap[symKey]) {
-                return symbolTimesMap[symKey];
+              if (symbolTimesDirMap[symKey]) {
+                return symbolTimesDirMap[symKey];
               }
-              return {
-                weekdays: (formData.schedule?.weekdays || []).filter(i => (i.legend_symbol || '').trim().toLowerCase() === symKey).map(i => i.time),
-                saturday: (formData.schedule?.saturday || []).filter(i => (i.legend_symbol || '').trim().toLowerCase() === symKey).map(i => i.time),
-                sunday: (formData.schedule?.sunday || []).filter(i => (i.legend_symbol || '').trim().toLowerCase() === symKey).map(i => i.time)
-              };
             }
-            return {
-              [activeLegendTimeContext.day]: activeLegendTimeContext.time ? [activeLegendTimeContext.time] : []
-            };
+            const empty = createEmptyDirectionalDayTimes();
+            if (activeLegendTimeContext.time) {
+              const dirKey = activeLegendTimeContext.direction === 'VOLTA' ? 'volta' : 'ida';
+              empty[activeLegendTimeContext.day][dirKey] = [activeLegendTimeContext.time];
+            }
+            return empty;
           })()}
           onDeleteFromTargetTime={activeLegendTimeContext.time ? () => {
             handleRemoveLegendFromSingleTime(
@@ -2670,7 +2854,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               res.symbol,
               res.text,
               res.selectedTimesByDay,
-              res.originalSymbol || activeLegendTimeContext.originalSymbol || activeLegendTimeContext.currentSymbol
+              res.originalSymbol || activeLegendTimeContext.originalSymbol || activeLegendTimeContext.currentSymbol,
+              res.selectedTimesByDayDir
             );
           }}
           onDelete={() => {

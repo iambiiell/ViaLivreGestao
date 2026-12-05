@@ -25,6 +25,11 @@ import { postgresClient } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { computePosterTypographyMetrics } from '../utils/timetableFit';
+import {
+  getLegendTimesList,
+  matchesLegendDirection,
+  sortLegendsAlphabetically,
+} from '../utils/legendUtils';
 
 interface BatchTimetableExportModalProps {
   isOpen: boolean;
@@ -39,7 +44,7 @@ interface BatchTimetableExportModalProps {
 interface TimeLegendEntry {
   id: string;
   day: 'weekdays' | 'saturday' | 'sunday';
-  direction: 'ida' | 'volta';
+  direction: 'ida' | 'volta' | 'both';
   time?: string;
   times?: string[];
   symbol: string;
@@ -62,6 +67,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   addToast
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('AUTO');
+  const [filterBySelectedCompany, setFilterBySelectedCompany] = useState<boolean>(false);
   const [selectedRouteIds, setSelectedRouteIds] = useState<Set<string>>(() => new Set(routes.map(r => r.id)));
   const [simultaneousDepartures, setSimultaneousDepartures] = useState(false);
   const [includeIda, setIncludeIda] = useState(true);
@@ -95,9 +102,40 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     legends: TimeLegendEntry[];
   } | null>(null);
 
+  const activeBatchLegends = useMemo(() => {
+    if (!renderingRoute) return [];
+    const grouped = new Map<string, { id: string; symbol: string; text: string }>();
+
+    renderingRoute.legends.forEach(leg => {
+      const dayTimes = renderingRoute.schedule[leg.day];
+      if (!dayTimes || !leg.symbol) return;
+      const tList = getLegendTimesList(leg);
+      const hasMatch = tList.some(time => {
+        const inIda = matchesLegendDirection(leg.direction, 'ida', simultaneousDepartures) && dayTimes.ida?.includes(time);
+        const inVolta = matchesLegendDirection(leg.direction, 'volta', simultaneousDepartures) && dayTimes.volta?.includes(time);
+        return inIda || inVolta;
+      });
+      if (!hasMatch) return;
+
+      const key = leg.symbol.trim().toLowerCase();
+      const existing = grouped.get(key);
+      if (existing) {
+        if (!existing.text && leg.text) existing.text = leg.text;
+      } else {
+        grouped.set(key, {
+          id: leg.id || key,
+          symbol: leg.symbol.trim(),
+          text: (leg.text || '').trim(),
+        });
+      }
+    });
+
+    return sortLegendsAlphabetically(Array.from(grouped.values()));
+  }, [renderingRoute, simultaneousDepartures]);
+
   const batchPosterMetrics = useMemo(() => {
     if (!renderingRoute) return null;
-    const legendLengths = renderingRoute.legends.map(l => (l.text || '').trim().length);
+    const legendLengths = activeBatchLegends.map(l => (l.text || '').trim().length);
     const maxLegendTextLen = legendLengths.length > 0 ? Math.max(...legendLengths) : 0;
     const avgLegendTextLen =
       legendLengths.length > 0
@@ -118,7 +156,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       saturdayVoltaCount: renderingRoute.schedule.saturday.volta.length,
       sundayIdaCount: renderingRoute.schedule.sunday.ida.length,
       sundayVoltaCount: renderingRoute.schedule.sunday.volta.length,
-      legendCount: renderingRoute.legends.length,
+      legendCount: activeBatchLegends.length,
       maxLegendTextLen,
       avgLegendTextLen,
       tariffText: `Tarifa: R$ ${renderingRoute.tariff}`,
@@ -126,19 +164,75 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       contactEmail: renderingRoute.contactEmail,
       effectiveDate,
     });
-  }, [renderingRoute, includeIda, includeVolta, simultaneousDepartures, effectiveDate]);
+  }, [renderingRoute, activeBatchLegends, includeIda, includeVolta, simultaneousDepartures, effectiveDate]);
 
-  // Filtered routes based on search
+  const resolveRouteCompany = (route: BusRoute): Company | null => {
+    if (!route.company_id) return null;
+    const raw = String(route.company_id).trim().toLowerCase();
+    return (
+      companies.find(
+        c =>
+          c.id === route.company_id ||
+          (c.nome_fantasia && c.nome_fantasia.toLowerCase() === raw) ||
+          (c.name && c.name.toLowerCase() === raw) ||
+          (c.razao_social && c.razao_social.toLowerCase() === raw)
+      ) || null
+    );
+  };
+
+  const selectedActingCompany = useMemo(() => {
+    if (selectedCompanyId === 'AUTO') return null;
+    return companies.find(c => c.id === selectedCompanyId) || null;
+  }, [selectedCompanyId, companies]);
+
+  const matchesActingCompany = (route: BusRoute, company: Company): boolean => {
+    if (!route.company_id) return false;
+    if (route.company_id === company.id) return true;
+    const raw = String(route.company_id).trim().toLowerCase();
+    return Boolean(
+      (company.nome_fantasia && company.nome_fantasia.toLowerCase() === raw) ||
+      (company.name && company.name.toLowerCase() === raw) ||
+      (company.razao_social && company.razao_social.toLowerCase() === raw)
+    );
+  };
+
+  const companyScopedRoutes = useMemo(() => {
+    if (!filterBySelectedCompany || !selectedActingCompany) return routes;
+    return routes.filter(r => matchesActingCompany(r, selectedActingCompany));
+  }, [routes, filterBySelectedCompany, selectedActingCompany]);
+
+  // Filtered routes based on search and optional company filter
   const filteredRoutes = useMemo(() => {
     const term = searchTerm.toLowerCase().trim();
-    if (!term) return routes;
-    return routes.filter(r => 
+    if (!term) return companyScopedRoutes;
+    return companyScopedRoutes.filter(r => 
       (r.prefixo_linha || '').toLowerCase().includes(term) ||
       (r.origin || '').toLowerCase().includes(term) ||
       (r.destination || '').toLowerCase().includes(term) ||
       (r.route_type || '').toLowerCase().includes(term)
     );
-  }, [routes, searchTerm]);
+  }, [companyScopedRoutes, searchTerm]);
+
+  const handleChangeActingCompany = (newCompanyId: string) => {
+    setSelectedCompanyId(newCompanyId);
+    if (newCompanyId === 'AUTO') {
+      setFilterBySelectedCompany(false);
+    } else if (filterBySelectedCompany) {
+      const targetComp = companies.find(c => c.id === newCompanyId);
+      if (targetComp) {
+        setSelectedRouteIds(new Set(routes.filter(r => matchesActingCompany(r, targetComp)).map(r => r.id)));
+      }
+    }
+  };
+
+  const handleToggleFilterByCompany = (checked: boolean) => {
+    setFilterBySelectedCompany(checked);
+    if (checked && selectedActingCompany) {
+      setSelectedRouteIds(
+        new Set(routes.filter(r => matchesActingCompany(r, selectedActingCompany)).map(r => r.id))
+      );
+    }
+  };
 
   // Handle select / deselect all
   const handleSelectAll = () => {
@@ -295,22 +389,97 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     return finalSchedule;
   };
 
-  // Helper to retrieve saved legends for a route
+  // Helper to retrieve saved legends for a route (merging localStorage + route.schedule across both directions)
   const getLegendsForRoute = (route: BusRoute): TimeLegendEntry[] => {
+    const entriesMap = new Map<string, TimeLegendEntry>();
+    const symbolTextMap = new Map<string, string>();
+
     try {
       const saved = localStorage.getItem(`consimp_route_legends_${route.id}`);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((l: any) => {
+            if (!l || !l.symbol) return;
+            const sym = String(l.symbol).trim();
+            const symKey = sym.toLowerCase();
+            if (l.text && !symbolTextMap.has(symKey)) {
+              symbolTextMap.set(symKey, String(l.text).trim());
+            }
+            if (l.day === 'weekdays' || l.day === 'saturday' || l.day === 'sunday') {
+              const dir: 'ida' | 'volta' | 'both' =
+                l.direction === 'volta' ? 'volta' : l.direction === 'both' ? 'both' : 'ida';
+              const tList = getLegendTimesList(l);
+              if (tList.length === 0) return;
+              const key = `${l.day}_${dir}_${symKey}`;
+              const existing = entriesMap.get(key);
+              if (existing) {
+                existing.times = Array.from(new Set([...(existing.times || []), ...tList])).sort();
+                existing.time = existing.times[0] || '';
+                if (!existing.text && l.text) existing.text = String(l.text).trim();
+              } else {
+                entriesMap.set(key, {
+                  id: l.id || `leg_${key}`,
+                  day: l.day,
+                  direction: dir,
+                  times: [...tList].sort(),
+                  time: tList[0] || '',
+                  symbol: sym,
+                  text: (l.text || symbolTextMap.get(symKey) || '').trim(),
+                });
+              }
+            }
+          });
+        }
       }
     } catch (e) {
       // ignore
     }
-    return [];
+
+    // Mescla também legendas definidas diretamente em route.schedule (Ida e Volta)
+    if (route.schedule) {
+      (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
+        const items = route.schedule?.[day];
+        if (!Array.isArray(items)) return;
+        items.forEach((item: any) => {
+          if (!item?.legend_symbol || !item?.time) return;
+          const sym = String(item.legend_symbol).trim();
+          const symKey = sym.toLowerCase();
+          const dir: 'ida' | 'volta' = item.direction === 'VOLTA' ? 'volta' : 'ida';
+          if (item.legend_text && !symbolTextMap.has(symKey)) {
+            symbolTextMap.set(symKey, String(item.legend_text).trim());
+          }
+          const key = `${day}_${dir}_${symKey}`;
+          const existing = entriesMap.get(key);
+          if (existing) {
+            if (!existing.times?.includes(item.time)) {
+              existing.times = [...(existing.times || []), item.time].sort();
+              existing.time = existing.times[0] || '';
+            }
+            if (!existing.text && (item.legend_text || symbolTextMap.get(symKey))) {
+              existing.text = (item.legend_text || symbolTextMap.get(symKey) || '').trim();
+            }
+          } else {
+            entriesMap.set(key, {
+              id: `leg_${key}`,
+              day,
+              direction: dir,
+              times: [item.time],
+              time: item.time,
+              symbol: sym,
+              text: (item.legend_text || symbolTextMap.get(symKey) || '').trim(),
+            });
+          }
+        });
+      });
+    }
+
+    return Array.from(entriesMap.values());
   };
 
   // Execute Batch Export into ZIP
   const handleStartBatchExport = async () => {
-    const selectedList = routes.filter(r => selectedRouteIds.has(r.id));
+    const selectedList = companyScopedRoutes.filter(r => selectedRouteIds.has(r.id));
     if (selectedList.length === 0) {
       addToast?.("Selecione pelo menos uma rota para exportar.", "warning");
       return;
@@ -335,7 +504,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       });
 
       try {
-        const routeCompany = companies.find(c => c.id === currentRoute.company_id) || null;
+        const routeCompany = selectedActingCompany || resolveRouteCompany(currentRoute);
         const compName = (
           routeCompany?.nome_fantasia || 
           routeCompany?.name || 
@@ -423,7 +592,15 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       });
 
       const dateStr = effectiveDate.replace(/\//g, '-');
-      const zipFilename = `Grades_de_Horarios_ViaLivre_${dateStr}.zip`;
+      const actingSlug = selectedActingCompany
+        ? (selectedActingCompany.nome_fantasia || selectedActingCompany.name || selectedActingCompany.razao_social || '')
+            .trim()
+            .replace(/[/\\?%*:|"<>]/g, '-')
+            .replace(/\s+/g, '_')
+        : '';
+      const zipFilename = actingSlug
+        ? `Grades_de_Horarios_${actingSlug}_${dateStr}.zip`
+        : `Grades_de_Horarios_ViaLivre_${dateStr}.zip`;
 
       const link = document.createElement('a');
       link.href = URL.createObjectURL(zipBlob);
@@ -481,61 +658,124 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
         </div>
 
         {/* Modal Controls and Filter Bar */}
-        <div className="p-3.5 sm:p-5 bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4 shrink-0 max-w-full">
-          {/* Search bar */}
-          <div className="relative flex-1 md:max-w-md min-w-0">
-            <Search className="absolute left-3.5 top-3.5 text-slate-400" size={16} />
-            <input
-              type="text"
-              placeholder="Buscar por prefixo, linha, origem ou destino..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              disabled={isExporting}
-              className="w-full min-w-0 pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-400 transition-all shadow-xs"
-            />
-          </div>
-
-          {/* Quick Configuration Options */}
-          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-            {/* Partidas Simultâneas */}
-            <label className={`flex items-center gap-2 cursor-pointer select-none px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
-              simultaneousDepartures
-                ? 'bg-amber-400 border-amber-500 text-slate-950 font-black shadow-sm'
-                : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-amber-400 shadow-xs'
-            }`}>
-              <input
-                type="checkbox"
-                checked={simultaneousDepartures}
-                onChange={(e) => setSimultaneousDepartures(e.target.checked)}
-                disabled={isExporting}
-                className="w-4 h-4 shrink-0 text-amber-600 rounded border-slate-300 focus:ring-amber-400 cursor-pointer"
-              />
-              <span>Partidas Simultâneas</span>
-            </label>
-
-            {/* Data de Vigência */}
-            <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 shadow-xs min-w-0">
-              <Calendar size={14} className="text-amber-500 shrink-0" />
-              <span className="text-[10px] font-black uppercase text-slate-400 shrink-0">Vigência:</span>
+        <div className="p-3.5 sm:p-5 bg-slate-50 dark:bg-zinc-950/60 border-b border-slate-200 dark:border-zinc-800 flex flex-col gap-3 shrink-0 max-w-full">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            {/* Search bar */}
+            <div className="relative flex-1 lg:max-w-sm min-w-0">
+              <Search className="absolute left-3.5 top-3 text-slate-400" size={16} />
               <input
                 type="text"
-                value={effectiveDate}
-                onChange={(e) => setEffectiveDate(e.target.value)}
+                placeholder="Buscar por prefixo, linha, origem ou destino..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
                 disabled={isExporting}
-                placeholder="DD/MM/AAAA"
-                className="w-24 min-w-0 text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
+                className="w-full min-w-0 pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-400 transition-all shadow-xs"
               />
             </div>
+
+            {/* Empresa Atuante Selector */}
+            <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 shadow-xs min-w-0 flex-1 lg:max-w-md">
+              {selectedActingCompany?.logo_url ? (
+                <img
+                  src={selectedActingCompany.logo_url}
+                  alt={selectedActingCompany.nome_fantasia || selectedActingCompany.name}
+                  className="w-5 h-5 rounded object-contain shrink-0 bg-white border border-slate-200"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <Building2 size={16} className="text-amber-500 shrink-0" />
+              )}
+              <span className="text-[10px] font-black uppercase text-slate-400 shrink-0 whitespace-nowrap">
+                Empresa Atuante:
+              </span>
+              <select
+                value={selectedCompanyId}
+                onChange={(e) => handleChangeActingCompany(e.target.value)}
+                disabled={isExporting}
+                className="flex-1 min-w-0 text-xs font-black text-slate-800 dark:text-zinc-100 bg-transparent outline-none cursor-pointer truncate"
+                title="Selecione a empresa atuante que será aplicada no cabeçalho, logo e SAC das grades exportadas"
+              >
+                <option value="AUTO" className="dark:bg-zinc-900">
+                  Automático (Empresa vinculada à rota)
+                </option>
+                {companies.map((c) => (
+                  <option key={c.id} value={c.id} className="dark:bg-zinc-900">
+                    {c.nome_fantasia || c.name || c.razao_social}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Quick Configuration Options */}
+            <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
+              {/* Partidas Simultâneas */}
+              <label className={`flex items-center gap-2 cursor-pointer select-none px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+                simultaneousDepartures
+                  ? 'bg-amber-400 border-amber-500 text-slate-950 font-black shadow-sm'
+                  : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-amber-400 shadow-xs'
+              }`}>
+                <input
+                  type="checkbox"
+                  checked={simultaneousDepartures}
+                  onChange={(e) => setSimultaneousDepartures(e.target.checked)}
+                  disabled={isExporting}
+                  className="w-4 h-4 shrink-0 text-amber-600 rounded border-slate-300 focus:ring-amber-400 cursor-pointer"
+                />
+                <span>Partidas Simultâneas</span>
+              </label>
+
+              {/* Data de Vigência */}
+              <div className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 shadow-xs min-w-0">
+                <Calendar size={14} className="text-amber-500 shrink-0" />
+                <span className="text-[10px] font-black uppercase text-slate-400 shrink-0">Vigência:</span>
+                <input
+                  type="text"
+                  value={effectiveDate}
+                  onChange={(e) => setEffectiveDate(e.target.value)}
+                  disabled={isExporting}
+                  placeholder="DD/MM/AAAA"
+                  className="w-24 min-w-0 text-xs font-mono font-bold bg-transparent outline-none dark:text-zinc-200"
+                />
+              </div>
+            </div>
           </div>
+
+          {/* Active Company Banner & Optional Route Filter */}
+          {selectedActingCompany && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-400 text-slate-950 shrink-0">
+                  Empresa Ativa no ZIP
+                </span>
+                <span className="font-black text-slate-800 dark:text-amber-200 truncate">
+                  {selectedActingCompany.nome_fantasia || selectedActingCompany.name || selectedActingCompany.razao_social}
+                </span>
+                <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                  (Logo, nome e SAC aplicados a todas as grades selecionadas)
+                </span>
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] font-bold text-slate-700 dark:text-zinc-200 shrink-0">
+                <input
+                  type="checkbox"
+                  checked={filterBySelectedCompany}
+                  onChange={(e) => handleToggleFilterByCompany(e.target.checked)}
+                  disabled={isExporting}
+                  className="w-3.5 h-3.5 text-amber-600 rounded border-slate-300 focus:ring-amber-400 cursor-pointer"
+                />
+                <span>Filtrar apenas rotas vinculadas a esta empresa</span>
+              </label>
+            </div>
+          )}
         </div>
 
         {/* Selection Toolbar */}
         <div className="px-4 sm:px-5 py-3 bg-white dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-600 dark:text-zinc-400 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-black text-slate-900 dark:text-zinc-100">
-              {selectedRouteIds.size} de {routes.length} rotas selecionadas
+              {companyScopedRoutes.filter(r => selectedRouteIds.has(r.id)).length} de {companyScopedRoutes.length} rotas selecionadas
             </span>
-            {selectedRouteIds.size > 0 && (
+            {companyScopedRoutes.filter(r => selectedRouteIds.has(r.id)).length > 0 && (
               <span className="px-2 py-0.5 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 rounded-md text-[10px] font-black border border-amber-300 dark:border-amber-800">
                 Pronto para compactar
               </span>
@@ -569,13 +809,18 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <Bus size={40} className="text-slate-300 dark:text-zinc-700 mb-3" />
               <p className="text-sm font-black text-slate-400 uppercase">Nenhum itinerário encontrado</p>
-              <p className="text-xs text-slate-400 mt-1">Verifique o termo digitado no campo de busca.</p>
+              <p className="text-xs text-slate-400 mt-1">
+                {filterBySelectedCompany
+                  ? 'Nenhuma rota está vinculada diretamente à empresa selecionada. Desmarque o filtro para selecionar qualquer rota.'
+                  : 'Verifique o termo digitado no campo de busca.'}
+              </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {filteredRoutes.map((route) => {
                 const isSelected = selectedRouteIds.has(route.id);
-                const company = companies.find(c => c.id === route.company_id);
+                const routeLinkedCompany = resolveRouteCompany(route);
+                const effectiveCompany = selectedActingCompany || routeLinkedCompany;
                 const totalTimesCount = 
                   (route.schedule?.weekdays?.length || 0) +
                   (route.schedule?.saturday?.length || 0) +
@@ -610,9 +855,10 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                         {route.origin} <span className="text-amber-500 not-italic font-sans">x</span> {route.destination}
                       </h4>
 
-                      {company && (
-                        <p className="text-[10px] font-bold text-slate-400 uppercase mt-1 truncate">
-                          Empresa: {company.nome_fantasia || company.name}
+                      {effectiveCompany && (
+                        <p className={`text-[10px] font-bold uppercase mt-1 truncate ${selectedActingCompany ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
+                          {selectedActingCompany ? 'Atuante: ' : 'Empresa: '}
+                          {effectiveCompany.nome_fantasia || effectiveCompany.name || effectiveCompany.razao_social}
                         </p>
                       )}
                     </div>
@@ -693,7 +939,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             </button>
             <button
               onClick={handleStartBatchExport}
-              disabled={isExporting || selectedRouteIds.size === 0}
+              disabled={isExporting || companyScopedRoutes.filter(r => selectedRouteIds.has(r.id)).length === 0}
               className="flex-1 sm:flex-none px-5 sm:px-8 py-3 bg-gradient-to-r from-amber-400 to-[#ff6a00] hover:from-amber-500 hover:to-[#e65f00] text-slate-950 font-black rounded-xl text-xs uppercase flex items-center justify-center gap-2 shadow-xl border-2 border-slate-950 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {isExporting ? (
@@ -704,7 +950,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               ) : (
                 <>
                   <FileArchive size={16} className="text-slate-950 shrink-0" />
-                  <span>Baixar ZIP ({selectedRouteIds.size} Rotas)</span>
+                  <span>Baixar ZIP ({companyScopedRoutes.filter(r => selectedRouteIds.has(r.id)).length} Rotas)</span>
                 </>
               )}
             </button>
@@ -802,52 +1048,52 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   as="h2"
                   minFontSize={batchPosterMetrics.routeTitleMinPx}
                   maxFontSize={batchPosterMetrics.routeTitleMaxPx}
-                  maxLines={2}
-                  lineHeight={1.22}
+                  maxLines={1}
+                  lineHeight={1.2}
                   fitKey={`broute-${renderingRoute.route.id}-${renderingRoute.lineCode}-${renderingRoute.route.origin}-${renderingRoute.route.destination}-${includeIda}-${includeVolta}`}
-                  className="w-full font-black uppercase italic tracking-tight text-slate-900 flex items-center justify-center flex-wrap gap-x-2 gap-y-1"
+                  className="w-full font-black uppercase italic tracking-tight text-slate-900 flex items-center justify-center flex-nowrap whitespace-nowrap gap-x-2"
                 >
                   {includeIda && includeVolta ? (
                     <>
                       {renderingRoute.lineCode && (
                         <span
-                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
                           style={{ fontSize: '0.72em', lineHeight: 1.15 }}
                         >
                           {renderingRoute.lineCode}
                         </span>
                       )}
-                      <span>{renderingRoute.route.origin}</span>
-                      <span className="text-slate-400 not-italic font-sans" style={{ fontSize: '0.8em' }}>x</span>
-                      <span>{renderingRoute.route.destination}</span>
+                      <span className="whitespace-nowrap">{renderingRoute.route.origin}</span>
+                      <span className="text-slate-400 not-italic font-sans shrink-0" style={{ fontSize: '0.8em' }}>x</span>
+                      <span className="whitespace-nowrap">{renderingRoute.route.destination}</span>
                     </>
                   ) : includeIda ? (
                     <>
                       {renderingRoute.lineCode && (
                         <span
-                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
                           style={{ fontSize: '0.72em', lineHeight: 1.15 }}
                         >
                           {renderingRoute.lineCode}
                         </span>
                       )}
-                      <span>{renderingRoute.route.origin}</span>
-                      <span className="text-amber-500 font-sans font-bold not-italic">➔</span>
-                      <span>{renderingRoute.route.destination}</span>
+                      <span className="whitespace-nowrap">{renderingRoute.route.origin}</span>
+                      <span className="text-amber-500 font-sans font-bold not-italic shrink-0">➔</span>
+                      <span className="whitespace-nowrap">{renderingRoute.route.destination}</span>
                     </>
                   ) : (
                     <>
-                      <span>{renderingRoute.route.destination}</span>
-                      <span className="text-amber-500 font-sans font-bold not-italic">➔</span>
+                      <span className="whitespace-nowrap">{renderingRoute.route.destination}</span>
+                      <span className="text-amber-500 font-sans font-bold not-italic shrink-0">➔</span>
                       {renderingRoute.lineCode && (
                         <span
-                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
                           style={{ fontSize: '0.72em', lineHeight: 1.15 }}
                         >
                           {renderingRoute.lineCode}
                         </span>
                       )}
-                      <span>{renderingRoute.route.origin}</span>
+                      <span className="whitespace-nowrap">{renderingRoute.route.origin}</span>
                     </>
                   )}
                 </AutoFitText>
@@ -896,9 +1142,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                         {list.map((time, idx) => {
                           const leg = renderingRoute.legends.find(l => {
                             if (l.day !== day.key) return false;
-                            if (!simultaneousDepartures && l.direction !== dir) return false;
-                            const tList = (l.times && l.times.length > 0) ? l.times : (l.time ? [l.time] : []);
-                            return tList.includes(time);
+                            if (!matchesLegendDirection(l.direction, dir, simultaneousDepartures)) return false;
+                            return getLegendTimesList(l).includes(time);
                           });
 
                           return (
@@ -986,10 +1231,10 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                                 as="span"
                                 minFontSize={batchPosterMetrics.columnHeaderMinPx}
                                 maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                                maxLines={2}
+                                maxLines={1}
                                 lineHeight={1.15}
                                 fitKey={`bcol-ida-${renderingRoute.route.id}-${renderingRoute.route.origin}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block"
+                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                                 title={`Saída: ${renderingRoute.route.origin}`}
                               >
                                 Saída: {renderingRoute.route.origin}
@@ -1013,10 +1258,10 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                                 as="span"
                                 minFontSize={batchPosterMetrics.columnHeaderMinPx}
                                 maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                                maxLines={2}
+                                maxLines={1}
                                 lineHeight={1.15}
                                 fitKey={`bcol-volta-${renderingRoute.route.id}-${renderingRoute.route.destination}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block"
+                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                                 title={`Saída: ${renderingRoute.route.destination}`}
                               >
                                 Saída: {renderingRoute.route.destination}
@@ -1040,10 +1285,10 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                               as="span"
                               minFontSize={batchPosterMetrics.columnHeaderMinPx}
                               maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                              maxLines={2}
+                              maxLines={1}
                               lineHeight={1.15}
                               fitKey={`bcol-only-ida-${renderingRoute.route.id}-${renderingRoute.route.origin}`}
-                              className="w-full font-black uppercase tracking-wide text-white text-center block"
+                              className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                             >
                               Ponto de Origem: Saídas de {renderingRoute.route.origin}
                             </AutoFitText>
@@ -1062,10 +1307,10 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                               as="span"
                               minFontSize={batchPosterMetrics.columnHeaderMinPx}
                               maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                              maxLines={2}
+                              maxLines={1}
                               lineHeight={1.15}
                               fitKey={`bcol-only-volta-${renderingRoute.route.id}-${renderingRoute.route.destination}`}
-                              className="w-full font-black uppercase tracking-wide text-white text-center block"
+                              className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                             >
                               Ponto de Destino: Saídas de {renderingRoute.route.destination}
                             </AutoFitText>
@@ -1081,7 +1326,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               </div>
 
               {/* 3.5 LEGENDAS (SE EXISTIREM) */}
-              {renderingRoute.legends.length > 0 && (
+              {activeBatchLegends.length > 0 && (
                 <div
                   className="bg-slate-100 border-t-4 border-slate-300 px-5 text-slate-900 shadow-inner"
                   style={{
@@ -1106,7 +1351,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       gridTemplateColumns: `repeat(${batchPosterMetrics.legendCols}, minmax(0, 1fr))`,
                     }}
                   >
-                    {renderingRoute.legends.map((item) => (
+                    {activeBatchLegends.map((item) => (
                       <div
                         key={item.id}
                         className="flex items-start gap-2 bg-white rounded-xl border border-slate-200 shadow-xs min-w-0"

@@ -5,6 +5,15 @@ import { BusRoute, Company, SystemSettings } from '../types';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { computePosterTypographyMetrics } from '../utils/timetableFit';
+import {
+  DirectionalDayTimes,
+  LegendDayKey,
+  LegendDirectionKey,
+  createEmptyDirectionalDayTimes,
+  getLegendTimesList,
+  matchesLegendDirection,
+  sortLegendsAlphabetically,
+} from '../utils/legendUtils';
 import { 
   X, 
   Download, 
@@ -48,7 +57,7 @@ export interface DirectionalTimes {
 export interface TimeLegendEntry {
   id: string;
   day: 'weekdays' | 'saturday' | 'sunday';
-  direction: 'ida' | 'volta';
+  direction: 'ida' | 'volta' | 'both';
   times: string[];
   time?: string;
   symbol: string;
@@ -231,15 +240,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       const fromLocal = saved ? JSON.parse(saved) : [];
       if (initialLegends && initialLegends.length > 0) {
         const map = new Map<string, TimeLegendEntry>();
-        initialLegends.forEach(l => map.set(l.id || `${l.day}_${l.symbol}`, l));
-        fromLocal.forEach((l: any) => {
-          if (l.symbol && !map.has(l.id || `${l.day}_${l.symbol}`)) {
-            map.set(l.id || `${l.day}_${l.symbol}`, l);
-          }
-        });
+        initialLegends.forEach(l => map.set(l.id || `${l.day}_${l.direction || 'ida'}_${l.symbol}`, l));
+        if (Array.isArray(fromLocal)) {
+          fromLocal.forEach((l: any) => {
+            const key = l?.id || `${l?.day}_${l?.direction || 'ida'}_${l?.symbol}`;
+            if (l?.symbol && !map.has(key)) {
+              map.set(key, l);
+            }
+          });
+        }
         return Array.from(map.values());
       }
-      if (fromLocal.length > 0) return fromLocal;
+      if (Array.isArray(fromLocal) && fromLocal.length > 0) return fromLocal;
     } catch (e) {
       // ignore
     }
@@ -256,27 +268,24 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     }
   }, [timeLegends, route.id]);
 
-  // Modal de edição / criação de legenda para múltiplos dias e horários
+  // Modal de edição / criação de legenda para múltiplos dias e horários (independente de origem ou destino)
   const [isLegendModalOpen, setIsLegendModalOpen] = useState(false);
-  const [legendFormDays, setLegendFormDays] = useState<('weekdays' | 'saturday' | 'sunday')[]>(['weekdays', 'saturday']);
-  const [legendFormActiveDay, setLegendFormActiveDay] = useState<'weekdays' | 'saturday' | 'sunday'>('weekdays');
-  const [legendFormDirection, setLegendFormDirection] = useState<'ida' | 'volta'>('ida');
-  const [legendFormTimesByDay, setLegendFormTimesByDay] = useState<Record<'weekdays' | 'saturday' | 'sunday', string[]>>({
-    weekdays: [],
-    saturday: [],
-    sunday: []
-  });
+  const [legendFormDays, setLegendFormDays] = useState<LegendDayKey[]>(['weekdays', 'saturday']);
+  const [legendFormActiveDay, setLegendFormActiveDay] = useState<LegendDayKey>('weekdays');
+  const [legendFormCustomDir, setLegendFormCustomDir] = useState<'ida' | 'volta' | 'both'>('ida');
+  const [legendFormTimesByDayDir, setLegendFormTimesByDayDir] = useState<DirectionalDayTimes>(
+    () => createEmptyDirectionalDayTimes()
+  );
   const [legendFormCustomInput, setLegendFormCustomInput] = useState<string>('');
   const [legendFormSymbol, setLegendFormSymbol] = useState<string>('*');
   const [legendFormText, setLegendFormText] = useState<string>('');
   const [editingLegendId, setEditingLegendId] = useState<string | null>(null);
 
-  const getLegendForTime = (day: 'weekdays' | 'saturday' | 'sunday', direction: 'ida' | 'volta', time: string) => {
+  const getLegendForTime = (day: LegendDayKey, direction: LegendDirectionKey, time: string) => {
     return timeLegends.find(l => {
       if (l.day !== day) return false;
-      if (!simultaneousDepartures && l.direction !== direction) return false;
-      const list = (l.times && l.times.length > 0) ? l.times : (l.time ? [l.time] : []);
-      return list.includes(time);
+      if (!matchesLegendDirection(l.direction, direction, simultaneousDepartures)) return false;
+      return getLegendTimesList(l).includes(time);
     });
   };
 
@@ -292,13 +301,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     timeLegends.forEach(leg => {
       const dayTimes = times[leg.day];
       if (!dayTimes) return;
-      const tList = (leg.times && leg.times.length > 0) ? leg.times : (leg.time ? [leg.time] : []);
+      const tList = getLegendTimesList(leg);
 
       tList.forEach(time => {
-        const exists = (leg.direction === 'ida' && dayTimes.ida?.includes(time)) ||
-                       (leg.direction === 'volta' && dayTimes.volta?.includes(time)) ||
-                       (simultaneousDepartures && (dayTimes.ida?.includes(time) || dayTimes.volta?.includes(time)));
-        if (!exists) return;
+        const existsInIda = matchesLegendDirection(leg.direction, 'ida', simultaneousDepartures) && dayTimes.ida?.includes(time);
+        const existsInVolta = matchesLegendDirection(leg.direction, 'volta', simultaneousDepartures) && dayTimes.volta?.includes(time);
+        if (!existsInIda && !existsInVolta) return;
 
         // Agrupa estritamente pelo símbolo para garantir que cada legenda nunca seja duplicada no cartaz
         const cleanSym = leg.symbol.trim().toLowerCase();
@@ -323,8 +331,55 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     });
 
     list.forEach(item => item.appliedTimes.sort((a, b) => a.localeCompare(b)));
-    return list;
+    return sortLegendsAlphabetically(list);
   }, [timeLegends, times, simultaneousDepartures]);
+
+  const sortedDrawerLegends = useMemo(() => {
+    const map = new Map<string, {
+      legendId: string;
+      originalLegend: TimeLegendEntry;
+      symbol: string;
+      text: string;
+      idaCount: number;
+      voltaCount: number;
+      days: Set<LegendDayKey>;
+      sampleTimes: string[];
+    }>();
+
+    timeLegends.forEach(leg => {
+      if (!leg.symbol) return;
+      const cleanSym = leg.symbol.trim().toLowerCase();
+      const tList = getLegendTimesList(leg);
+      const existing = map.get(cleanSym);
+
+      if (existing) {
+        if (leg.text && !existing.text) existing.text = leg.text;
+        existing.days.add(leg.day);
+        if (leg.direction === 'volta') existing.voltaCount += tList.length;
+        else if (leg.direction === 'both') {
+          existing.idaCount += tList.length;
+          existing.voltaCount += tList.length;
+        } else existing.idaCount += tList.length;
+        tList.forEach(t => {
+          if (!existing.sampleTimes.includes(t)) existing.sampleTimes.push(t);
+        });
+      } else {
+        map.set(cleanSym, {
+          legendId: leg.id,
+          originalLegend: leg,
+          symbol: leg.symbol.trim(),
+          text: leg.text || '',
+          idaCount: leg.direction === 'volta' ? 0 : tList.length,
+          voltaCount: leg.direction === 'ida' ? 0 : tList.length,
+          days: new Set<LegendDayKey>([leg.day]),
+          sampleTimes: [...tList]
+        });
+      }
+    });
+
+    map.forEach(entry => entry.sampleTimes.sort((a, b) => a.localeCompare(b)));
+    return sortLegendsAlphabetically(Array.from(map.values()));
+  }, [timeLegends]);
 
   const posterMetrics = useMemo(() => {
     const legendLengths = activeLegendsList.map(l => (l.text || '').trim().length);
@@ -403,47 +458,67 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     setEditingLegendId(legend.id);
     setLegendFormSymbol(legend.symbol);
     setLegendFormText(legend.text);
-    setLegendFormDirection(legend.direction);
+    setLegendFormCustomDir(legend.direction === 'volta' ? 'volta' : 'ida');
     setLegendFormCustomInput('');
 
-    // Reúne todos os dias onde este símbolo está cadastrado
+    // Reúne todos os dias e sentidos (Origem e Destino) onde este símbolo está cadastrado
     const cleanSym = legend.symbol.trim().toLowerCase();
     const relatedEntries = timeLegends.filter(l => l.symbol.trim().toLowerCase() === cleanSym);
-    const timesByDay: Record<'weekdays' | 'saturday' | 'sunday', string[]> = {
-      weekdays: [],
-      saturday: [],
-      sunday: []
-    };
-    const activeDays: ('weekdays' | 'saturday' | 'sunday')[] = [];
+    const timesByDayDir = createEmptyDirectionalDayTimes();
+    const activeDays: LegendDayKey[] = [];
 
     relatedEntries.forEach(entry => {
-      const tList = (entry.times && entry.times.length > 0) ? entry.times : (entry.time ? [entry.time] : []);
-      timesByDay[entry.day] = Array.from(new Set([...(timesByDay[entry.day] || []), ...tList])).sort();
-      if (!activeDays.includes(entry.day)) activeDays.push(entry.day);
+      const tList = getLegendTimesList(entry);
+      const dayBucket = timesByDayDir[entry.day];
+      if (!dayBucket) return;
+
+      const entryDir = String(entry.direction || 'ida').toLowerCase();
+      if (entryDir === 'volta') {
+        dayBucket.volta = Array.from(new Set([...dayBucket.volta, ...tList])).sort();
+      } else if (entryDir === 'both' || entryDir === 'ambos') {
+        const daySchedule = times[entry.day];
+        tList.forEach(t => {
+          const inIda = daySchedule?.ida?.includes(t);
+          const inVolta = daySchedule?.volta?.includes(t);
+          if (inIda || !inVolta) {
+            if (!dayBucket.ida.includes(t)) dayBucket.ida.push(t);
+          }
+          if (inVolta || !inIda) {
+            if (!dayBucket.volta.includes(t)) dayBucket.volta.push(t);
+          }
+        });
+        dayBucket.ida.sort();
+        dayBucket.volta.sort();
+      } else {
+        dayBucket.ida = Array.from(new Set([...dayBucket.ida, ...tList])).sort();
+      }
+
+      if (tList.length > 0 && !activeDays.includes(entry.day)) {
+        activeDays.push(entry.day);
+      }
     });
 
     if (activeDays.length === 0) activeDays.push(legend.day);
     setLegendFormDays(activeDays);
     setLegendFormActiveDay(legend.day);
-    setLegendFormTimesByDay(timesByDay);
+    setLegendFormTimesByDayDir(timesByDayDir);
     setIsLegendModalOpen(true);
   };
 
   const handleOpenLegendModal = (
-    day?: 'weekdays' | 'saturday' | 'sunday',
-    direction?: 'ida' | 'volta',
+    day?: LegendDayKey,
+    direction?: LegendDirectionKey,
     time?: string
   ) => {
-    const targetDay = day || activeDrawerTab || 'weekdays';
-    const targetDirection = direction || 'ida';
+    const targetDay: LegendDayKey = day || activeDrawerTab || 'weekdays';
+    const targetDirection: LegendDirectionKey = direction || 'ida';
 
     if (time) {
-      // Se este horário já possui legenda, abre diretamente para edição de múltiplos dias
+      // Se este horário já possui legenda, abre diretamente para edição de múltiplos dias/sentidos
       const existing = timeLegends.find(l => {
         if (l.day !== targetDay) return false;
-        if (!simultaneousDepartures && l.direction !== targetDirection) return false;
-        const list = (l.times && l.times.length > 0) ? l.times : (l.time ? [l.time] : []);
-        return list.includes(time);
+        if (!matchesLegendDirection(l.direction, targetDirection, simultaneousDepartures)) return false;
+        return getLegendTimesList(l).includes(time);
       });
 
       if (existing) {
@@ -454,14 +529,20 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
     setLegendFormDays([targetDay]);
     setLegendFormActiveDay(targetDay);
-    setLegendFormDirection(targetDirection);
+    setLegendFormCustomDir(targetDirection);
     setLegendFormCustomInput('');
     setEditingLegendId(null);
-    setLegendFormTimesByDay({
-      weekdays: targetDay === 'weekdays' && time ? [time] : [],
-      saturday: targetDay === 'saturday' && time ? [time] : [],
-      sunday: targetDay === 'sunday' && time ? [time] : []
-    });
+
+    const initialDirMap = createEmptyDirectionalDayTimes();
+    if (time) {
+      if (simultaneousDepartures) {
+        initialDirMap[targetDay].ida = [time];
+        initialDirMap[targetDay].volta = [time];
+      } else {
+        initialDirMap[targetDay][targetDirection] = [time];
+      }
+    }
+    setLegendFormTimesByDayDir(initialDirMap);
 
     const usedSymbols = new Set(timeLegends.map(l => l.symbol));
     const candidates = ['*', '**', '***', '(1)', '(2)', '(3)', '(A)', '(B)'];
@@ -478,30 +559,45 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     setIsLegendModalOpen(true);
   };
 
-  const toggleLegendTimeForDay = (day: 'weekdays' | 'saturday' | 'sunday', t: string) => {
-    setLegendFormTimesByDay(prev => {
-      const current = prev[day] || [];
+  const toggleLegendTimeForDayDir = (day: LegendDayKey, dir: LegendDirectionKey, t: string) => {
+    setLegendFormTimesByDayDir(prev => {
+      if (simultaneousDepartures) {
+        const current = prev[day].ida || [];
+        const updated = current.includes(t) ? current.filter(x => x !== t) : [...current, t].sort();
+        return { ...prev, [day]: { ida: updated, volta: [...updated] } };
+      }
+      const current = prev[day][dir] || [];
       const updated = current.includes(t) ? current.filter(x => x !== t) : [...current, t].sort();
-      return { ...prev, [day]: updated };
+      return {
+        ...prev,
+        [day]: {
+          ...prev[day],
+          [dir]: updated,
+        },
+      };
     });
   };
 
-  const handleSelectAllLegendTimesForDay = (day: 'weekdays' | 'saturday' | 'sunday') => {
-    const avTimes = simultaneousDepartures 
-      ? times[day].ida 
-      : legendFormDirection === 'ida' 
-        ? times[day].ida 
-        : times[day].volta;
-    setLegendFormTimesByDay(prev => ({
-      ...prev,
-      [day]: [...avTimes]
-    }));
+  const handleSelectAllLegendTimesForDay = (day: LegendDayKey, target: 'ida' | 'volta' | 'both' = 'both') => {
+    setLegendFormTimesByDayDir(prev => {
+      if (simultaneousDepartures) {
+        const allUnified = Array.from(new Set([...(times[day].ida || []), ...(times[day].volta || [])])).sort();
+        return { ...prev, [day]: { ida: allUnified, volta: [...allUnified] } };
+      }
+      return {
+        ...prev,
+        [day]: {
+          ida: target === 'ida' || target === 'both' ? [...(times[day].ida || [])] : prev[day].ida,
+          volta: target === 'volta' || target === 'both' ? [...(times[day].volta || [])] : prev[day].volta,
+        },
+      };
+    });
   };
 
-  const handleClearAllLegendTimesForDay = (day: 'weekdays' | 'saturday' | 'sunday') => {
-    setLegendFormTimesByDay(prev => ({
+  const handleClearAllLegendTimesForDay = (day: LegendDayKey) => {
+    setLegendFormTimesByDayDir(prev => ({
       ...prev,
-      [day]: []
+      [day]: { ida: [], volta: [] }
     }));
   };
 
@@ -512,21 +608,47 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       .map(s => s.trim())
       .filter(Boolean);
 
-    setLegendFormTimesByDay(prev => {
-      const current = prev[legendFormActiveDay] || [];
-      const merged = Array.from(new Set([...current, ...parts])).sort();
-      return { ...prev, [legendFormActiveDay]: merged };
+    setLegendFormTimesByDayDir(prev => {
+      const dayObj = prev[legendFormActiveDay];
+      if (simultaneousDepartures || legendFormCustomDir === 'both') {
+        return {
+          ...prev,
+          [legendFormActiveDay]: {
+            ida: Array.from(new Set([...dayObj.ida, ...parts])).sort(),
+            volta: Array.from(new Set([...dayObj.volta, ...parts])).sort(),
+          }
+        };
+      }
+      return {
+        ...prev,
+        [legendFormActiveDay]: {
+          ...dayObj,
+          [legendFormCustomDir]: Array.from(new Set([...dayObj[legendFormCustomDir], ...parts])).sort(),
+        }
+      };
     });
     setLegendFormCustomInput('');
   };
 
+  const getDaySelectedCount = (day: LegendDayKey) => {
+    if (simultaneousDepartures) {
+      return Array.from(
+        new Set([...(legendFormTimesByDayDir[day]?.ida || []), ...(legendFormTimesByDayDir[day]?.volta || [])])
+      ).length;
+    }
+    return (
+      (legendFormTimesByDayDir[day]?.ida?.length || 0) +
+      (legendFormTimesByDayDir[day]?.volta?.length || 0)
+    );
+  };
+
   const totalSelectedLegendTimesCount = useMemo(() => {
     return (
-      (legendFormTimesByDay.weekdays?.length || 0) +
-      (legendFormTimesByDay.saturday?.length || 0) +
-      (legendFormTimesByDay.sunday?.length || 0)
+      getDaySelectedCount('weekdays') +
+      getDaySelectedCount('saturday') +
+      getDaySelectedCount('sunday')
     );
-  }, [legendFormTimesByDay]);
+  }, [legendFormTimesByDayDir, simultaneousDepartures]);
 
   const handleSaveLegend = () => {
     if (totalSelectedLegendTimesCount === 0) {
@@ -542,23 +664,36 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     const cleanText = legendFormText.trim();
 
     setTimeLegends(prev => {
-      // Remove entradas antigas associadas a este id ou símbolo para reconstruir limpo
-      let updated = prev.filter(l => {
+      // Remove entradas antigas associadas a este id ou símbolo para reconstruir limpo em todos os sentidos selecionados
+      const updated = prev.filter(l => {
         if (editingLegendId && l.id === editingLegendId) return false;
         if (l.symbol.trim().toLowerCase() === cleanSymbol.toLowerCase()) return false;
         return true;
       });
 
-      // Cria entradas para cada dia selecionado que tenha horários
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
-        const selected = legendFormTimesByDay[day] || [];
-        if (selected.length > 0) {
+        const idaSelected = [...(legendFormTimesByDayDir[day]?.ida || [])].sort();
+        const voltaSelected = [...(legendFormTimesByDayDir[day]?.volta || [])].sort();
+
+        if (idaSelected.length > 0) {
           updated.push({
-            id: `leg_${day}_${cleanSymbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            id: `leg_${day}_ida_${cleanSymbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
             day,
-            direction: legendFormDirection,
-            times: [...selected].sort(),
-            time: selected[0] || '',
+            direction: 'ida',
+            times: idaSelected,
+            time: idaSelected[0] || '',
+            symbol: cleanSymbol,
+            text: cleanText
+          });
+        }
+
+        if (voltaSelected.length > 0) {
+          updated.push({
+            id: `leg_${day}_volta_${cleanSymbol}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            day,
+            direction: 'volta',
+            times: voltaSelected,
+            time: voltaSelected[0] || '',
             symbol: cleanSymbol,
             text: cleanText
           });
@@ -568,7 +703,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       return updated;
     });
 
-    addToast?.(`Legenda salva com sucesso para todos os ${totalSelectedLegendTimesCount} horários selecionados!`, "success");
+    addToast?.(`Legenda salva com sucesso para todos os ${totalSelectedLegendTimesCount} horário(s) selecionados!`, "success");
     setIsLegendModalOpen(false);
   };
 
@@ -1600,7 +1735,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     </button>
                   </div>
 
-                  {timeLegends.length === 0 ? (
+                  {sortedDrawerLegends.length === 0 ? (
                     <div className="p-3 bg-white dark:bg-zinc-900 rounded-xl border border-dashed border-amber-300 dark:border-zinc-700 text-center">
                       <p className="text-xs text-slate-600 dark:text-zinc-400">
                         Nenhuma legenda de itinerário criada ainda. Clique em <strong>Nova Legenda</strong> ou no ícone <Tag size={12} className="inline text-amber-500" /> ao lado de qualquer horário para adicionar observações como "Passa pelo Centro".
@@ -1608,30 +1743,30 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {timeLegends.map(leg => {
-                        const tList = (leg.times && leg.times.length > 0) ? leg.times : (leg.time ? [leg.time] : []);
+                      {sortedDrawerLegends.map(entry => {
+                        const dayNames = Array.from(entry.days).map(d =>
+                          d === 'weekdays' ? 'Úteis' : d === 'saturday' ? 'Sáb' : 'Dom'
+                        );
                         return (
                           <div 
-                            key={leg.id}
-                            onClick={() => handleEditLegend(leg)}
+                            key={entry.legendId}
+                            onClick={() => handleEditLegend(entry.originalLegend)}
                             className="flex items-start justify-between p-2.5 bg-white dark:bg-zinc-900 hover:bg-amber-50/50 dark:hover:bg-zinc-800/80 rounded-xl border border-amber-200 dark:border-zinc-700 hover:border-amber-400 shadow-xs cursor-pointer group transition-all"
                             title="Clique para editar esta legenda"
                           >
                             <div className="flex items-start gap-2 min-w-0">
                               <span className="font-mono font-black text-slate-950 bg-amber-400 px-2 py-0.5 rounded text-xs shrink-0 mt-0.5 shadow-xs">
-                                {leg.symbol}
+                                {entry.symbol}
                               </span>
                               <div className="min-w-0">
                                 <span className="font-bold text-xs text-slate-900 dark:text-zinc-100 block leading-tight truncate group-hover:text-amber-600">
-                                  {leg.text}
+                                  {entry.text || 'Sem descrição'}
                                 </span>
-                                <span className="text-[10px] text-slate-500 dark:text-zinc-400 block font-mono mt-0.5">
-                                  {tList.length === 1 ? (
-                                    <>Horário: <strong className="text-slate-800 dark:text-zinc-200">{tList[0]}</strong></>
-                                  ) : (
-                                    <>Horários ({tList.length}): <strong className="text-slate-800 dark:text-zinc-200">{tList.join(', ')}</strong></>
-                                  )}
-                                  {' '}• {leg.day === 'weekdays' ? 'Dias Úteis' : leg.day === 'saturday' ? 'Sábado' : 'Domingo'} {simultaneousDepartures ? '(Simultâneo)' : `(${leg.direction.toUpperCase()})`}
+                                <span className="text-[10px] text-slate-500 dark:text-zinc-400 block font-mono mt-0.5 truncate">
+                                  {simultaneousDepartures
+                                    ? `${entry.sampleTimes.length} horário(s)`
+                                    : `Origem: ${entry.idaCount} • Destino: ${entry.voltaCount}`}
+                                  {' '}• {dayNames.join(', ')}
                                 </span>
                               </div>
                             </div>
@@ -1641,7 +1776,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleEditLegend(leg);
+                                  handleEditLegend(entry.originalLegend);
                                 }}
                                 className="px-2 py-1 text-slate-700 dark:text-zinc-200 hover:text-amber-700 hover:bg-amber-100 dark:hover:bg-zinc-800 rounded-lg flex items-center gap-1 text-[11px] font-bold transition-colors"
                                 title="Editar esta legenda"
@@ -1653,7 +1788,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleRemoveLegend(leg.id);
+                                  handleRemoveLegend(entry.legendId);
                                 }}
                                 className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-zinc-800 rounded-lg transition-colors"
                                 title="Remover esta legenda"
@@ -1847,52 +1982,52 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     as="h2"
                     minFontSize={posterMetrics.routeTitleMinPx}
                     maxFontSize={posterMetrics.routeTitleMaxPx}
-                    maxLines={2}
-                    lineHeight={1.22}
+                    maxLines={1}
+                    lineHeight={1.2}
                     fitKey={`route-${lineCode}-${route.origin}-${route.destination}-${includeIda}-${includeVolta}-${posterMetrics.routeTitleMaxPx}`}
-                    className="w-full font-black uppercase italic tracking-tight text-slate-900 flex items-center justify-center flex-wrap gap-x-2 gap-y-1"
+                    className="w-full font-black uppercase italic tracking-tight text-slate-900 flex items-center justify-center flex-nowrap whitespace-nowrap gap-x-2"
                   >
                     {includeIda && includeVolta ? (
                       <>
                         {lineCode && (
                           <span
-                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
                             style={{ fontSize: '0.72em', lineHeight: 1.15 }}
                           >
                             {lineCode}
                           </span>
                         )}
-                        <span>{route.origin}</span>
-                        <span className="text-slate-400 not-italic font-sans" style={{ fontSize: '0.8em' }}>x</span>
-                        <span>{route.destination}</span>
+                        <span className="whitespace-nowrap">{route.origin}</span>
+                        <span className="text-slate-400 not-italic font-sans shrink-0" style={{ fontSize: '0.8em' }}>x</span>
+                        <span className="whitespace-nowrap">{route.destination}</span>
                       </>
                     ) : includeIda ? (
                       <>
                         {lineCode && (
                           <span
-                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
                             style={{ fontSize: '0.72em', lineHeight: 1.15 }}
                           >
                             {lineCode}
                           </span>
                         )}
-                        <span>{route.origin}</span>
-                        <span className="text-amber-500 font-sans font-bold not-italic">➔</span>
-                        <span>{route.destination}</span>
+                        <span className="whitespace-nowrap">{route.origin}</span>
+                        <span className="text-amber-500 font-sans font-bold not-italic shrink-0">➔</span>
+                        <span className="whitespace-nowrap">{route.destination}</span>
                       </>
                     ) : (
                       <>
-                        <span>{route.destination}</span>
-                        <span className="text-amber-500 font-sans font-bold not-italic">➔</span>
+                        <span className="whitespace-nowrap">{route.destination}</span>
+                        <span className="text-amber-500 font-sans font-bold not-italic shrink-0">➔</span>
                         {lineCode && (
                           <span
-                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0"
+                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
                             style={{ fontSize: '0.72em', lineHeight: 1.15 }}
                           >
                             {lineCode}
                           </span>
                         )}
-                        <span>{route.origin}</span>
+                        <span className="whitespace-nowrap">{route.origin}</span>
                       </>
                     )}
                   </AutoFitText>
@@ -1977,10 +2112,10 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                   as="span"
                                   minFontSize={posterMetrics.columnHeaderMinPx}
                                   maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                  maxLines={2}
+                                  maxLines={1}
                                   lineHeight={1.15}
                                   fitKey={`col-ida-${route.origin}-${posterMetrics.columnHeaderMaxPx}`}
-                                  className="w-full font-black uppercase tracking-wide text-white text-center block"
+                                  className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                                   title={`Saída: ${route.origin}`}
                                 >
                                   Saída: {route.origin}
@@ -2004,10 +2139,10 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                   as="span"
                                   minFontSize={posterMetrics.columnHeaderMinPx}
                                   maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                  maxLines={2}
+                                  maxLines={1}
                                   lineHeight={1.15}
                                   fitKey={`col-volta-${route.destination}-${posterMetrics.columnHeaderMaxPx}`}
-                                  className="w-full font-black uppercase tracking-wide text-white text-center block"
+                                  className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                                   title={`Saída: ${route.destination}`}
                                 >
                                   Saída: {route.destination}
@@ -2032,10 +2167,10 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                 as="span"
                                 minFontSize={posterMetrics.columnHeaderMinPx}
                                 maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                maxLines={2}
+                                maxLines={1}
                                 lineHeight={1.15}
                                 fitKey={`col-only-ida-${route.origin}-${posterMetrics.columnHeaderMaxPx}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block"
+                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                               >
                                 Ponto de Origem: Saídas de {route.origin}
                               </AutoFitText>
@@ -2055,10 +2190,10 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                 as="span"
                                 minFontSize={posterMetrics.columnHeaderMinPx}
                                 maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                maxLines={2}
+                                maxLines={1}
                                 lineHeight={1.15}
                                 fitKey={`col-only-volta-${route.destination}-${posterMetrics.columnHeaderMaxPx}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block"
+                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
                               >
                                 Ponto de Destino: Saídas de {route.destination}
                               </AutoFitText>
@@ -2341,37 +2476,25 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
                 {/* Corpo do Formulário de Legenda */}
                 <div className="p-5 space-y-5 overflow-y-auto max-h-[75vh] custom-scrollbar">
-                  {/* 1. Dia e Sentido */}
+                  {/* 1. Dias da Operação (Origem e Destino livres por horário) */}
                   <div className="bg-slate-50 dark:bg-zinc-800/50 p-4 rounded-2xl border border-slate-200 dark:border-zinc-700 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-700 pb-2">
                       <div className="flex items-center gap-2">
-                        <Calendar size={16} className="text-amber-500" />
+                        <Calendar size={16} className="text-amber-500 shrink-0" />
                         <div>
                           <label className="text-xs font-black uppercase text-slate-800 dark:text-zinc-200">
-                            1. Dias da Operação (Selecione um ou vários)
+                            1. Dias e Horários (Origem e Destino)
                           </label>
                           <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            Marque os dias em que deseja sincronizar esta mesma legenda.
+                            Associe esta legenda a horários da Origem, do Destino ou de ambos os sentidos ao mesmo tempo.
                           </p>
                         </div>
                       </div>
 
-                      {/* Sentido */}
-                      <div>
-                        {simultaneousDepartures ? (
-                          <div className="px-3 py-1.5 bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl text-[11px] font-bold text-slate-900 dark:text-amber-200">
-                            Partidas Simultâneas (Ida e Volta)
-                          </div>
-                        ) : (
-                          <select
-                            value={legendFormDirection}
-                            onChange={(e) => setLegendFormDirection(e.target.value as 'ida' | 'volta')}
-                            className="px-3 py-1.5 bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-500"
-                          >
-                            <option value="ida">Sentido Ida ({route.origin})</option>
-                            <option value="volta">Sentido Volta ({route.destination})</option>
-                          </select>
-                        )}
+                      <div className="px-3 py-1.5 bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl text-[11px] font-bold text-slate-900 dark:text-amber-200 shrink-0">
+                        {simultaneousDepartures
+                          ? 'Partidas Simultâneas (Ida e Volta)'
+                          : 'Origem & Destino livres por horário'}
                       </div>
                     </div>
 
@@ -2382,22 +2505,23 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         { id: 'saturday', label: 'Sábados', short: 'Sábado' },
                         { id: 'sunday', label: 'Domingos e Feriados', short: 'Domingo' }
                       ].map(d => {
-                        const isDayActive = legendFormDays.includes(d.id as any);
-                        const count = legendFormTimesByDay[d.id as keyof typeof legendFormTimesByDay]?.length || 0;
+                        const dayId = d.id as LegendDayKey;
+                        const isDayActive = legendFormDays.includes(dayId);
+                        const count = getDaySelectedCount(dayId);
                         return (
                           <button
                             key={d.id}
                             type="button"
                             onClick={() => {
                               setLegendFormDays(prev => {
-                                if (prev.includes(d.id as any)) {
+                                if (prev.includes(dayId)) {
                                   if (prev.length === 1) return prev;
-                                  return prev.filter(x => x !== d.id);
+                                  return prev.filter(x => x !== dayId);
                                 } else {
-                                  return [...prev, d.id as any];
+                                  return [...prev, dayId];
                                 }
                               });
-                              setLegendFormActiveDay(d.id as any);
+                              setLegendFormActiveDay(dayId);
                             }}
                             className={`p-2.5 rounded-xl border text-left flex items-center justify-between transition-all ${
                               isDayActive
@@ -2405,12 +2529,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                 : 'bg-white dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:border-amber-300'
                             }`}
                           >
-                            <div className="flex items-center gap-2">
-                              {isDayActive ? <CheckSquare size={15} className="text-slate-950" /> : <Square size={15} className="text-slate-400" />}
-                              <span className="text-xs">{d.label}</span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              {isDayActive ? <CheckSquare size={15} className="text-slate-950 shrink-0" /> : <Square size={15} className="text-slate-400 shrink-0" />}
+                              <span className="text-xs truncate">{d.label}</span>
                             </div>
                             {count > 0 && (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-black bg-slate-950 text-amber-300">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-black bg-slate-950 text-amber-300 shrink-0">
                                 {count}
                               </span>
                             )}
@@ -2420,11 +2544,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     </div>
                   </div>
 
-                  {/* 2. Seleção de Múltiplos Horários por Dia */}
+                  {/* 2. Seleção de Múltiplos Horários por Dia e Sentido */}
                   <div className="bg-slate-50 dark:bg-zinc-800/40 p-4 rounded-2xl border border-slate-200 dark:border-zinc-700 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-700 pb-2">
                       {/* Abas dos dias selecionados */}
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         {legendFormDays.map(dayKey => (
                           <button
                             key={dayKey}
@@ -2436,19 +2560,37 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                 : 'bg-slate-200 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-300'
                             }`}
                           >
-                            {dayKey === 'weekdays' ? 'Dias Úteis' : dayKey === 'saturday' ? 'Sábado' : 'Domingo'} ({legendFormTimesByDay[dayKey]?.length || 0})
+                            {dayKey === 'weekdays' ? 'Dias Úteis' : dayKey === 'saturday' ? 'Sábado' : 'Domingo'} ({getDaySelectedCount(dayKey)})
                           </button>
                         ))}
                       </div>
 
                       {/* Ações rápidas */}
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!simultaneousDepartures && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAllLegendTimesForDay(legendFormActiveDay, 'ida')}
+                              className="px-2 py-1 bg-white dark:bg-zinc-800 hover:bg-amber-50 dark:hover:bg-zinc-700 border border-slate-300 dark:border-zinc-600 rounded-lg text-[10px] font-bold text-slate-700 dark:text-zinc-300 transition-colors"
+                            >
+                              Todos Origem
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAllLegendTimesForDay(legendFormActiveDay, 'volta')}
+                              className="px-2 py-1 bg-white dark:bg-zinc-800 hover:bg-amber-50 dark:hover:bg-zinc-700 border border-slate-300 dark:border-zinc-600 rounded-lg text-[10px] font-bold text-slate-700 dark:text-zinc-300 transition-colors"
+                            >
+                              Todos Destino
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
-                          onClick={() => handleSelectAllLegendTimesForDay(legendFormActiveDay)}
+                          onClick={() => handleSelectAllLegendTimesForDay(legendFormActiveDay, 'both')}
                           className="px-2.5 py-1 bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 border border-slate-300 dark:border-zinc-600 rounded-lg text-[10px] font-bold text-slate-700 dark:text-zinc-300 transition-colors"
                         >
-                          Selecionar Todos ({legendFormActiveDay === 'weekdays' ? 'Úteis' : legendFormActiveDay === 'saturday' ? 'Sáb' : 'Dom'})
+                          Todos ({legendFormActiveDay === 'weekdays' ? 'Úteis' : legendFormActiveDay === 'saturday' ? 'Sáb' : 'Dom'})
                         </button>
                         <button
                           type="button"
@@ -2460,36 +2602,37 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Grade de chips clicáveis dos horários cadastrados para o dia ativo */}
-                    {(() => {
-                      const avTimes = simultaneousDepartures 
-                        ? times[legendFormActiveDay].ida 
-                        : legendFormDirection === 'ida' 
-                          ? times[legendFormActiveDay].ida 
-                          : times[legendFormActiveDay].volta;
+                    {/* Grade de chips clicáveis para Origem (IDA) e Destino (VOLTA) */}
+                    {simultaneousDepartures ? (
+                      (() => {
+                        const avUnified = Array.from(
+                          new Set([...(times[legendFormActiveDay].ida || []), ...(times[legendFormActiveDay].volta || [])])
+                        ).sort();
+                        const selectedSet = new Set([
+                          ...(legendFormTimesByDayDir[legendFormActiveDay]?.ida || []),
+                          ...(legendFormTimesByDayDir[legendFormActiveDay]?.volta || []),
+                        ]);
+                        const allDisplayTimes = Array.from(new Set([...avUnified, ...Array.from(selectedSet)])).sort();
 
-                      const selectedForDay = legendFormTimesByDay[legendFormActiveDay] || [];
+                        if (allDisplayTimes.length === 0) {
+                          return (
+                            <div className="p-3 bg-amber-50/60 dark:bg-amber-950/30 rounded-xl border border-dashed border-amber-300 dark:border-amber-800 text-center">
+                              <p className="text-xs text-amber-800 dark:text-amber-300">
+                                Não há horários cadastrados em {legendFormActiveDay === 'weekdays' ? 'Dias Úteis' : legendFormActiveDay === 'saturday' ? 'Sábados' : 'Domingos'}. Digite horários avulsos abaixo.
+                              </p>
+                            </div>
+                          );
+                        }
 
-                      if (avTimes.length === 0) {
                         return (
-                          <div className="p-3 bg-amber-50/60 dark:bg-amber-950/30 rounded-xl border border-dashed border-amber-300 dark:border-amber-800 text-center">
-                            <p className="text-xs text-amber-800 dark:text-amber-300">
-                              Não há horários cadastrados em {legendFormActiveDay === 'weekdays' ? 'Dias Úteis' : legendFormActiveDay === 'saturday' ? 'Sábados' : 'Domingos'}. Digite horários avulsos abaixo.
-                            </p>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap gap-2 p-2.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-700 max-h-36 overflow-y-auto custom-scrollbar">
-                            {avTimes.map(t => {
-                              const isSelected = selectedForDay.includes(t);
+                          <div className="flex flex-wrap gap-2 p-2.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-700 max-h-40 overflow-y-auto custom-scrollbar">
+                            {allDisplayTimes.map(t => {
+                              const isSelected = selectedSet.has(t);
                               return (
                                 <button
                                   type="button"
-                                  key={t}
-                                  onClick={() => toggleLegendTimeForDay(legendFormActiveDay, t)}
+                                  key={`sim-${t}`}
+                                  onClick={() => toggleLegendTimeForDayDir(legendFormActiveDay, 'ida', t)}
                                   className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold flex items-center gap-1.5 transition-all active:scale-95 ${
                                     isSelected
                                       ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-500 shadow-sm font-black'
@@ -2506,12 +2649,87 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                               );
                             })}
                           </div>
-                        </div>
-                      );
-                    })()}
+                        );
+                      })()
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {([
+                          { dir: 'ida' as const, badge: 'ORIGEM (IDA)', pointLabel: route.origin || 'Origem', badgeCls: 'bg-yellow-400 text-slate-950' },
+                          { dir: 'volta' as const, badge: 'DESTINO (VOLTA)', pointLabel: route.destination || 'Destino', badgeCls: 'bg-amber-400 text-slate-950' },
+                        ]).map(({ dir, badge, pointLabel, badgeCls }) => {
+                          const selectedForDir = legendFormTimesByDayDir[legendFormActiveDay]?.[dir] || [];
+                          const availableForDir = Array.from(
+                            new Set([...(times[legendFormActiveDay]?.[dir] || []), ...selectedForDir])
+                          ).sort();
+
+                          return (
+                            <div
+                              key={dir}
+                              className="bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-700 p-2.5 flex flex-col gap-2"
+                            >
+                              <div className="flex items-center justify-between gap-1.5 border-b border-slate-100 dark:border-zinc-800 pb-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${badgeCls}`}>
+                                    {badge}
+                                  </span>
+                                  <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-200 truncate" title={pointLabel}>
+                                    {pointLabel}
+                                  </span>
+                                </div>
+                                <span className="text-[10px] font-mono font-black text-amber-600 dark:text-amber-400 shrink-0">
+                                  {selectedForDir.length}/{availableForDir.length}
+                                </span>
+                              </div>
+
+                              {availableForDir.length === 0 ? (
+                                <p className="text-[11px] text-slate-400 dark:text-zinc-500 italic py-2 text-center">
+                                  Sem horários neste sentido.
+                                </p>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto custom-scrollbar">
+                                  {availableForDir.map(t => {
+                                    const isSelected = selectedForDir.includes(t);
+                                    return (
+                                      <button
+                                        type="button"
+                                        key={`${dir}-${t}`}
+                                        onClick={() => toggleLegendTimeForDayDir(legendFormActiveDay, dir, t)}
+                                        className={`px-2.5 py-1 rounded-xl text-xs font-mono font-bold flex items-center gap-1 transition-all active:scale-95 ${
+                                          isSelected
+                                            ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-500 shadow-sm font-black'
+                                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 border border-slate-200 dark:border-zinc-700'
+                                        }`}
+                                      >
+                                        {isSelected ? (
+                                          <Check size={12} className="stroke-[3] text-slate-950" />
+                                        ) : (
+                                          <Square size={12} className="text-slate-400 dark:text-zinc-500" />
+                                        )}
+                                        <span>{t}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {/* Adicionar horário avulso para o dia ativo */}
                     <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center pt-1">
+                      {!simultaneousDepartures && (
+                        <select
+                          value={legendFormCustomDir}
+                          onChange={(e) => setLegendFormCustomDir(e.target.value as 'ida' | 'volta' | 'both')}
+                          className="px-2.5 py-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-500 shrink-0"
+                        >
+                          <option value="ida">Origem ({route.origin})</option>
+                          <option value="volta">Destino ({route.destination})</option>
+                          <option value="both">Origem e Destino</option>
+                        </select>
+                      )}
                       <input
                         type="text"
                         value={legendFormCustomInput}
@@ -2530,7 +2748,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       </button>
                     </div>
 
-                    {/* Resumo de todos os horários marcados em todos os dias */}
+                    {/* Resumo de todos os horários marcados em todos os dias e sentidos */}
                     {totalSelectedLegendTimesCount > 0 && (
                       <div className="pt-2 border-t border-slate-200 dark:border-zinc-700 space-y-1.5">
                         <div className="text-[10px] font-black uppercase text-slate-500 flex items-center justify-between">
@@ -2538,24 +2756,48 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {(['weekdays', 'saturday', 'sunday'] as const).map(d => {
-                            const list = legendFormTimesByDay[d] || [];
-                            if (list.length === 0) return null;
+                            const idaList = legendFormTimesByDayDir[d]?.ida || [];
+                            const voltaList = legendFormTimesByDayDir[d]?.volta || [];
+                            if (idaList.length === 0 && voltaList.length === 0) return null;
                             const dLabel = d === 'weekdays' ? 'Úteis' : d === 'saturday' ? 'Sáb' : 'Dom';
                             return (
-                              <div key={d} className="flex items-center gap-1 bg-amber-100/70 dark:bg-amber-950/60 p-1 rounded-lg border border-amber-300 dark:border-amber-800">
+                              <div key={d} className="flex flex-wrap items-center gap-1.5 bg-amber-100/70 dark:bg-amber-950/60 p-1.5 rounded-lg border border-amber-300 dark:border-amber-800">
                                 <span className="text-[9px] font-black uppercase px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded">
                                   {dLabel}
                                 </span>
-                                <div className="flex flex-wrap gap-1">
-                                  {list.map(t => (
-                                    <span key={t} className="px-1.5 py-0.5 bg-white dark:bg-zinc-800 rounded font-mono text-[10px] font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1">
-                                      <span>{t}</span>
-                                      <button type="button" onClick={() => toggleLegendTimeForDay(d, t)} className="text-red-500 hover:text-red-700">
-                                        <X size={10} />
-                                      </button>
-                                    </span>
-                                  ))}
-                                </div>
+                                {simultaneousDepartures ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {Array.from(new Set([...idaList, ...voltaList])).sort().map(t => (
+                                      <span key={`${d}-sim-${t}`} className="px-1.5 py-0.5 bg-white dark:bg-zinc-800 rounded font-mono text-[10px] font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1">
+                                        <span>{t}</span>
+                                        <button type="button" onClick={() => toggleLegendTimeForDayDir(d, 'ida', t)} className="text-red-500 hover:text-red-700">
+                                          <X size={10} />
+                                        </button>
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <>
+                                    {idaList.map(t => (
+                                      <span key={`${d}-ida-${t}`} className="px-1.5 py-0.5 bg-white dark:bg-zinc-800 rounded font-mono text-[10px] font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1">
+                                        <span className="text-[8px] font-sans font-black text-amber-600 uppercase">Ori</span>
+                                        <span>{t}</span>
+                                        <button type="button" onClick={() => toggleLegendTimeForDayDir(d, 'ida', t)} className="text-red-500 hover:text-red-700">
+                                          <X size={10} />
+                                        </button>
+                                      </span>
+                                    ))}
+                                    {voltaList.map(t => (
+                                      <span key={`${d}-volta-${t}`} className="px-1.5 py-0.5 bg-white dark:bg-zinc-800 rounded font-mono text-[10px] font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1">
+                                        <span className="text-[8px] font-sans font-black text-orange-600 uppercase">Des</span>
+                                        <span>{t}</span>
+                                        <button type="button" onClick={() => toggleLegendTimeForDayDir(d, 'volta', t)} className="text-red-500 hover:text-red-700">
+                                          <X size={10} />
+                                        </button>
+                                      </span>
+                                    ))}
+                                  </>
+                                )}
                               </div>
                             );
                           })}
@@ -2816,7 +3058,9 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           </span>
                           <div className="inline-flex items-center gap-2 bg-white/10 px-3 py-1.5 rounded-xl border border-yellow-400/60 shadow-xs">
                             <span className="font-mono text-sm font-black text-white">
-                              {legendFormTimesByDay[legendFormActiveDay]?.[0] || '06:30'}
+                              {legendFormTimesByDayDir[legendFormActiveDay]?.ida?.[0] ||
+                                legendFormTimesByDayDir[legendFormActiveDay]?.volta?.[0] ||
+                                '06:30'}
                             </span>
                             <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black text-xs font-mono rounded-md shadow-xs">
                               {legendFormSymbol || '*'}

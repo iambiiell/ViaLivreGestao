@@ -15,6 +15,12 @@ import {
   ListChecks
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import {
+  DirectionalDayTimes,
+  LegendDirectionKey,
+  createEmptyDirectionalDayTimes,
+  sortLegendsAlphabetically,
+} from '../utils/legendUtils';
 
 export interface LegendOption {
   symbol: string;
@@ -31,6 +37,7 @@ export interface LegendSymbolSelectorModalProps {
     symbol: string; 
     text: string;
     selectedTimesByDay: Record<OperationDayKey, string[]>;
+    selectedTimesByDayDir: DirectionalDayTimes;
     originalSymbol?: string;
   }) => void;
   onDelete?: () => void;
@@ -40,10 +47,16 @@ export interface LegendSymbolSelectorModalProps {
   originalSymbol?: string;
   targetTime?: string;
   targetDay?: OperationDayKey;
+  targetDirection?: 'IDA' | 'VOLTA' | 'ida' | 'volta';
+  originLabel?: string;
+  destinationLabel?: string;
   availableTimesByDay?: Record<OperationDayKey, string[]>;
+  availableTimesByDayDir?: DirectionalDayTimes;
   initialSelectedTimesByDay?: Partial<Record<OperationDayKey, string[]>>;
+  initialSelectedTimesByDayDir?: Partial<DirectionalDayTimes>;
   existingLegends?: { symbol: string; text: string }[];
   symbolTimesMap?: Record<string, Record<OperationDayKey, string[]>>;
+  symbolTimesDirMap?: Record<string, DirectionalDayTimes>;
   title?: string;
 }
 
@@ -149,28 +162,43 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
   originalSymbol,
   targetTime,
   targetDay = 'weekdays',
+  targetDirection = 'IDA',
+  originLabel = 'Origem',
+  destinationLabel = 'Destino',
   availableTimesByDay = { weekdays: [], saturday: [], sunday: [] },
+  availableTimesByDayDir,
   initialSelectedTimesByDay,
+  initialSelectedTimesByDayDir,
   existingLegends = [],
   symbolTimesMap = {},
+  symbolTimesDirMap,
   title = 'Identificação do Símbolo da Legenda'
 }) => {
   const [symbol, setSymbol] = useState(initialSymbol);
   const [text, setText] = useState(initialText);
   const [activeTab, setActiveTab] = useState(0);
 
+  const normalizedTargetDir: LegendDirectionKey =
+    String(targetDirection || '').toLowerCase() === 'volta' ? 'volta' : 'ida';
+
+  const hasDirectionalMode = Boolean(availableTimesByDayDir);
+
+  const sortedExistingLegends = useMemo(
+    () => sortLegendsAlphabetically(existingLegends || []),
+    [existingLegends]
+  );
+
   // Múltiplos dias selecionados
   const [activeDayTabs, setActiveDayTabs] = useState<OperationDayKey[]>(['weekdays', 'saturday']);
   const [currentDayTab, setCurrentDayTab] = useState<OperationDayKey>(targetDay);
   
-  // Horários selecionados por dia
-  const [selectedTimesByDay, setSelectedTimesByDay] = useState<Record<OperationDayKey, string[]>>({
-    weekdays: [],
-    saturday: [],
-    sunday: []
-  });
+  // Horários selecionados por dia e sentido (Origem / Destino)
+  const [selectedTimesByDayDir, setSelectedTimesByDayDir] = useState<DirectionalDayTimes>(
+    () => createEmptyDirectionalDayTimes()
+  );
 
   const [customInputTime, setCustomInputTime] = useState('');
+  const [customInputDir, setCustomInputDir] = useState<'ida' | 'volta' | 'both'>(normalizedTargetDir);
   const [errors, setErrors] = useState<Set<string>>(new Set());
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -179,37 +207,55 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
       const activeSym = initialSymbol || '*';
       setSymbol(activeSym);
       setCurrentDayTab(targetDay);
+      setCustomInputDir(normalizedTargetDir);
 
-      // Prepara seleção inicial
-      const initialMap: Record<OperationDayKey, string[]> = {
-        weekdays: initialSelectedTimesByDay?.weekdays ? [...initialSelectedTimesByDay.weekdays] : [],
-        saturday: initialSelectedTimesByDay?.saturday ? [...initialSelectedTimesByDay.saturday] : [],
-        sunday: initialSelectedTimesByDay?.sunday ? [...initialSelectedTimesByDay.sunday] : []
-      };
+      // Prepara seleção inicial direcional (Origem e Destino)
+      const initialMap = createEmptyDirectionalDayTimes();
+      (['weekdays', 'saturday', 'sunday'] as OperationDayKey[]).forEach(d => {
+        if (initialSelectedTimesByDayDir?.[d]) {
+          initialMap[d].ida = [...(initialSelectedTimesByDayDir[d]?.ida || [])];
+          initialMap[d].volta = [...(initialSelectedTimesByDayDir[d]?.volta || [])];
+        } else if (initialSelectedTimesByDay?.[d]) {
+          initialMap[d].ida = [...(initialSelectedTimesByDay[d] || [])];
+        }
+      });
 
-      // Se temos horários já mapeados para o símbolo inicial, mescla-os
+      // Se temos horários já mapeados para o símbolo inicial, mescla-os (preservando Ida e Volta)
       const cleanSymKey = activeSym.trim().toLowerCase();
-      if (cleanSymKey && cleanSymKey !== '*' && symbolTimesMap[cleanSymKey]) {
-        const mapped = symbolTimesMap[cleanSymKey];
-        (['weekdays', 'saturday', 'sunday'] as OperationDayKey[]).forEach(d => {
-          if (mapped[d]) {
-            mapped[d].forEach(t => {
-              if (!initialMap[d].includes(t)) initialMap[d].push(t);
+      if (cleanSymKey && cleanSymKey !== '*') {
+        if (symbolTimesDirMap?.[cleanSymKey]) {
+          const mapped = symbolTimesDirMap[cleanSymKey];
+          (['weekdays', 'saturday', 'sunday'] as OperationDayKey[]).forEach(d => {
+            (mapped[d]?.ida || []).forEach(t => {
+              if (!initialMap[d].ida.includes(t)) initialMap[d].ida.push(t);
             });
-            initialMap[d].sort((a, b) => a.localeCompare(b));
-          }
-        });
-      }
-
-      // Se um horário alvo específico foi acionado, assegura que ele está incluído
-      if (targetTime && targetDay) {
-        if (!initialMap[targetDay].includes(targetTime)) {
-          initialMap[targetDay].push(targetTime);
-          initialMap[targetDay].sort((a, b) => a.localeCompare(b));
+            (mapped[d]?.volta || []).forEach(t => {
+              if (!initialMap[d].volta.includes(t)) initialMap[d].volta.push(t);
+            });
+            initialMap[d].ida.sort((a, b) => a.localeCompare(b));
+            initialMap[d].volta.sort((a, b) => a.localeCompare(b));
+          });
+        } else if (symbolTimesMap[cleanSymKey]) {
+          const mapped = symbolTimesMap[cleanSymKey];
+          (['weekdays', 'saturday', 'sunday'] as OperationDayKey[]).forEach(d => {
+            (mapped[d] || []).forEach(t => {
+              if (!initialMap[d].ida.includes(t)) initialMap[d].ida.push(t);
+            });
+            initialMap[d].ida.sort((a, b) => a.localeCompare(b));
+          });
         }
       }
 
-      setSelectedTimesByDay(initialMap);
+      // Se um horário alvo específico foi acionado, assegura que ele está incluído no sentido correto
+      if (targetTime && targetDay) {
+        const bucket = initialMap[targetDay][normalizedTargetDir];
+        if (!bucket.includes(targetTime)) {
+          bucket.push(targetTime);
+          bucket.sort((a, b) => a.localeCompare(b));
+        }
+      }
+
+      setSelectedTimesByDayDir(initialMap);
 
       // Sincroniza descrição inicial caso vazia
       if (initialText) {
@@ -225,24 +271,35 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
 
       // Define abas ativas
       const activeDays: OperationDayKey[] = [];
-      if (initialMap.weekdays.length > 0 || targetDay === 'weekdays') activeDays.push('weekdays');
-      if (initialMap.saturday.length > 0 || targetDay === 'saturday') activeDays.push('saturday');
-      if (initialMap.sunday.length > 0 || targetDay === 'sunday') activeDays.push('sunday');
+      if (initialMap.weekdays.ida.length + initialMap.weekdays.volta.length > 0 || targetDay === 'weekdays') activeDays.push('weekdays');
+      if (initialMap.saturday.ida.length + initialMap.saturday.volta.length > 0 || targetDay === 'saturday') activeDays.push('saturday');
+      if (initialMap.sunday.ida.length + initialMap.sunday.volta.length > 0 || targetDay === 'sunday') activeDays.push('sunday');
       if (activeDays.length === 0) activeDays.push('weekdays', 'saturday');
       setActiveDayTabs(activeDays);
       setErrors(new Set());
       setFormError(null);
     }
-  }, [isOpen, initialSymbol, initialText, targetTime, targetDay, initialSelectedTimesByDay, symbolTimesMap, existingLegends]);
+  }, [
+    isOpen,
+    initialSymbol,
+    initialText,
+    targetTime,
+    targetDay,
+    normalizedTargetDir,
+    initialSelectedTimesByDay,
+    initialSelectedTimesByDayDir,
+    symbolTimesMap,
+    symbolTimesDirMap,
+    existingLegends,
+  ]);
 
-  // Contagem total de horários selecionados em todos os dias
+  const getDayCount = (day: OperationDayKey) =>
+    (selectedTimesByDayDir[day]?.ida?.length || 0) + (selectedTimesByDayDir[day]?.volta?.length || 0);
+
+  // Contagem total de horários selecionados em todos os dias e sentidos
   const totalSelectedTimesCount = useMemo(() => {
-    return (
-      (selectedTimesByDay.weekdays?.length || 0) +
-      (selectedTimesByDay.saturday?.length || 0) +
-      (selectedTimesByDay.sunday?.length || 0)
-    );
-  }, [selectedTimesByDay]);
+    return getDayCount('weekdays') + getDayCount('saturday') + getDayCount('sunday');
+  }, [selectedTimesByDayDir]);
 
   if (!isOpen) return null;
 
@@ -259,33 +316,43 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
     setCurrentDayTab(day);
   };
 
-  // Alterna a seleção de um horário específico no dia corrente
-  const toggleTimeForDay = (day: OperationDayKey, time: string) => {
+  // Alterna a seleção de um horário específico no dia e sentido correntes
+  const toggleTimeForDayDir = (day: OperationDayKey, dir: LegendDirectionKey, time: string) => {
     setErrors(prev => { const n = new Set(prev); n.delete('times'); return n; });
     setFormError(null);
-    setSelectedTimesByDay(prev => {
-      const currentList = prev[day] || [];
+    setSelectedTimesByDayDir(prev => {
+      const currentList = prev[day][dir] || [];
       const updated = currentList.includes(time)
         ? currentList.filter(t => t !== time)
         : [...currentList, time].sort((a, b) => a.localeCompare(b));
-      return { ...prev, [day]: updated };
+      return {
+        ...prev,
+        [day]: {
+          ...prev[day],
+          [dir]: updated,
+        },
+      };
     });
   };
 
-  // Seleciona todos os horários cadastrados do dia corrente
-  const handleSelectAllForDay = (day: OperationDayKey) => {
-    const all = availableTimesByDay[day] || [];
-    setSelectedTimesByDay(prev => ({
+  // Seleciona todos os horários cadastrados do dia corrente (para Origem, Destino ou Ambos)
+  const handleSelectAllForDay = (day: OperationDayKey, targetDir: 'ida' | 'volta' | 'both' = 'both') => {
+    const availIda = availableTimesByDayDir ? availableTimesByDayDir[day]?.ida || [] : availableTimesByDay[day] || [];
+    const availVolta = availableTimesByDayDir ? availableTimesByDayDir[day]?.volta || [] : [];
+    setSelectedTimesByDayDir(prev => ({
       ...prev,
-      [day]: [...all]
+      [day]: {
+        ida: targetDir === 'ida' || targetDir === 'both' ? [...availIda] : prev[day].ida,
+        volta: targetDir === 'volta' || targetDir === 'both' ? [...availVolta] : prev[day].volta,
+      },
     }));
   };
 
   // Limpa todos os horários selecionados do dia corrente
   const handleClearForDay = (day: OperationDayKey) => {
-    setSelectedTimesByDay(prev => ({
+    setSelectedTimesByDayDir(prev => ({
       ...prev,
-      [day]: []
+      [day]: { ida: [], volta: [] },
     }));
   };
 
@@ -297,12 +364,56 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
       .map(s => s.trim())
       .filter(Boolean);
 
-    setSelectedTimesByDay(prev => {
-      const currentList = prev[currentDayTab] || [];
-      const merged = Array.from(new Set([...currentList, ...parts])).sort((a, b) => a.localeCompare(b));
-      return { ...prev, [currentDayTab]: merged };
+    setSelectedTimesByDayDir(prev => {
+      const dayObj = prev[currentDayTab];
+      const applyIda = !hasDirectionalMode || customInputDir === 'ida' || customInputDir === 'both';
+      const applyVolta = hasDirectionalMode && (customInputDir === 'volta' || customInputDir === 'both');
+      return {
+        ...prev,
+        [currentDayTab]: {
+          ida: applyIda ? Array.from(new Set([...dayObj.ida, ...parts])).sort((a, b) => a.localeCompare(b)) : dayObj.ida,
+          volta: applyVolta ? Array.from(new Set([...dayObj.volta, ...parts])).sort((a, b) => a.localeCompare(b)) : dayObj.volta,
+        },
+      };
     });
     setCustomInputTime('');
+  };
+
+  const mergeMappedTimesForSymbol = (cleanSym: string) => {
+    const dirMapped = symbolTimesDirMap?.[cleanSym];
+    const flatMapped = symbolTimesMap?.[cleanSym];
+    if (!dirMapped && !flatMapped) return;
+
+    setSelectedTimesByDayDir(prev => {
+      const merged = createEmptyDirectionalDayTimes();
+      (['weekdays', 'saturday', 'sunday'] as OperationDayKey[]).forEach(d => {
+        const mappedIda = dirMapped ? dirMapped[d]?.ida || [] : flatMapped?.[d] || [];
+        const mappedVolta = dirMapped ? dirMapped[d]?.volta || [] : [];
+        merged[d] = {
+          ida: Array.from(new Set([...(prev[d]?.ida || []), ...mappedIda])).sort((a, b) => a.localeCompare(b)),
+          volta: Array.from(new Set([...(prev[d]?.volta || []), ...mappedVolta])).sort((a, b) => a.localeCompare(b)),
+        };
+      });
+      if (targetTime && targetDay) {
+        const bucket = merged[targetDay][normalizedTargetDir];
+        if (!bucket.includes(targetTime)) {
+          bucket.push(targetTime);
+          bucket.sort((a, b) => a.localeCompare(b));
+        }
+      }
+      return merged;
+    });
+
+    setActiveDayTabs(prev => {
+      const set = new Set(prev);
+      (['weekdays', 'saturday', 'sunday'] as OperationDayKey[]).forEach(d => {
+        const count = dirMapped
+          ? (dirMapped[d]?.ida?.length || 0) + (dirMapped[d]?.volta?.length || 0)
+          : flatMapped?.[d]?.length || 0;
+        if (count > 0) set.add(d);
+      });
+      return Array.from(set);
+    });
   };
 
   // Sincroniza a descrição do símbolo e os horários já vinculados ao selecionar um símbolo
@@ -328,30 +439,8 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
       }
     }
 
-    // Mescla automaticamente os horários já vinculados a este símbolo para não excluí-los acidentalmente
-    const mapped = symbolTimesMap?.[cleanSym];
-    if (mapped) {
-      setSelectedTimesByDay(prev => {
-        const merged: Record<OperationDayKey, string[]> = {
-          weekdays: Array.from(new Set([...(prev.weekdays || []), ...(mapped.weekdays || [])])).sort((a, b) => a.localeCompare(b)),
-          saturday: Array.from(new Set([...(prev.saturday || []), ...(mapped.saturday || [])])).sort((a, b) => a.localeCompare(b)),
-          sunday: Array.from(new Set([...(prev.sunday || []), ...(mapped.sunday || [])])).sort((a, b) => a.localeCompare(b))
-        };
-        if (targetTime && targetDay && !merged[targetDay].includes(targetTime)) {
-          merged[targetDay].push(targetTime);
-          merged[targetDay].sort((a, b) => a.localeCompare(b));
-        }
-        return merged;
-      });
-
-      setActiveDayTabs(prev => {
-        const set = new Set(prev);
-        if (mapped.weekdays && mapped.weekdays.length > 0) set.add('weekdays');
-        if (mapped.saturday && mapped.saturday.length > 0) set.add('saturday');
-        if (mapped.sunday && mapped.sunday.length > 0) set.add('sunday');
-        return Array.from(set);
-      });
-    }
+    // Mescla automaticamente os horários já vinculados a este símbolo (Origem e Destino)
+    mergeMappedTimesForSymbol(cleanSym);
   };
 
   const handleManualSymbolChange = (val: string) => {
@@ -365,21 +454,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
         setText(matched.text.trim());
         setErrors(prev => { const n = new Set(prev); n.delete('text'); return n; });
       }
-      const mapped = symbolTimesMap?.[cleanSym];
-      if (mapped) {
-        setSelectedTimesByDay(prev => {
-          const merged: Record<OperationDayKey, string[]> = {
-            weekdays: Array.from(new Set([...(prev.weekdays || []), ...(mapped.weekdays || [])])).sort((a, b) => a.localeCompare(b)),
-            saturday: Array.from(new Set([...(prev.saturday || []), ...(mapped.saturday || [])])).sort((a, b) => a.localeCompare(b)),
-            sunday: Array.from(new Set([...(prev.sunday || []), ...(mapped.sunday || [])])).sort((a, b) => a.localeCompare(b))
-          };
-          if (targetTime && targetDay && !merged[targetDay].includes(targetTime)) {
-            merged[targetDay].push(targetTime);
-            merged[targetDay].sort((a, b) => a.localeCompare(b));
-          }
-          return merged;
-        });
-      }
+      mergeMappedTimesForSymbol(cleanSym);
     }
   };
 
@@ -409,12 +484,19 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
       return;
     }
 
+    const flatSelectedTimesByDay: Record<OperationDayKey, string[]> = {
+      weekdays: Array.from(new Set([...selectedTimesByDayDir.weekdays.ida, ...selectedTimesByDayDir.weekdays.volta])).sort((a, b) => a.localeCompare(b)),
+      saturday: Array.from(new Set([...selectedTimesByDayDir.saturday.ida, ...selectedTimesByDayDir.saturday.volta])).sort((a, b) => a.localeCompare(b)),
+      sunday: Array.from(new Set([...selectedTimesByDayDir.sunday.ida, ...selectedTimesByDayDir.sunday.volta])).sort((a, b) => a.localeCompare(b)),
+    };
+
     setErrors(new Set());
     setFormError(null);
     onSave({ 
       symbol: finalSym, 
       text: finalText,
-      selectedTimesByDay,
+      selectedTimesByDay: flatSelectedTimesByDay,
+      selectedTimesByDayDir,
       originalSymbol: originalSymbol || initialSymbol
     });
     onClose();
@@ -487,7 +569,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {(['weekdays', 'saturday', 'sunday'] as OperationDayKey[]).map(dayKey => {
                 const isDayActive = activeDayTabs.includes(dayKey);
-                const countForDay = selectedTimesByDay[dayKey]?.length || 0;
+                const countForDay = getDayCount(dayKey);
                 return (
                   <button
                     key={dayKey}
@@ -517,11 +599,11 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
               })}
             </div>
 
-            {/* Abas e Grade de Horários por Dia */}
+            {/* Abas e Grade de Horários por Dia e Sentido */}
             <div className="bg-white dark:bg-zinc-900 p-3.5 rounded-xl border border-amber-200 dark:border-zinc-700 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-zinc-800 pb-2">
                 {/* Abas de navegação de dias */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {activeDayTabs.map(dayKey => (
                     <button
                       key={dayKey}
@@ -533,16 +615,34 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                           : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-200'
                       }`}
                     >
-                      {DAY_LABELS[dayKey].short} ({selectedTimesByDay[dayKey]?.length || 0})
+                      {DAY_LABELS[dayKey].short} ({getDayCount(dayKey)})
                     </button>
                   ))}
                 </div>
 
                 {/* Ações rápidas para o dia corrente */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hasDirectionalMode && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectAllForDay(currentDayTab, 'ida')}
+                        className="px-2 py-1 bg-slate-100 dark:bg-zinc-800 hover:bg-amber-100 dark:hover:bg-zinc-700 rounded-md text-[10px] font-bold text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 transition"
+                      >
+                        Todos Origem
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectAllForDay(currentDayTab, 'volta')}
+                        className="px-2 py-1 bg-slate-100 dark:bg-zinc-800 hover:bg-amber-100 dark:hover:bg-zinc-700 rounded-md text-[10px] font-bold text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 transition"
+                      >
+                        Todos Destino
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
-                    onClick={() => handleSelectAllForDay(currentDayTab)}
+                    onClick={() => handleSelectAllForDay(currentDayTab, 'both')}
                     className="px-2.5 py-1 bg-slate-100 dark:bg-zinc-800 hover:bg-amber-100 dark:hover:bg-zinc-700 rounded-md text-[10px] font-bold text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 transition"
                   >
                     Selecionar Todos ({DAY_LABELS[currentDayTab].short})
@@ -557,10 +657,76 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                 </div>
               </div>
 
-              {/* Chips de horários disponíveis para o dia ativo */}
-              {(() => {
-                const timesList = availableTimesByDay[currentDayTab] || [];
-                const currentSelected = selectedTimesByDay[currentDayTab] || [];
+              {/* Chips de horários disponíveis separados por Origem (IDA) e Destino (VOLTA) */}
+              {hasDirectionalMode && availableTimesByDayDir ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {([
+                    { dir: 'ida' as const, badge: 'ORIGEM (IDA)', pointLabel: originLabel, badgeCls: 'bg-yellow-400 text-slate-950' },
+                    { dir: 'volta' as const, badge: 'DESTINO (VOLTA)', pointLabel: destinationLabel, badgeCls: 'bg-amber-400 text-slate-950' },
+                  ]).map(({ dir, badge, pointLabel, badgeCls }) => {
+                    const currentSelected = selectedTimesByDayDir[currentDayTab]?.[dir] || [];
+                    const timesList = Array.from(
+                      new Set([...(availableTimesByDayDir[currentDayTab]?.[dir] || []), ...currentSelected])
+                    ).sort((a, b) => a.localeCompare(b));
+
+                    return (
+                      <div
+                        key={dir}
+                        className="bg-slate-50 dark:bg-zinc-950/50 rounded-xl border border-slate-200 dark:border-zinc-800 p-2.5 flex flex-col gap-2"
+                      >
+                        <div className="flex items-center justify-between gap-1.5 border-b border-slate-200 dark:border-zinc-800 pb-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${badgeCls}`}>
+                              {badge}
+                            </span>
+                            <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-200 truncate" title={pointLabel}>
+                              {pointLabel}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-mono font-black text-amber-600 dark:text-amber-400 shrink-0">
+                            {currentSelected.length}/{timesList.length}
+                          </span>
+                        </div>
+
+                        {timesList.length === 0 ? (
+                          <p className="text-[11px] text-slate-400 dark:text-zinc-500 italic py-2 text-center">
+                            Nenhum horário neste sentido.
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-0.5 custom-scrollbar">
+                            {timesList.map(timeStr => {
+                              const isSelected = currentSelected.includes(timeStr);
+                              return (
+                                <button
+                                  key={`${dir}-${timeStr}`}
+                                  type="button"
+                                  onClick={() => toggleTimeForDayDir(currentDayTab, dir, timeStr)}
+                                  className={`px-2.5 py-1 rounded-xl font-mono text-xs font-bold flex items-center gap-1 transition-all active:scale-95 ${
+                                    isSelected
+                                      ? 'bg-amber-400 text-slate-950 font-black ring-2 ring-amber-500 shadow-xs'
+                                      : 'bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 border border-slate-200 dark:border-zinc-700'
+                                  }`}
+                                >
+                                  {isSelected ? (
+                                    <Check size={12} className="stroke-[3] text-slate-950" />
+                                  ) : (
+                                    <Square size={12} className="text-slate-400" />
+                                  )}
+                                  <span>{timeStr}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (() => {
+                const currentSelected = selectedTimesByDayDir[currentDayTab]?.ida || [];
+                const timesList = Array.from(
+                  new Set([...(availableTimesByDay[currentDayTab] || []), ...currentSelected])
+                ).sort((a, b) => a.localeCompare(b));
 
                 if (timesList.length === 0) {
                   return (
@@ -580,7 +746,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                         <button
                           key={timeStr}
                           type="button"
-                          onClick={() => toggleTimeForDay(currentDayTab, timeStr)}
+                          onClick={() => toggleTimeForDayDir(currentDayTab, 'ida', timeStr)}
                           className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 ${
                             isSelected
                               ? 'bg-amber-400 text-slate-950 font-black ring-2 ring-amber-500 shadow-xs'
@@ -601,18 +767,35 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
               })()}
 
               {/* Inclusão rápida de horários avulsos */}
-              <div className="flex gap-2 pt-1 border-t border-slate-100 dark:border-zinc-800">
+              <div className="flex flex-wrap sm:flex-nowrap gap-2 pt-1 border-t border-slate-100 dark:border-zinc-800">
+                {hasDirectionalMode && (
+                  <select
+                    value={customInputDir}
+                    onChange={e => setCustomInputDir(e.target.value as 'ida' | 'volta' | 'both')}
+                    className="px-2.5 py-1.5 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-xs font-bold text-slate-700 dark:text-zinc-200 outline-none focus:border-amber-400 shrink-0"
+                  >
+                    <option value="ida">Origem ({originLabel})</option>
+                    <option value="volta">Destino ({destinationLabel})</option>
+                    <option value="both">Origem e Destino</option>
+                  </select>
+                )}
                 <input
                   type="text"
                   value={customInputTime}
                   onChange={e => setCustomInputTime(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomTime();
+                    }
+                  }}
                   placeholder={`Digitar outros horários para ${DAY_LABELS[currentDayTab].short} (Ex: 06:15, 08:30)`}
-                  className="flex-1 px-3 py-1.5 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-xs font-mono outline-none focus:border-amber-400"
+                  className="flex-1 min-w-0 px-3 py-1.5 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-xs font-mono outline-none focus:border-amber-400"
                 />
                 <button
                   type="button"
                   onClick={handleAddCustomTime}
-                  className="px-3 py-1.5 bg-slate-900 text-amber-300 rounded-lg text-xs font-black uppercase hover:bg-black transition"
+                  className="px-3 py-1.5 bg-slate-900 text-amber-300 rounded-lg text-xs font-black uppercase hover:bg-black transition shrink-0"
                 >
                   Adicionar
                 </button>
@@ -678,7 +861,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
             </div>
 
             {/* Seção: Legendas já existentes no itinerário para reutilização imediata */}
-            {existingLegends && existingLegends.length > 0 && (
+            {sortedExistingLegends.length > 0 && (
               <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-zinc-700">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-black uppercase text-amber-600 dark:text-amber-400 block tracking-wider">
@@ -689,7 +872,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-32 overflow-y-auto p-1 custom-scrollbar">
-                  {existingLegends.map((leg, idx) => {
+                  {sortedExistingLegends.map((leg, idx) => {
                     const isSelected = symbol.trim().toLowerCase() === leg.symbol.trim().toLowerCase();
                     return (
                       <button
