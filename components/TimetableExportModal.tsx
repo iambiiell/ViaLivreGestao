@@ -1,10 +1,16 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { toPng } from 'html-to-image';
 import jsPDF from 'jspdf';
 import { BusRoute, Company, SystemSettings } from '../types';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { computePosterTypographyMetrics } from '../utils/timetableFit';
+import {
+  captureElementToPngDataUrl,
+  createDocumentTitleProgressTracker,
+  runWithBackgroundExportSession,
+  triggerSafeFileDownload,
+  waitForNodeReadyForCapture,
+} from '../utils/backgroundExport';
 import {
   DirectionalDayTimes,
   LegendDayKey,
@@ -941,45 +947,49 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     handleToggleSimultaneous(true);
   };
 
-  // High-Resolution Export via html-to-image (pixelRatio: 3) ajustado para Folha A4
+  // High-Resolution Export (pixelRatio: 3) ajustado para Folha A4 com suporte a segundo plano
   const handleDownloadPNG = async () => {
     if (!posterRef.current) return;
     setIsExporting(true);
+    const titleTracker = createDocumentTitleProgressTracker();
+    titleTracker.update('⏳ Exportando Grade (PNG)...');
 
     try {
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await runWithBackgroundExportSession(async () => {
+        if (!posterRef.current) return;
+        await waitForNodeReadyForCapture(posterRef.current, { settleMs: 45, imageTimeoutMs: 3000 });
 
-      const dataUrl = await toPng(posterRef.current, {
-        pixelRatio: 3,
-        cacheBust: true,
-        skipFonts: true,
-        backgroundColor: '#ffffff',
-        filter: (node: HTMLElement | any) => {
-          if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') {
-            return false;
+        const dataUrl = await captureElementToPngDataUrl(posterRef.current, {
+          pixelRatio: 3,
+          cacheBust: true,
+          skipFonts: true,
+          backgroundColor: '#ffffff',
+          filter: (node: HTMLElement | any) => {
+            if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') {
+              return false;
+            }
+            return !node.classList?.contains('no-export');
           }
-          return !node.classList?.contains('no-export');
-        }
+        });
+
+        // Padrão solicitado: "Código da Linha": "Ponto de Origem" x "Ponto de Destino"
+        const lineCode = (route.prefixo_linha || route.code || '').trim();
+        const origin = (route.origin || 'Origem').trim();
+        const destination = (route.destination || 'Destino').trim();
+
+        const exportFilename = lineCode 
+          ? `${lineCode}: ${origin} x ${destination} (A4).png`
+          : `${origin} x ${destination} (A4).png`;
+
+        triggerSafeFileDownload(dataUrl, exportFilename);
+
+        addToast?.("Grade de horários exportada com sucesso em alta resolução (PNG A4)!", "success");
+        titleTracker.complete('✅ Grade PNG exportada!');
       });
-
-      const link = document.createElement('a');
-      // Padrão solicitado: "Código da Linha": "Ponto de Origem" x "Ponto de Destino"
-      const lineCode = (route.prefixo_linha || route.code || '').trim();
-      const origin = (route.origin || 'Origem').trim();
-      const destination = (route.destination || 'Destino').trim();
-
-      const exportFilename = lineCode 
-        ? `${lineCode}: ${origin} x ${destination} (A4).png`
-        : `${origin} x ${destination} (A4).png`;
-
-      link.download = exportFilename;
-      link.href = dataUrl;
-      link.click();
-
-      addToast?.("Grade de horários exportada com sucesso em alta resolução (PNG A4)!", "success");
     } catch (error) {
       console.error("Erro ao gerar PNG do quadro de horários:", error);
       addToast?.("Não foi possível gerar a imagem PNG. Tente novamente.", "error");
+      titleTracker.restore();
     } finally {
       setIsExporting(false);
     }
@@ -987,63 +997,71 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
   const handleExportPng = handleDownloadPNG;
 
-  // Exportação em PDF diretamente formatada para Folha de Tamanho A4 (210mm x 297mm)
+  // Exportação em PDF diretamente formatada para Folha de Tamanho A4 (210mm x 297mm) com suporte a segundo plano
   const handleDownloadPDF = async () => {
     if (!posterRef.current) return;
     setIsExporting(true);
+    const titleTracker = createDocumentTitleProgressTracker();
+    titleTracker.update('⏳ Exportando Grade (PDF)...');
 
     try {
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await runWithBackgroundExportSession(async () => {
+        if (!posterRef.current) return;
+        await waitForNodeReadyForCapture(posterRef.current, { settleMs: 45, imageTimeoutMs: 3000 });
 
-      const dataUrl = await toPng(posterRef.current, {
-        pixelRatio: 3,
-        cacheBust: true,
-        skipFonts: true,
-        backgroundColor: '#ffffff',
-        filter: (node: HTMLElement | any) => {
-          if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') {
-            return false;
+        const dataUrl = await captureElementToPngDataUrl(posterRef.current, {
+          pixelRatio: 3,
+          cacheBust: true,
+          skipFonts: true,
+          backgroundColor: '#ffffff',
+          filter: (node: HTMLElement | any) => {
+            if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') {
+              return false;
+            }
+            return !node.classList?.contains('no-export');
           }
-          return !node.classList?.contains('no-export');
+        });
+
+        // Criação do documento PDF em padrão internacional Folha A4
+        const pdf = new jsPDF({
+          orientation: 'portrait',
+          unit: 'mm',
+          format: 'a4'
+        });
+
+        // Preserva proporção exata na Folha A4 (210 x 297 mm) sem esticar ou achatanhar texto
+        const posterWidthPx = posterRef.current.offsetWidth || 794;
+        const posterHeightPx = posterRef.current.offsetHeight || 1123;
+        const targetHeightAtFullWidth = (posterHeightPx / posterWidthPx) * 210;
+
+        if (targetHeightAtFullWidth <= 298.5) {
+          pdf.addImage(dataUrl, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+        } else {
+          const uniformScale = Math.min(210 / posterWidthPx, 297 / posterHeightPx);
+          const drawW = posterWidthPx * uniformScale;
+          const drawH = posterHeightPx * uniformScale;
+          const offsetX = Math.max(0, (210 - drawW) / 2);
+          pdf.addImage(dataUrl, 'PNG', offsetX, 0, drawW, drawH, undefined, 'FAST');
         }
+
+        const lineCode = (route.prefixo_linha || route.code || '').trim();
+        const origin = (route.origin || 'Origem').trim();
+        const destination = (route.destination || 'Destino').trim();
+
+        const exportFilename = lineCode 
+          ? `${lineCode}: ${origin} x ${destination} (A4).pdf`
+          : `${origin} x ${destination} (A4).pdf`;
+
+        const pdfBlob = pdf.output('blob');
+        triggerSafeFileDownload(pdfBlob, exportFilename);
+
+        addToast?.("Grade de horários exportada com sucesso em PDF (Folha A4)!", "success");
+        titleTracker.complete('✅ Grade PDF exportada!');
       });
-
-      // Criação do documento PDF em padrão internacional Folha A4
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      // Preserva proporção exata na Folha A4 (210 x 297 mm) sem esticar ou achatanhar texto
-      const posterWidthPx = posterRef.current.offsetWidth || 794;
-      const posterHeightPx = posterRef.current.offsetHeight || 1123;
-      const targetHeightAtFullWidth = (posterHeightPx / posterWidthPx) * 210;
-
-      if (targetHeightAtFullWidth <= 298.5) {
-        pdf.addImage(dataUrl, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
-      } else {
-        const uniformScale = Math.min(210 / posterWidthPx, 297 / posterHeightPx);
-        const drawW = posterWidthPx * uniformScale;
-        const drawH = posterHeightPx * uniformScale;
-        const offsetX = Math.max(0, (210 - drawW) / 2);
-        pdf.addImage(dataUrl, 'PNG', offsetX, 0, drawW, drawH, undefined, 'FAST');
-      }
-
-      const lineCode = (route.prefixo_linha || route.code || '').trim();
-      const origin = (route.origin || 'Origem').trim();
-      const destination = (route.destination || 'Destino').trim();
-
-      const exportFilename = lineCode 
-        ? `${lineCode}: ${origin} x ${destination} (A4).pdf`
-        : `${origin} x ${destination} (A4).pdf`;
-
-      pdf.save(exportFilename);
-
-      addToast?.("Grade de horários exportada com sucesso em PDF (Folha A4)!", "success");
     } catch (error) {
       console.error("Erro ao gerar PDF do quadro de horários:", error);
       addToast?.("Não foi possível gerar o arquivo PDF. Tente novamente.", "error");
+      titleTracker.restore();
     } finally {
       setIsExporting(false);
     }

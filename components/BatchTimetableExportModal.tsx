@@ -16,15 +16,24 @@ import {
   Phone,
   Mail,
   RefreshCw,
-  Building2
+  Building2,
+  Minimize2,
+  Maximize2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { toPng } from 'html-to-image';
 import JSZip from 'jszip';
 import { postgresClient } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { computePosterTypographyMetrics } from '../utils/timetableFit';
+import {
+  captureElementToPngDataUrl,
+  createDocumentTitleProgressTracker,
+  runWithBackgroundExportSession,
+  triggerSafeFileDownload,
+  waitForNodeReadyForCapture,
+  waitForRenderSequence,
+} from '../utils/backgroundExport';
 import {
   getLegendTimesList,
   matchesLegendDirection,
@@ -85,12 +94,15 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
   // Progress state during batch generation
   const [isExporting, setIsExporting] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
   const [currentProgress, setCurrentProgress] = useState({ current: 0, total: 0, routeName: '', percent: 0 });
   const [completedList, setCompletedList] = useState<{ id: string; name: string; success: boolean; error?: string }[]>([]);
 
   // Hidden poster ref and state for current rendering route
   const hiddenPosterRef = useRef<HTMLDivElement>(null);
+  const renderSeqRef = useRef(0);
   const [renderingRoute, setRenderingRoute] = useState<{
+    seq: number;
     route: BusRoute;
     company: Company | null;
     companyName: string;
@@ -477,7 +489,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     return Array.from(entriesMap.values());
   };
 
-  // Execute Batch Export into ZIP
+  // Execute Batch Export into ZIP (background-safe: Web Lock + Worker timers + MessageChannel, zero requestAnimationFrame)
   const handleStartBatchExport = async () => {
     const selectedList = companyScopedRoutes.filter(r => selectedRouteIds.has(r.id));
     if (selectedList.length === 0) {
@@ -489,133 +501,136 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     setCompletedList([]);
     const zip = new JSZip();
     const total = selectedList.length;
+    const titleTracker = createDocumentTitleProgressTracker();
 
     let successCount = 0;
 
-    for (let i = 0; i < total; i++) {
-      const currentRoute = selectedList[i];
-      const routeDisplayName = `${currentRoute.prefixo_linha || ''} ${currentRoute.origin} x ${currentRoute.destination}`.trim();
-      
-      setCurrentProgress({
-        current: i + 1,
-        total,
-        routeName: routeDisplayName,
-        percent: Math.round(((i) / total) * 100)
-      });
-
-      try {
-        const routeCompany = selectedActingCompany || resolveRouteCompany(currentRoute);
-        const compName = (
-          routeCompany?.nome_fantasia || 
-          routeCompany?.name || 
-          routeCompany?.razao_social || 
-          systemSettings?.company_name || 
-          'EMPRESA'
-        ).toUpperCase();
-
-        const phone = routeCompany?.contact_phone || (routeCompany as any)?.phone || systemSettings?.support_phone || '';
-        const email = routeCompany?.contact_email || (routeCompany as any)?.email || systemSettings?.support_email || '';
-        const totalPrice = toNum(currentRoute.price) + toNum(currentRoute.toll) + toNum(currentRoute.fees);
-        const tariffStr = totalPrice > 0 ? formatFixed(totalPrice).replace('.', ',') : '0,00';
-        const lineCodeStr = (currentRoute.prefixo_linha || currentRoute.code || '').trim();
-
-        const schedule = await fetchRouteSchedule(currentRoute);
-        const legends = getLegendsForRoute(currentRoute);
-
-        // Mount the hidden poster element with this route's data
-        setRenderingRoute({
-          route: currentRoute,
-          company: routeCompany,
-          companyName: compName,
-          contactPhone: phone,
-          contactEmail: email,
-          tariff: tariffStr,
-          lineCode: lineCodeStr,
-          schedule,
-          legends
-        });
-
-        // Wait for DOM, AutoFitText layout measurements, and fonts/images to settle
-        await new Promise<void>(res =>
-          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 240)))
-        );
-
-        if (hiddenPosterRef.current) {
-          const dataUrl = await toPng(hiddenPosterRef.current, {
-            pixelRatio: 3,
-            cacheBust: true,
-            skipFonts: true,
-            backgroundColor: '#ffffff',
-            filter: (node: HTMLElement | any) => {
-              if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') {
-                return false;
-              }
-              return !node.classList?.contains('no-export');
-            }
-          });
-
-          // Convert base64 dataUrl to pure base64 string
-          const base64Data = dataUrl.split(',')[1];
-
-          // Sanitize filename
-          const cleanLineCode = lineCodeStr.replace(/[/\\?%*:|"<>]/g, '-');
-          const cleanOrigin = (currentRoute.origin || 'Origem').trim().replace(/[/\\?%*:|"<>]/g, '-');
-          const cleanDest = (currentRoute.destination || 'Destino').trim().replace(/[/\\?%*:|"<>]/g, '-');
-
-          const filename = cleanLineCode
-            ? `${cleanLineCode} - ${cleanOrigin} x ${cleanDest}.png`
-            : `${cleanOrigin} x ${cleanDest}.png`;
-
-          zip.file(filename, base64Data, { base64: true });
-          successCount++;
-          setCompletedList(prev => [...prev, { id: currentRoute.id, name: routeDisplayName, success: true }]);
-        } else {
-          throw new Error("Elemento do cartaz não encontrado no DOM");
-        }
-      } catch (err: any) {
-        console.error(`Erro ao gerar PNG para rota ${routeDisplayName}:`, err);
-        setCompletedList(prev => [...prev, { id: currentRoute.id, name: routeDisplayName, success: false, error: err?.message || 'Erro ao renderizar' }]);
-      }
-    }
-
-    // Finished processing all routes - generate zip
-    setCurrentProgress({
-      current: total,
-      total,
-      routeName: "Compactando arquivo ZIP...",
-      percent: 100
-    });
-
     try {
-      const zipBlob = await zip.generateAsync({ type: 'blob' }, (metadata) => {
-        // Optional progress inside ZIP generation
+      await runWithBackgroundExportSession(async () => {
+        for (let i = 0; i < total; i++) {
+          const currentRoute = selectedList[i];
+          const routeDisplayName = `${currentRoute.prefixo_linha || ''} ${currentRoute.origin} x ${currentRoute.destination}`.trim();
+          const percent = Math.round((i / total) * 100);
+
+          setCurrentProgress({
+            current: i + 1,
+            total,
+            routeName: routeDisplayName,
+            percent
+          });
+          titleTracker.update(`⏳ ${i + 1}/${total} (${percent}%) — Exportando Grades`);
+
+          try {
+            const routeCompany = selectedActingCompany || resolveRouteCompany(currentRoute);
+            const compName = (
+              routeCompany?.nome_fantasia || 
+              routeCompany?.name || 
+              routeCompany?.razao_social || 
+              systemSettings?.company_name || 
+              'EMPRESA'
+            ).toUpperCase();
+
+            const phone = routeCompany?.contact_phone || (routeCompany as any)?.phone || systemSettings?.support_phone || '';
+            const email = routeCompany?.contact_email || (routeCompany as any)?.email || systemSettings?.support_email || '';
+            const totalPrice = toNum(currentRoute.price) + toNum(currentRoute.toll) + toNum(currentRoute.fees);
+            const tariffStr = totalPrice > 0 ? formatFixed(totalPrice).replace('.', ',') : '0,00';
+            const lineCodeStr = (currentRoute.prefixo_linha || currentRoute.code || '').trim();
+
+            const schedule = await fetchRouteSchedule(currentRoute);
+            const legends = getLegendsForRoute(currentRoute);
+
+            const nextSeq = ++renderSeqRef.current;
+
+            // Mount the hidden poster element with this route's data and unique render sequence
+            setRenderingRoute({
+              seq: nextSeq,
+              route: currentRoute,
+              company: routeCompany,
+              companyName: compName,
+              contactPhone: phone,
+              contactEmail: email,
+              tariff: tariffStr,
+              lineCode: lineCodeStr,
+              schedule,
+              legends
+            });
+
+            // Wait deterministically via MessageChannel + Worker timer (no requestAnimationFrame)
+            const posterEl = await waitForRenderSequence(hiddenPosterRef, nextSeq, 2500);
+            if (!posterEl) {
+              throw new Error("Elemento do cartaz não encontrado no DOM");
+            }
+
+            await waitForNodeReadyForCapture(posterEl, { settleMs: 45, imageTimeoutMs: 3000 });
+
+            const dataUrl = await captureElementToPngDataUrl(posterEl, {
+              pixelRatio: 3,
+              cacheBust: true,
+              skipFonts: true,
+              backgroundColor: '#ffffff',
+              filter: (node: HTMLElement | any) => {
+                if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') {
+                  return false;
+                }
+                return !node.classList?.contains('no-export');
+              }
+            });
+
+            // Convert base64 dataUrl to pure base64 string
+            const base64Data = dataUrl.split(',')[1];
+
+            // Sanitize filename
+            const cleanLineCode = lineCodeStr.replace(/[/\\?%*:|"<>]/g, '-');
+            const cleanOrigin = (currentRoute.origin || 'Origem').trim().replace(/[/\\?%*:|"<>]/g, '-');
+            const cleanDest = (currentRoute.destination || 'Destino').trim().replace(/[/\\?%*:|"<>]/g, '-');
+
+            const filename = cleanLineCode
+              ? `${cleanLineCode} - ${cleanOrigin} x ${cleanDest}.png`
+              : `${cleanOrigin} x ${cleanDest}.png`;
+
+            zip.file(filename, base64Data, { base64: true });
+            successCount++;
+            setCompletedList(prev => [...prev, { id: currentRoute.id, name: routeDisplayName, success: true }]);
+          } catch (err: any) {
+            console.error(`Erro ao gerar PNG para rota ${routeDisplayName}:`, err);
+            setCompletedList(prev => [...prev, { id: currentRoute.id, name: routeDisplayName, success: false, error: err?.message || 'Erro ao renderizar' }]);
+          }
+        }
+
+        // Finished processing all routes - generate zip
+        setCurrentProgress({
+          current: total,
+          total,
+          routeName: "Compactando arquivo ZIP...",
+          percent: 100
+        });
+        titleTracker.update(`📦 Compactando ZIP (${successCount}/${total})...`);
+
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+
+        const dateStr = effectiveDate.replace(/\//g, '-');
+        const actingSlug = selectedActingCompany
+          ? (selectedActingCompany.nome_fantasia || selectedActingCompany.name || selectedActingCompany.razao_social || '')
+              .trim()
+              .replace(/[/\\?%*:|"<>]/g, '-')
+              .replace(/\s+/g, '_')
+          : '';
+        const zipFilename = actingSlug
+          ? `Grades_de_Horarios_${actingSlug}_${dateStr}.zip`
+          : `Grades_de_Horarios_ViaLivre_${dateStr}.zip`;
+
+        triggerSafeFileDownload(zipBlob, zipFilename);
+
+        addToast?.(`Exportação concluída! ${successCount} grades foram compactadas com sucesso em ${zipFilename}.`, "success");
+        titleTracker.complete(`✅ ${successCount} grades exportadas!`);
       });
-
-      const dateStr = effectiveDate.replace(/\//g, '-');
-      const actingSlug = selectedActingCompany
-        ? (selectedActingCompany.nome_fantasia || selectedActingCompany.name || selectedActingCompany.razao_social || '')
-            .trim()
-            .replace(/[/\\?%*:|"<>]/g, '-')
-            .replace(/\s+/g, '_')
-        : '';
-      const zipFilename = actingSlug
-        ? `Grades_de_Horarios_${actingSlug}_${dateStr}.zip`
-        : `Grades_de_Horarios_ViaLivre_${dateStr}.zip`;
-
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(zipBlob);
-      link.download = zipFilename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(link.href);
-
-      addToast?.(`Exportação concluída! ${successCount} grades foram compactadas com sucesso em ${zipFilename}.`, "success");
     } catch (zipErr) {
       console.error("Erro ao gerar arquivo compactado ZIP:", zipErr);
       addToast?.("Erro ao compactar o arquivo ZIP.", "error");
+      titleTracker.restore();
     } finally {
       setIsExporting(false);
+      setIsMinimized(false);
       setRenderingRoute(null);
     }
   };
@@ -623,7 +638,42 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-6 overflow-y-auto">
+    <>
+      {isExporting && isMinimized ? (
+        <div className="fixed bottom-4 right-4 z-[250] w-[340px] max-w-[calc(100vw-2rem)] bg-slate-900 text-white rounded-2xl shadow-2xl border-2 border-yellow-400 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 size={18} className="animate-spin text-amber-400 shrink-0" />
+              <span className="text-xs font-black uppercase tracking-wider text-yellow-300 truncate">
+                Exportando em 2º plano ({currentProgress.current}/{currentProgress.total})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsMinimized(false)}
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors shrink-0"
+              title="Restaurar janela de exportação"
+            >
+              <Maximize2 size={14} />
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-300 truncate font-medium">
+            {currentProgress.routeName || 'Preparando grade...'}
+          </p>
+          <div className="flex items-center gap-2.5">
+            <div className="flex-1 bg-slate-800 rounded-full h-2 overflow-hidden border border-slate-700">
+              <div
+                className="bg-gradient-to-r from-yellow-400 to-[#ff6a00] h-full transition-all duration-300 rounded-full"
+                style={{ width: `${currentProgress.percent}%` }}
+              />
+            </div>
+            <span className="text-xs font-mono font-black text-amber-400 shrink-0">
+              {currentProgress.percent}%
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-6 overflow-y-auto">
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -648,13 +698,26 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            disabled={isExporting}
-            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0"
-          >
-            <X size={24} />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isExporting && (
+              <button
+                type="button"
+                onClick={() => setIsMinimized(true)}
+                className="px-2.5 py-2 text-xs font-black uppercase tracking-wider bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl flex items-center gap-1.5 transition-colors"
+                title="Continuar exportação em segundo plano dentro da tela"
+              >
+                <Minimize2 size={15} />
+                <span className="hidden sm:inline">2º Plano</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              disabled={isExporting}
+              className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0"
+            >
+              <X size={24} />
+            </button>
+          </div>
         </div>
 
         {/* Modal Controls and Filter Bar */}
@@ -957,6 +1020,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           </div>
         </div>
       </motion.div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* CONTAINER OFF-SCREEN / OCULTO PARA RENDERIZAR CADA CARTAZ DURANTE O LOTE */}
@@ -974,6 +1039,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
         {renderingRoute && batchPosterMetrics && (
           <div
             ref={hiddenPosterRef}
+            data-render-seq={renderingRoute.seq}
             className="bg-white text-slate-900 w-[794px] min-h-[1123px] flex flex-row border-[6px] border-[#08456c] shadow-2xl relative select-text"
             style={{
               fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
@@ -1463,7 +1529,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           </div>
         )}
       </div>
-    </div>
+    </>
   );
 };
 
