@@ -33,6 +33,10 @@ export interface PosterTypographyMetrics {
   legendPadY: number;
   legendItemPad: number;
   legendCols: 1 | 2;
+  // Observations
+  obsTitlePx: number;
+  obsTextPx: number;
+  obsPadY: number;
   // Tariff & SAC footer
   tariffMinPx: number;
   tariffMaxPx: number;
@@ -64,6 +68,7 @@ export interface PosterMetricsInput {
   legendCount: number;
   maxLegendTextLen?: number;
   avgLegendTextLen?: number;
+  observationsText?: string;
   tariffText?: string;
   contactPhone?: string;
   contactEmail?: string;
@@ -90,6 +95,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     legendCount,
     maxLegendTextLen = 0,
     avgLegendTextLen = 0,
+    observationsText = '',
     tariffText = '',
     contactPhone = '',
     contactEmail = '',
@@ -120,11 +126,17 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     rowEstimate(saturdayIdaCount, saturdayVoltaCount) +
     rowEstimate(sundayIdaCount, sundayVoltaCount);
 
+  const cleanObs = (observationsText || '').trim();
+  const obsLines = cleanObs
+    ? cleanObs.split(/\r?\n/).reduce((acc, line) => acc + Math.max(1, Math.ceil(line.trim().length / 72)), 0)
+    : 0;
+  const obsWeight = obsLines > 0 ? Math.min(8, obsLines * 0.9 + 1) : 0;
+
   const legendWeight = legendCount > 0 ? Math.ceil(legendCount / 2) * (maxLegendTextLen > 55 ? 2 : 1.2) : 0;
-  const loadScore = estimatedRows + legendWeight;
+  const loadScore = estimatedRows + legendWeight + obsWeight;
 
   let densityLevel: PosterTypographyMetrics['densityLevel'] = 'normal';
-  if (loadScore <= 8 && totalTimeItems <= 24 && legendCount <= 2) {
+  if (loadScore <= 8 && totalTimeItems <= 24 && legendCount <= 2 && obsLines <= 2) {
     densityLevel = 'sparse';
   } else if (loadScore >= 24 || totalTimeItems >= 95 || legendCount >= 8) {
     densityLevel = 'ultra';
@@ -242,6 +254,16 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
   const legendItemPad = densityLevel === 'ultra' ? 6 : densityLevel === 'dense' ? 8 : 10;
   const legendCols: 1 | 2 = legendCount === 1 && maxLegendTextLen > 48 ? 1 : 2;
 
+  // Observations sizing
+  const obsTextPx =
+    densityLevel === 'ultra' || obsLines >= 6
+      ? 10
+      : densityLevel === 'dense' || obsLines >= 4
+      ? 11
+      : 12;
+  const obsTitlePx = clamp(obsTextPx + 0.5, 10.5, 13.5);
+  const obsPadY = densityLevel === 'ultra' ? 8 : densityLevel === 'dense' ? 10 : 12;
+
   // Tariff & SAC
   const tariffMaxPx = tariffText.length > 18 ? 18 : densityLevel === 'ultra' ? 19 : 22;
   const tariffMinPx = 14;
@@ -285,6 +307,9 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     legendPadY,
     legendItemPad,
     legendCols,
+    obsTitlePx,
+    obsTextPx,
+    obsPadY,
     tariffMinPx,
     tariffMaxPx,
     tariffPadY,

@@ -83,6 +83,8 @@ export interface TimetableExportModalProps {
   };
   initialLegends?: TimeLegendEntry[];
   onSyncLegendsWithRoute?: (legends: TimeLegendEntry[]) => void;
+  initialObservations?: string;
+  onSyncObservationsWithRoute?: (observations: string) => void;
   onAdjustSchedule?: (route: BusRoute) => void;
   addToast?: (message: string, type?: 'success' | 'error' | 'warning') => void;
 }
@@ -140,6 +142,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   initialTimes,
   initialLegends,
   onSyncLegendsWithRoute,
+  initialObservations,
+  onSyncObservationsWithRoute,
   onAdjustSchedule,
   addToast
 }) => {
@@ -329,6 +333,28 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     return normalizeLegendEntries(combined);
   };
 
+  const loadRouteObservations = (
+    targetRouteId: string,
+    providedInitial?: string,
+    routeFallback?: string
+  ): string => {
+    if (typeof providedInitial === 'string' && providedInitial.trim().length > 0) {
+      return providedInitial;
+    }
+    if (typeof routeFallback === 'string' && routeFallback.trim().length > 0) {
+      return routeFallback;
+    }
+    try {
+      const saved = localStorage.getItem(`consimp_route_observations_${targetRouteId}`);
+      if (saved && saved.trim().length > 0) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  };
+
   // Legendas e outras direções da rota (ex: passa pelo centro, não passa pelo centro)
   const [timeLegends, setTimeLegends] = useState<TimeLegendEntry[]>(() =>
     loadMergedRouteLegends(route.id, initialLegends)
@@ -336,6 +362,46 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const timeLegendsRef = useRef<TimeLegendEntry[]>(timeLegends);
   const hasModifiedLegendsRef = useRef<boolean>(false);
   const prevModalKeyRef = useRef<string>(`${route.id}_${isOpen}`);
+
+  // Observações gerais da grade horária
+  const [scheduleObservations, setScheduleObservations] = useState<string>(() =>
+    loadRouteObservations(route.id, initialObservations, route.schedule_observations)
+  );
+  const scheduleObservationsRef = useRef<string>(scheduleObservations);
+  const [isObservationModalOpen, setIsObservationModalOpen] = useState(false);
+  const [observationDraft, setObservationDraft] = useState<string>('');
+
+  const commitScheduleObservations = (nextValue: string, syncRoute = true) => {
+    scheduleObservationsRef.current = nextValue;
+    setScheduleObservations(nextValue);
+    try {
+      const trimmed = nextValue.trim();
+      if (trimmed) {
+        localStorage.setItem(`consimp_route_observations_${route.id}`, nextValue);
+      } else {
+        localStorage.removeItem(`consimp_route_observations_${route.id}`);
+      }
+      if (syncRoute) {
+        onSyncObservationsWithRoute?.(trimmed);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const flushObservationsBeforeClose = () => {
+    try {
+      const latest = (scheduleObservationsRef.current || '').trim();
+      if (latest) {
+        localStorage.setItem(`consimp_route_observations_${route.id}`, scheduleObservationsRef.current);
+      } else {
+        localStorage.removeItem(`consimp_route_observations_${route.id}`);
+      }
+      onSyncObservationsWithRoute?.(latest);
+    } catch {
+      // ignore
+    }
+  };
 
   const commitTimeLegends = (
     updater: TimeLegendEntry[] | ((prev: TimeLegendEntry[]) => TimeLegendEntry[]),
@@ -371,6 +437,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
   const handleRequestClose = () => {
     flushLegendsBeforeClose();
+    flushObservationsBeforeClose();
     onClose();
   };
 
@@ -384,14 +451,20 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
         const merged = loadMergedRouteLegends(route.id, initialLegends);
         timeLegendsRef.current = merged;
         setTimeLegends(merged);
+        const resolvedObs = loadRouteObservations(route.id, initialObservations, route.schedule_observations);
+        scheduleObservationsRef.current = resolvedObs;
+        setScheduleObservations(resolvedObs);
         try {
           localStorage.setItem(`consimp_route_legends_${route.id}`, JSON.stringify(merged));
+          if (resolvedObs.trim()) {
+            localStorage.setItem(`consimp_route_observations_${route.id}`, resolvedObs);
+          }
         } catch {
           // ignore
         }
       }
     }
-  }, [isOpen, route.id, initialLegends]);
+  }, [isOpen, route.id, route.schedule_observations, initialLegends, initialObservations]);
 
   // Modal de edição / criação de legenda para múltiplos dias e horários (independente de origem ou destino)
   const [isLegendModalOpen, setIsLegendModalOpen] = useState(false);
@@ -532,6 +605,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       legendCount: activeLegendsList.length,
       maxLegendTextLen,
       avgLegendTextLen,
+      observationsText: scheduleObservations,
       tariffText: `Tarifa: R$ ${tariff}`,
       contactPhone:
         contactPhone ||
@@ -557,6 +631,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     simultaneousDepartures,
     times,
     activeLegendsList,
+    scheduleObservations,
     tariff,
     contactPhone,
     contactEmail,
@@ -946,7 +1021,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       window.removeEventListener('resize', updateSizes);
       observer?.disconnect();
     };
-  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, times, timeLegends]);
+  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, times, timeLegends, scheduleObservations]);
 
   const handleToggleIda = (checked: boolean) => {
     if (!checked && !includeVolta) {
@@ -1370,6 +1445,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
             <button
               onClick={() => {
                 flushLegendsBeforeClose();
+                flushObservationsBeforeClose();
                 if (onAdjustSchedule) {
                   onAdjustSchedule(route);
                 } else {
@@ -1521,6 +1597,27 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
             >
               <Tag size={13} className="text-amber-500 shrink-0" />
               <span>Legendas ({activeLegendsList.length})</span>
+            </button>
+
+            {/* Botão de Observações Gerais da Grade */}
+            <button
+              type="button"
+              onClick={() => {
+                setObservationDraft(scheduleObservations);
+                setIsObservationModalOpen(true);
+              }}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                scheduleObservations.trim().length > 0
+                  ? 'bg-amber-100 dark:bg-amber-950/60 border-amber-400 text-slate-900 dark:text-amber-200 shadow-sm'
+                  : 'bg-white dark:bg-zinc-900 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-amber-400 shadow-sm'
+              }`}
+              title="Adicionar ou editar observações gerais para exportar junto à grade horária"
+            >
+              <FileText size={13} className="text-amber-500 shrink-0" />
+              <span>Observações</span>
+              {scheduleObservations.trim().length > 0 && (
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+              )}
             </button>
           </div>
 
@@ -1683,6 +1780,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         type="button"
                         onClick={() => {
                           flushLegendsBeforeClose();
+                          flushObservationsBeforeClose();
                           onAdjustSchedule(route);
                         }}
                         className="px-2.5 py-1.5 bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-black rounded-lg text-[10px] uppercase flex items-center gap-1.5 shadow-xs"
@@ -2034,6 +2132,42 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       })}
                     </div>
                   )}
+                </div>
+
+                {/* Observações Gerais da Grade Horária */}
+                <div className="bg-amber-50/40 dark:bg-zinc-950 p-4 rounded-2xl border border-amber-200 dark:border-zinc-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 bg-amber-400 text-slate-950 rounded-lg">
+                        <FileText size={14} />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-black uppercase text-slate-900 dark:text-zinc-100">
+                          Observações da Grade Horária
+                        </h4>
+                        <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          Notas exibidas no cartaz exportado (PNG e PDF) logo acima da Tarifa.
+                        </p>
+                      </div>
+                    </div>
+                    {scheduleObservations.trim().length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => commitScheduleObservations('', true)}
+                        className="px-2.5 py-1 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 border border-red-200 dark:border-red-800 transition-colors"
+                      >
+                        <Trash2 size={11} />
+                        <span>Limpar</span>
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={scheduleObservations}
+                    onChange={(e) => commitScheduleObservations(e.target.value, true)}
+                    placeholder="Ex: • Os horários podem sofrer alterações em feriados.&#10;• Embarque permitido apenas nos pontos sinalizados."
+                    className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-medium text-slate-800 dark:text-zinc-100 outline-none focus:border-amber-400 resize-y"
+                  />
                 </div>
 
                 {/* Informações e Contatos da Empresa da Rota */}
@@ -2521,6 +2655,46 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {/* 3.6 OBSERVAÇÕES: Notas gerais da grade horária */}
+                {scheduleObservations.trim().length > 0 && (
+                  <div
+                    onClick={() => {
+                      setObservationDraft(scheduleObservations);
+                      setIsObservationModalOpen(true);
+                    }}
+                    className="bg-amber-50/90 border-t-4 border-amber-400 px-6 cursor-pointer group hover:bg-amber-50 transition-colors"
+                    style={{
+                      paddingTop: `${posterMetrics.obsPadY}px`,
+                      paddingBottom: `${posterMetrics.obsPadY}px`,
+                    }}
+                    title="Clique para editar as observações da grade horária"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5 pb-1 border-b border-amber-200/80">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-2.5 py-0.5 bg-[#08456c] text-yellow-300 font-black text-[11px] uppercase rounded font-mono shadow-xs shrink-0">
+                          OBS
+                        </span>
+                        <h4
+                          className="font-black uppercase tracking-wider text-slate-800 truncate"
+                          style={{ fontSize: `${posterMetrics.obsTitlePx}px` }}
+                        >
+                          Observações da Grade Horária
+                        </h4>
+                      </div>
+                      <div className="no-export opacity-0 group-hover:opacity-100 flex items-center gap-1 shrink-0 text-amber-800 bg-amber-100 px-2 py-0.5 rounded text-[10px] font-bold border border-amber-300 transition-opacity">
+                        <Pencil size={10} />
+                        <span>Editar</span>
+                      </div>
+                    </div>
+                    <p
+                      className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
+                      style={{ fontSize: `${posterMetrics.obsTextPx}px` }}
+                    >
+                      {scheduleObservations.trim()}
+                    </p>
                   </div>
                 )}
 
@@ -3392,6 +3566,102 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     >
                       <CheckCircle2 size={15} />
                       <span>Salvar Legenda ({totalSelectedLegendTimesCount} horários)</span>
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* MODAL DE EDIÇÃO DE OBSERVAÇÕES GERAIS DA GRADE */}
+        <AnimatePresence>
+          {isObservationModalOpen && (
+            <div className="fixed inset-0 z-[310] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-2 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 12 }}
+                className="bg-white dark:bg-zinc-900 w-full max-w-2xl rounded-2xl shadow-2xl border-2 border-amber-400 flex flex-col overflow-hidden"
+              >
+                <div className="p-4 sm:px-6 bg-slate-900 text-white flex items-center justify-between gap-3 border-b border-slate-800">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-2 bg-amber-400 text-slate-950 rounded-xl shrink-0">
+                      <FileText size={18} />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-base font-black uppercase tracking-tight truncate">
+                        Observações da Grade Horária
+                      </h3>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Texto exibido na folha A4 logo acima da Tarifa (PNG, PDF e Lote).
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsObservationModalOpen(false)}
+                    className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+
+                <div className="p-4 sm:p-6 space-y-3">
+                  <label className="block text-xs font-black uppercase text-slate-700 dark:text-zinc-200">
+                    Texto das Observações
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={observationDraft}
+                    onChange={(e) => setObservationDraft(e.target.value)}
+                    placeholder="Ex: • Os horários podem sofrer alterações em feriados.&#10;• Embarque permitido apenas nos pontos sinalizados."
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-zinc-950 border-2 border-slate-200 dark:border-zinc-700 focus:border-amber-400 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-zinc-100 outline-none resize-y"
+                    autoFocus
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    Você pode usar múltiplas linhas. Se ficar em branco, a caixa de observações não aparecerá na grade exportada.
+                  </p>
+                </div>
+
+                <div className="p-3.5 sm:px-6 bg-slate-50 dark:bg-zinc-950 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    {observationDraft.trim().length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setObservationDraft('')}
+                        className="px-3 py-2 bg-red-100 dark:bg-red-950/60 hover:bg-red-200 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+                      >
+                        <Trash2 size={13} />
+                        <span>Limpar Texto</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setIsObservationModalOpen(false)}
+                      className="px-4 py-2 bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded-xl text-xs font-bold transition-colors"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = observationDraft.trim();
+                        commitScheduleObservations(trimmed, true);
+                        setIsObservationModalOpen(false);
+                        addToast?.(
+                          trimmed
+                            ? 'Observações salvas na grade horária!'
+                            : 'Observações removidas da grade horária.',
+                          trimmed ? 'success' : 'warning'
+                        );
+                      }}
+                      className="px-5 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md transition-all active:scale-95"
+                    >
+                      <CheckCircle2 size={15} />
+                      <span>Salvar Observações</span>
                     </button>
                   </div>
                 </div>

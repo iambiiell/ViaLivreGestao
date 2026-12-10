@@ -56,6 +56,7 @@ import { ViewState, BusRoute, Trip, User, Company, Vehicle, IssueReport, City, N
 import { db, TableName, ALL_BACKUP_TABLES } from './services/database';
 import { EmailService } from './services/emailService';
 import { resolveThemeColors, applyThemeVariables, applyThemeMode } from './utils/themeHelper';
+import { safeLocalStorage } from './utils/storage';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -337,7 +338,7 @@ const ViewContent: React.FC<{
                     </div>
                     <button 
                       onClick={() => {
-                        localStorage.removeItem('fluxo_tutorial_seen');
+                        safeLocalStorage.removeItem('fluxo_tutorial_seen');
                         addToast("Tutorial redefinido com sucesso! O passo a passo será exibido no próximo login ou recarregamento.", "success");
                       }}
                       className="px-6 py-3.5 bg-slate-900 dark:bg-zinc-700 hover:bg-slate-850 dark:hover:bg-zinc-600 text-white rounded-2xl font-black uppercase text-[9px] tracking-widest transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 shrink-0 border border-slate-800 dark:border-zinc-600"
@@ -588,25 +589,25 @@ const saveSessionMetadata = (user: User, customVersion?: string) => {
   try {
     const version = customVersion || computeUserVersion(user);
     const now = Date.now().toString();
-    localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
-    localStorage.setItem(SESSION_SYNC_TIMESTAMP_KEY, now);
-    localStorage.setItem(SESSION_VERSION_KEY, version);
+    safeLocalStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+    safeLocalStorage.setItem(SESSION_SYNC_TIMESTAMP_KEY, now);
+    safeLocalStorage.setItem(SESSION_VERSION_KEY, version);
     window.dispatchEvent(new CustomEvent('vialivre-sync-timestamp-updated', { 
       detail: { timestamp: Number(now), version } 
     }));
   } catch (e) {
-    console.warn('Erro ao salvar metadados de sessão no localStorage:', e);
+    console.warn('Erro ao salvar metadados de sessão:', e);
   }
 };
 
 const clearSessionMetadata = () => {
   try {
-    localStorage.removeItem(SESSION_USER_KEY);
-    localStorage.removeItem(SESSION_SYNC_TIMESTAMP_KEY);
-    localStorage.removeItem(SESSION_VERSION_KEY);
-    localStorage.removeItem('fluxo_current_view');
-    localStorage.removeItem('vialivre_logged_in_card');
-    localStorage.removeItem('vialivre_passenger_session');
+    safeLocalStorage.removeItem(SESSION_USER_KEY);
+    safeLocalStorage.removeItem(SESSION_SYNC_TIMESTAMP_KEY);
+    safeLocalStorage.removeItem(SESSION_VERSION_KEY);
+    safeLocalStorage.removeItem('fluxo_current_view');
+    safeLocalStorage.removeItem('vialivre_logged_in_card');
+    safeLocalStorage.removeItem('vialivre_passenger_session');
   } catch (e) {}
 };
 
@@ -622,7 +623,7 @@ const App: React.FC = () => {
   const [showPassengerTicketing, setShowPassengerTicketing] = useState(false);
   const [currentView, setCurrentView] = useState<ViewState | string>(() => {
     try {
-      const savedUserStr = localStorage.getItem('fluxo_session_user');
+      const savedUserStr = safeLocalStorage.getItem('fluxo_session_user');
       if (savedUserStr) {
         const u = JSON.parse(savedUserStr);
         const userRole = (u.role || '').toUpperCase();
@@ -630,7 +631,7 @@ const App: React.FC = () => {
         const isFullAdmin = userRole === 'ADMIN' || u.is_full_admin || userJob.includes('ADMINISTRADOR') || userJob.includes('ADMIN');
         if (!isFullAdmin) return 'time-tracking';
       }
-      return localStorage.getItem('fluxo_current_view') || 'dashboard';
+      return safeLocalStorage.getItem('fluxo_current_view') || 'dashboard';
     } catch {
       return 'time-tracking';
     }
@@ -644,7 +645,7 @@ const App: React.FC = () => {
     window.addEventListener('vialivre-open-tour', handleOpenTourEvent);
     return () => window.removeEventListener('vialivre-open-tour', handleOpenTourEvent);
   }, []);
-  const [themeMode, setThemeMode] = useState<ThemeMode>((localStorage.getItem('fluxo_theme') as ThemeMode) || 'light');
+  const [themeMode, setThemeMode] = useState<ThemeMode>((safeLocalStorage.getItem('fluxo_theme') as ThemeMode) || 'light');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [errorModal, setErrorModal] = useState<{ message: string } | null>(null);
   
@@ -726,7 +727,7 @@ const App: React.FC = () => {
   const [userFines, setUserFines] = useState<UserFine[]>([]);
   const [systemSettings, setSystemSettings] = useState<SystemSettings>(() => {
     try {
-      const saved = localStorage.getItem('vialivre_system_settings');
+      const saved = safeLocalStorage.getItem('vialivre_system_settings');
       if (saved) {
         const parsed = JSON.parse(saved);
         const compLower = (parsed.company_name || '').trim().toLowerCase();
@@ -744,7 +745,7 @@ const App: React.FC = () => {
         ) {
           parsed.system_name = 'ViaLivre Gestão';
           try {
-            localStorage.setItem('vialivre_system_settings', JSON.stringify(parsed));
+            safeLocalStorage.setItem('vialivre_system_settings', JSON.stringify(parsed));
           } catch {}
         }
         return parsed;
@@ -772,7 +773,7 @@ const App: React.FC = () => {
   const debounceTimers = useRef<Record<string, number>>({});
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [isMobileMode, setIsMobileMode] = useState<boolean>(() => {
-    const saved = localStorage.getItem('vialivre_view_mode');
+    const saved = safeLocalStorage.getItem('vialivre_view_mode');
     if (saved === 'mobile') return true;
     if (saved === 'desktop') return false;
     return window.innerWidth <= 768;
@@ -889,7 +890,7 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('fluxo_current_view', currentView);
+    safeLocalStorage.setItem('fluxo_current_view', currentView);
   }, [currentView]);
 
   const addToast = useCallback((message: string, type: ToastType = 'success') => {
@@ -1002,7 +1003,7 @@ const App: React.FC = () => {
   const toggleMobileMode = useCallback(() => {
     setIsMobileMode(prev => {
       const next = !prev;
-      localStorage.setItem('vialivre_view_mode', next ? 'mobile' : 'desktop');
+      safeLocalStorage.setItem('vialivre_view_mode', next ? 'mobile' : 'desktop');
       addToast(next ? 'Versão Mobile (412 × 732 px) ativada' : 'Versão Desktop ativada', 'info');
       return next;
     });
@@ -1014,7 +1015,7 @@ const App: React.FC = () => {
 
   const checkGithubVersion = useCallback(async () => {
     // 1. Check if there is a simulated version in localStorage (for debug/testing)
-    const simulatedVersion = localStorage.getItem('vialivre_simulated_github_update');
+    const simulatedVersion = safeLocalStorage.getItem('vialivre_simulated_github_update');
     if (simulatedVersion) {
       if (simulatedVersion === 'NONE') {
         setGithubUpdateVersion(null);
@@ -1074,7 +1075,7 @@ const App: React.FC = () => {
           const freshUser = freshUsers.find(usr => usr.id === activeUser.id);
           if (freshUser) {
             const serverVersion = computeUserVersion(freshUser);
-            const localVersion = localStorage.getItem(SESSION_VERSION_KEY);
+            const localVersion = safeLocalStorage.getItem(SESSION_VERSION_KEY);
             const isServerVersionDifferent = serverVersion !== localVersion;
 
             const hasEssentialDiff = 
@@ -1106,7 +1107,7 @@ const App: React.FC = () => {
                 setCurrentView('time-tracking');
               }
             } else {
-              localStorage.setItem(SESSION_SYNC_TIMESTAMP_KEY, Date.now().toString());
+              safeLocalStorage.setItem(SESSION_SYNC_TIMESTAMP_KEY, Date.now().toString());
               window.dispatchEvent(new CustomEvent('vialivre-sync-timestamp-updated', { 
                 detail: { timestamp: Date.now(), version: localVersion } 
               }));
@@ -1138,7 +1139,7 @@ const App: React.FC = () => {
               const updated = { ...activeUser, permissions: roleConf.permissions };
               setCurrentUser(updated);
               try {
-                localStorage.setItem('fluxo_session_user', JSON.stringify(updated));
+                safeLocalStorage.setItem('fluxo_session_user', JSON.stringify(updated));
               } catch (e) {}
             }
           }
@@ -1170,7 +1171,7 @@ const App: React.FC = () => {
             const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
             
             // If 1 day left (6th day of 7), and user is admin
-            if (diffDays === 1 && !localStorage.getItem(`vialivre_trial_warned_${activeSub.id}`)) {
+            if (diffDays === 1 && !safeLocalStorage.getItem(`vialivre_trial_warned_${activeSub.id}`)) {
               setShowTrialWarning(true);
             }
           }
@@ -1260,7 +1261,7 @@ const App: React.FC = () => {
 
     // Multitenancy security filter: ignore events from other activation keys/networks
     const isPublicPassengerTable = ['routes', 'itineraries', 'bus_stations', 'bus_terminals', 'itinerary_sections', 'route_sections', 'cities', 'notices'].includes(table);
-    const activeSys = currentUser?.system_id || db.getSystemId() || localStorage.getItem('vialivre_system_id');
+    const activeSys = currentUser?.system_id || db.getSystemId() || safeLocalStorage.getItem('vialivre_system_id');
     if (!isPassengerMode && activeSys && !isPublicPassengerTable) {
       const itemSys = newItem?.system_id || oldItem?.system_id;
       if (itemSys && itemSys !== activeSys && itemSys !== 'sys-vialivre-default') {
@@ -1397,7 +1398,7 @@ const App: React.FC = () => {
         if (newItem) {
           setSystemSettings(newItem);
           try {
-            localStorage.setItem('vialivre_system_settings', JSON.stringify(newItem));
+            safeLocalStorage.setItem('vialivre_system_settings', JSON.stringify(newItem));
           } catch (e) {}
           applyThemeVariables(newItem.theme_color);
         }
@@ -1471,32 +1472,42 @@ const App: React.FC = () => {
   }, [currentUser, isPassengerMode, loadInitialData, handleRealtimeEvent]);
 
   useEffect(() => {
-    const savedUser = localStorage.getItem('fluxo_session_user');
+    safeLocalStorage.cleanupLegacyAndCorrupted();
+    const savedUser = safeLocalStorage.getItem('fluxo_session_user');
     if (savedUser) {
-      try { 
-        const u = JSON.parse(savedUser);
+      let u: User | null = null;
+      try {
+        u = JSON.parse(savedUser);
+      } catch {
+        safeLocalStorage.removeItem('fluxo_session_user');
+        setIsLoading(false);
+        return;
+      }
+
+      if (u) {
         db.fetchRootAdminSystemId(u).then(rootSysId => {
-          u.system_id = rootSysId;
+          u!.system_id = rootSysId;
           db.setSystemId(rootSysId);
           if (typeof window !== 'undefined') {
-            localStorage.setItem('vialivre_system_id', rootSysId);
+            safeLocalStorage.setItem('vialivre_system_id', rootSysId);
           }
           setCurrentUser(u);
           currentUserRef.current = u;
-          saveSessionMetadata(u);
+          saveSessionMetadata(u!);
           loadInitialData();
         }).catch(() => {
-          db.setSystemId(u.system_id || null);
+          db.setSystemId(u!.system_id || null);
           setCurrentUser(u);
           currentUserRef.current = u;
+          loadInitialData();
         });
 
         // Initialize session version and timestamp if not already present
-        if (!localStorage.getItem(SESSION_VERSION_KEY)) {
-          localStorage.setItem(SESSION_VERSION_KEY, computeUserVersion(u));
+        if (!safeLocalStorage.getItem(SESSION_VERSION_KEY)) {
+          safeLocalStorage.setItem(SESSION_VERSION_KEY, computeUserVersion(u));
         }
-        if (!localStorage.getItem(SESSION_SYNC_TIMESTAMP_KEY)) {
-          localStorage.setItem(SESSION_SYNC_TIMESTAMP_KEY, Date.now().toString());
+        if (!safeLocalStorage.getItem(SESSION_SYNC_TIMESTAMP_KEY)) {
+          safeLocalStorage.setItem(SESSION_SYNC_TIMESTAMP_KEY, Date.now().toString());
         }
 
         const userRole = (u.role || '').toUpperCase();
@@ -1504,20 +1515,21 @@ const App: React.FC = () => {
         const isFullAdmin = userRole === 'ADMIN' || u.is_full_admin || userJob.includes('ADMINISTRADOR') || userJob.includes('ADMIN');
 
         if (isFullAdmin) {
-          const savedView = localStorage.getItem('fluxo_current_view');
+          const savedView = safeLocalStorage.getItem('fluxo_current_view');
           setCurrentView(savedView || 'dashboard');
         } else {
           setCurrentView('time-tracking');
         }
         
         // Auto trigger tutorial for all collaborators if not seen
-        if (u.role && u.role !== 'PASSENGER' && !localStorage.getItem('fluxo_tutorial_seen')) {
+        if (u.role && u.role !== 'PASSENGER' && !safeLocalStorage.getItem('fluxo_tutorial_seen')) {
           setTimeout(() => {
             setShowTutorial(true);
           }, 1500);
         }
-      } 
-      catch (e) { localStorage.removeItem('fluxo_session_user'); setIsLoading(false); }
+      } else {
+        setIsLoading(false);
+      }
     } else {
       setIsLoading(false);
     }
@@ -1588,7 +1600,7 @@ const App: React.FC = () => {
     try {
       let scheduleConfig = { frequency: 'WEEKLY', destination: 'CLOUD' };
       try {
-        const raw = localStorage.getItem('vialivre_backup_schedule_config');
+        const raw = safeLocalStorage.getItem('vialivre_backup_schedule_config');
         if (raw) scheduleConfig = { ...scheduleConfig, ...JSON.parse(raw) };
       } catch {}
 
@@ -1638,11 +1650,11 @@ const App: React.FC = () => {
         document.body.removeChild(link);
       }
       
-      localStorage.setItem('vialivre_last_weekly_backup_timestamp', nowTs.toString());
+      safeLocalStorage.setItem('vialivre_last_weekly_backup_timestamp', nowTs.toString());
       
       // Registrar no histórico de snapshots locais
       try {
-        const historyRaw = localStorage.getItem('vialivre_backup_snapshots_history');
+        const historyRaw = safeLocalStorage.getItem('vialivre_backup_snapshots_history');
         const historyArr = historyRaw ? JSON.parse(historyRaw) : [];
         const newHistory = [
           {
@@ -1660,7 +1672,7 @@ const App: React.FC = () => {
           },
           ...historyArr.slice(0, 9)
         ];
-        localStorage.setItem('vialivre_backup_snapshots_history', JSON.stringify(newHistory));
+        safeLocalStorage.setItem('vialivre_backup_snapshots_history', JSON.stringify(newHistory));
       } catch {}
 
       addToast(
@@ -1744,7 +1756,7 @@ const App: React.FC = () => {
 
     let scheduleConfig = { frequency: 'WEEKLY', destination: 'CLOUD', autoEnabled: true };
     try {
-      const raw = localStorage.getItem('vialivre_backup_schedule_config');
+      const raw = safeLocalStorage.getItem('vialivre_backup_schedule_config');
       if (raw) scheduleConfig = { ...scheduleConfig, ...JSON.parse(raw) };
     } catch {}
 
@@ -1757,7 +1769,7 @@ const App: React.FC = () => {
       intervalMs = 30 * 24 * 60 * 60 * 1000;
     }
 
-    const lastBackupTime = localStorage.getItem('vialivre_last_weekly_backup_timestamp');
+    const lastBackupTime = safeLocalStorage.getItem('vialivre_last_weekly_backup_timestamp');
     const now = Date.now();
 
     if (!lastBackupTime || (now - Number(lastBackupTime)) >= intervalMs) {
@@ -1775,7 +1787,7 @@ const App: React.FC = () => {
             user.system_id = rootSysId;
             db.setSystemId(rootSysId);
             if (typeof window !== 'undefined') {
-              localStorage.setItem('vialivre_system_id', rootSysId);
+              safeLocalStorage.setItem('vialivre_system_id', rootSysId);
             }
           } catch (e) {
             db.setSystemId(user.system_id || null);
@@ -1786,7 +1798,7 @@ const App: React.FC = () => {
           setShowWelcome(true);
           setTimeout(() => {
             setShowWelcome(false);
-            if (user.role && user.role !== 'PASSENGER' && !localStorage.getItem('fluxo_tutorial_seen')) {
+            if (user.role && user.role !== 'PASSENGER' && !safeLocalStorage.getItem('fluxo_tutorial_seen')) {
               setShowTutorial(true);
             }
           }, 3500);
@@ -1841,7 +1853,7 @@ const App: React.FC = () => {
           if (currentUser?.id && !payloadWithUser.created_by) {
             payloadWithUser.created_by = currentUser.id;
           }
-          const activeSys = currentUser?.system_id || db.getSystemId() || (typeof window !== 'undefined' ? localStorage.getItem('vialivre_system_id') : null);
+          const activeSys = currentUser?.system_id || db.getSystemId() || (typeof window !== 'undefined' ? safeLocalStorage.getItem('vialivre_system_id') : null);
           if (activeSys && (!payloadWithUser.system_id || payloadWithUser.system_id === '43e370b2-2c60-cf5f-7886-e111e8213ffb' || payloadWithUser.system_id === 'sys-vialivre-default')) {
             payloadWithUser.system_id = activeSys;
           }
@@ -1978,7 +1990,7 @@ const App: React.FC = () => {
       };
 
       try {
-        localStorage.setItem('vialivre_system_settings', JSON.stringify(updated));
+        safeLocalStorage.setItem('vialivre_system_settings', JSON.stringify(updated));
       } catch (e) {}
 
       const root = document.documentElement;
@@ -2088,7 +2100,7 @@ const App: React.FC = () => {
     
     // Mark as warned so it doesn't pop up every refresh until next day
     if (subscription) {
-      localStorage.setItem(`vialivre_trial_warned_${subscription.id}`, 'true');
+      safeLocalStorage.setItem(`vialivre_trial_warned_${subscription.id}`, 'true');
     }
     setShowTrialWarning(false);
   };
@@ -2104,7 +2116,7 @@ const App: React.FC = () => {
         systemLogo={systemSettings?.system_logo} 
         onFinish={() => {
           setShowWelcome(false);
-          if (currentUser?.role && currentUser.role !== 'PASSENGER' && !localStorage.getItem('fluxo_tutorial_seen')) {
+          if (currentUser?.role && currentUser.role !== 'PASSENGER' && !safeLocalStorage.getItem('fluxo_tutorial_seen')) {
             setShowTutorial(true);
           }
         }} 
@@ -2568,7 +2580,7 @@ const App: React.FC = () => {
                     <h2 className="text-2xl font-black uppercase italic tracking-tighter">{tut.title}</h2>
                     <p className="text-[10px] font-black text-yellow-400 uppercase mt-1">{tut.subtitle}</p>
                   </div>
-                  <button onClick={() => { setShowTutorial(false); localStorage.setItem('fluxo_tutorial_seen', 'true'); }} className="p-3 bg-white/10 rounded-2xl hover:bg-red-500 transition-colors"><X size={24}/></button>
+                  <button onClick={() => { setShowTutorial(false); safeLocalStorage.setItem('fluxo_tutorial_seen', 'true'); }} className="p-3 bg-white/10 rounded-2xl hover:bg-red-500 transition-colors"><X size={24}/></button>
                 </div>
                 <div className="p-8 space-y-8 overflow-y-auto max-h-[60vh] custom-scrollbar">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -2612,7 +2624,7 @@ const App: React.FC = () => {
                 </div>
                 <div className="p-8 bg-slate-50 dark:bg-zinc-900 border-t dark:border-zinc-800 flex justify-center">
                   <button 
-                    onClick={() => { setShowTutorial(false); localStorage.setItem('fluxo_tutorial_seen', 'true'); }}
+                    onClick={() => { setShowTutorial(false); safeLocalStorage.setItem('fluxo_tutorial_seen', 'true'); }}
                     className="px-12 py-4 bg-yellow-400 text-slate-900 rounded-2xl font-black uppercase text-xs shadow-xl border-2 border-slate-900 active:scale-95 transition-all"
                   >
                     Entendido, vamos lá!

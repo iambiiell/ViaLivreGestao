@@ -1,6 +1,43 @@
 // Safe Storage Utility to prevent QuotaExceededError and render crashes
 const memoryStorage = new Map<string, string>();
 
+// Heavy keys kept exclusively in memory (never written to physical localStorage)
+export const skipLocalStorageKeys = new Set<string>([
+  'vialivre_db_companies',
+]);
+
+// User authentication & essential preferences that must NEVER be pruned
+const PROTECTED_AUTH_KEYS = new Set<string>([
+  'fluxo_session_user',
+  '@vialivre_user',
+  'vialivre_system_id',
+  'vialivre_sync_version',
+  'vialivre_sync_timestamp',
+  'fluxo_session_sync_timestamp',
+  'fluxo_current_view',
+  'fluxo_theme',
+  'fluxo_tutorial_seen',
+  'vialivre_view_mode',
+  'vialivre_logged_in_card',
+  'vialivre_passenger_session',
+  'vialivre_sync_queue',
+  'vialivre_system_settings',
+  'vialivre_webauthn_credentials',
+  'vialivre_webauthn_last_user',
+  'vialivre_completed_tours',
+]);
+
+const isQuotaExceededError = (err: any): boolean => {
+  if (!err) return false;
+  return (
+    err.name === 'QuotaExceededError' ||
+    err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014 ||
+    (typeof err.message === 'string' && err.message.toLowerCase().includes('quota'))
+  );
+};
+
 /**
  * Sanitizes an ImpCard object before writing to session storage.
  * Removes heavy base64 images or oversized string properties to ensure
@@ -47,9 +84,10 @@ export const sanitizeCardForSession = (card: any) => {
 };
 
 /**
- * Attempts to clear temporary / disposable caches when quota is exceeded
+ * Removes legacy skipped heavy keys, corrupted DB cache entries, and disposable caches
+ * without ever deleting user authentication or session keys.
  */
-const pruneStorageQuota = () => {
+const pruneStorageQuota = (onlySkippedAndCorrupted = false) => {
   try {
     if (typeof localStorage === 'undefined') return;
     const disposablePrefixes = [
@@ -62,13 +100,36 @@ const pruneStorageQuota = () => {
       'vialivre_db_maintenance',
       'passenger_read_notices',
       'passenger_hidden_notices',
-      'vialivre_deleted_'
+      'vialivre_deleted_',
+      'vialivre_mock_notification_log',
     ];
 
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && disposablePrefixes.some(p => k.startsWith(p) || k.includes('log') || k.includes('cache'))) {
+      if (!k || PROTECTED_AUTH_KEYS.has(k)) continue;
+
+      if (skipLocalStorageKeys.has(k)) {
+        keysToRemove.push(k);
+        continue;
+      }
+
+      if (k.startsWith('vialivre_db_')) {
+        try {
+          const raw = localStorage.getItem(k);
+          if (raw !== null) {
+            JSON.parse(raw);
+          }
+        } catch {
+          keysToRemove.push(k);
+          continue;
+        }
+      }
+
+      if (
+        !onlySkippedAndCorrupted &&
+        disposablePrefixes.some(p => k.startsWith(p) || k.includes('log') || k.includes('cache'))
+      ) {
         keysToRemove.push(k);
       }
     }
@@ -78,27 +139,40 @@ const pruneStorageQuota = () => {
         localStorage.removeItem(k);
       } catch {}
     });
-  } catch (e) {
-    console.warn('[safeStorage] Erro ao limpar chaves temporárias de localStorage:', e);
+  } catch {
+    // Ignore cleanup failures
   }
 };
 
+// Free any legacy heavy/corrupted entries (e.g., old vialivre_db_companies) on startup
+pruneStorageQuota(true);
+
 export const safeLocalStorage = {
   getItem: (key: string): string | null => {
+    if (skipLocalStorageKeys.has(key)) {
+      return memoryStorage.has(key) ? memoryStorage.get(key)! : null;
+    }
+
     try {
       if (typeof localStorage !== 'undefined') {
         const item = localStorage.getItem(key);
         if (item !== null) return item;
       }
-    } catch (e) {
-      console.warn(`[safeStorage] Não foi possível ler '${key}' de localStorage:`, e);
+    } catch {
+      // Fallback silently to in-memory storage
     }
-    return memoryStorage.get(key) || null;
+
+    return memoryStorage.has(key) ? memoryStorage.get(key)! : null;
   },
 
   setItem: (key: string, value: string): boolean => {
     // Always keep memory storage in sync
     memoryStorage.set(key, value);
+
+    // Heavy / quota-exceeding keys stay strictly in memory with zero localStorage writes or console warnings
+    if (skipLocalStorageKeys.has(key)) {
+      return true;
+    }
 
     try {
       if (typeof localStorage !== 'undefined') {
@@ -106,18 +180,23 @@ export const safeLocalStorage = {
         return true;
       }
     } catch (err: any) {
-      console.warn(`[safeStorage] Cota excedida ou erro ao salvar '${key}' em localStorage. Tentando recuperação...`, err);
-      // Attempt quota recovery
-      pruneStorageQuota();
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(key, value);
-          return true;
+      if (isQuotaExceededError(err)) {
+        pruneStorageQuota(false);
+        if (PROTECTED_AUTH_KEYS.has(key)) {
+          try {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem(key, value);
+              return true;
+            }
+          } catch {
+            // Fall through to skipLocalStorageKeys + memory fallback
+          }
         }
-      } catch (retryErr) {
-        console.warn(`[safeStorage] Falha definitiva no localStorage para '${key}'. Mantendo em memória.`, retryErr);
+        skipLocalStorageKeys.add(key);
         return false;
       }
+      console.warn(`[safeStorage] Erro ao salvar '${key}' em localStorage. Mantendo em memória.`, err);
+      return false;
     }
     return false;
   },
@@ -129,5 +208,34 @@ export const safeLocalStorage = {
         localStorage.removeItem(key);
       }
     } catch {}
+  },
+
+  clearByPrefixes: (prefixes: string[], exactKeys: string[] = []): void => {
+    for (const key of Array.from(memoryStorage.keys())) {
+      if (exactKeys.includes(key) || prefixes.some(p => key.startsWith(p))) {
+        memoryStorage.delete(key);
+      }
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const toRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && (exactKeys.includes(k) || prefixes.some(p => k.startsWith(p)))) {
+            toRemove.push(k);
+          }
+        }
+        toRemove.forEach(k => {
+          try {
+            localStorage.removeItem(k);
+          } catch {}
+        });
+      }
+    } catch {}
+  },
+
+  cleanupLegacyAndCorrupted: (): void => {
+    pruneStorageQuota(true);
   }
 };
+

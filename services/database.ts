@@ -751,6 +751,10 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
     delete cleaned.simultaneous_departures;
     const savedRouteLegends = Array.isArray(obj.route_legends) ? obj.route_legends : undefined;
     delete cleaned.route_legends;
+    const savedScheduleObservations = typeof obj.schedule_observations === 'string'
+      ? obj.schedule_observations
+      : undefined;
+    delete cleaned.schedule_observations;
 
     let cleanSections: any[] = [];
     if (Array.isArray(cleaned.sections)) {
@@ -770,6 +774,9 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
     const finalRouteLegends = savedRouteLegends !== undefined
       ? savedRouteLegends
       : (Array.isArray(existingMeta?.route_legends) ? existingMeta.route_legends : undefined);
+    const finalScheduleObservations = savedScheduleObservations !== undefined
+      ? savedScheduleObservations
+      : (typeof existingMeta?.schedule_observations === 'string' ? existingMeta.schedule_observations : undefined);
 
     cleanSections.push({
       __route_meta__: true,
@@ -777,7 +784,8 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
       empresa_autuante: autuanteName,
       empresa_autuante_id: autuanteId,
       simultaneous_departures: isSimultaneous,
-      ...(finalRouteLegends !== undefined ? { route_legends: finalRouteLegends } : {})
+      ...(finalRouteLegends !== undefined ? { route_legends: finalRouteLegends } : {}),
+      ...(finalScheduleObservations !== undefined ? { schedule_observations: finalScheduleObservations } : {})
     });
     cleaned.sections = cleanSections;
   }
@@ -988,16 +996,25 @@ const getLocalData = <T>(table: TableName): T[] => {
 
   try {
     let rawList: any[] = [];
-    const raw = safeLocalStorage.getItem(`vialivre_db_${table}`);
+    const tableKey = `vialivre_db_${table}`;
+    const raw = safeLocalStorage.getItem(tableKey);
     if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) rawList = parsed;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) rawList = parsed;
+      } catch {
+        safeLocalStorage.removeItem(tableKey);
+      }
     }
     if ((table === 'bus_stations' || table === 'bus_terminals') && rawList.length === 0) {
       const bsRaw = safeLocalStorage.getItem('vialivre_bus_stations');
       if (bsRaw !== null) {
-        const bsParsed = JSON.parse(bsRaw);
-        if (Array.isArray(bsParsed)) rawList = bsParsed;
+        try {
+          const bsParsed = JSON.parse(bsRaw);
+          if (Array.isArray(bsParsed)) rawList = bsParsed;
+        } catch {
+          safeLocalStorage.removeItem('vialivre_bus_stations');
+        }
       }
     }
 
@@ -1021,9 +1038,10 @@ const getLocalData = <T>(table: TableName): T[] => {
 
 const setLocalData = <T>(table: TableName, data: T[]): void => {
   try {
-    safeLocalStorage.setItem(`vialivre_db_${table}`, JSON.stringify(data));
+    const serialized = JSON.stringify(data);
+    safeLocalStorage.setItem(`vialivre_db_${table}`, serialized);
     if (table === 'bus_stations' || table === 'bus_terminals') {
-      safeLocalStorage.setItem('vialivre_bus_stations', JSON.stringify(data));
+      safeLocalStorage.setItem('vialivre_bus_stations', serialized);
     }
   } catch {}
 };
@@ -1303,7 +1321,10 @@ function enrichRow<T>(table: TableName, rawItem: any): T {
       simultaneous_departures: Boolean(item.simultaneous_departures ?? meta?.simultaneous_departures),
       route_legends: Array.isArray(item.route_legends)
         ? item.route_legends
-        : (Array.isArray(meta?.route_legends) ? meta.route_legends : undefined)
+        : (Array.isArray(meta?.route_legends) ? meta.route_legends : undefined),
+      schedule_observations: typeof item.schedule_observations === 'string'
+        ? item.schedule_observations
+        : (typeof meta?.schedule_observations === 'string' ? meta.schedule_observations : '')
     } as T;
   }
 
@@ -1553,13 +1574,10 @@ export const db = {
 
   clearLocalCache: () => {
     try {
-      if (typeof window !== 'undefined') {
-        Object.keys(localStorage).forEach((key) => {
-          if (key.startsWith('vialivre_db_') || key.startsWith('vialivre_deleted_')) {
-            localStorage.removeItem(key);
-          }
-        });
-      }
+      safeLocalStorage.clearByPrefixes(
+        ['vialivre_db_', 'vialivre_deleted_'],
+        ['vialivre_bus_stations']
+      );
     } catch {}
   },
 
@@ -2213,7 +2231,7 @@ export const db = {
       } catch {}
 
       if (typeof window !== 'undefined') {
-        localStorage.setItem('fluxo_session_sync_timestamp', String(Date.now()));
+        safeLocalStorage.setItem('fluxo_session_sync_timestamp', String(Date.now()));
         window.dispatchEvent(new CustomEvent('vialivre-sync-timestamp-updated'));
         window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
         window.dispatchEvent(

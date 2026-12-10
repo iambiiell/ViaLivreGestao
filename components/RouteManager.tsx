@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { BusRoute, RouteStatus, Company, City, User, LedColor, RouteSection, TicketingConfig, Trip, TicketSale, BusStation, SystemSettings } from '../types';
-import { Plus, Navigation, Trash2, X, Pencil, Save, Clock, ListChecks, Type, Search, LayoutGrid, Palette, Zap, Binary, Hash, ArrowRight, BarChart3, Users, DollarSign, Activity, FileSpreadsheet, Crosshair, Minimize2, MapPin, Bus, Download, FolderArchive, Tag, Sparkles, Building2 } from 'lucide-react';
+import { Plus, Navigation, Trash2, X, Pencil, Save, Clock, ListChecks, Type, Search, LayoutGrid, Palette, Zap, Binary, Hash, ArrowRight, BarChart3, Users, DollarSign, Activity, FileSpreadsheet, Crosshair, Minimize2, MapPin, Bus, Download, FolderArchive, Tag, Sparkles, Building2, FileText } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { db } from '../services/database';
 import { postgresClient } from '../services/database';
@@ -69,7 +69,8 @@ const initialForm: Partial<BusRoute> = {
   empresa_autuante_id: '',
   exibir_codigo_letreiro: false,
   letreiro_cor: '#ffaa00',
-  simultaneous_departures: false
+  simultaneous_departures: false,
+  schedule_observations: ''
 };
 
 const RouteManager: React.FC<RouteManagerProps> = ({ 
@@ -502,9 +503,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       }
     });
 
+    let resolvedObs = typeof route.schedule_observations === 'string' ? route.schedule_observations : '';
+    if (!resolvedObs && route.id) {
+      try {
+        const savedObs = localStorage.getItem(`consimp_route_observations_${route.id}`);
+        if (savedObs) resolvedObs = savedObs;
+      } catch {}
+    }
+
     const initialLegends = getInitialLegendsForRoute(route);
     setExportModalLegends(initialLegends);
-    setExportModalRoute(route);
+    setExportModalRoute({ ...route, schedule_observations: resolvedObs });
     setIsFetchingTimetable(false);
   };
 
@@ -841,6 +850,33 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           route_legends: syncedLegends
         });
       }
+    }
+  };
+
+  const handleSyncObservationsWithRoute = (observations: string) => {
+    if (!exportModalRoute) return;
+    const trimmed = observations.trim();
+    try {
+      localStorage.setItem(`consimp_route_observations_${exportModalRoute.id}`, trimmed);
+    } catch (e) {
+      console.error(e);
+    }
+
+    setExportModalRoute(prev => (prev ? { ...prev, schedule_observations: trimmed } : prev));
+
+    if (formData.id === exportModalRoute.id) {
+      setFormData(prev => ({
+        ...prev,
+        schedule_observations: trimmed
+      }));
+    }
+
+    const targetRoute = routes.find(r => r.id === exportModalRoute.id) || exportModalRoute;
+    if (targetRoute && (targetRoute.schedule_observations || '') !== trimmed) {
+      onUpdateRoute({
+        ...targetRoute,
+        schedule_observations: trimmed
+      });
     }
   };
 
@@ -1354,6 +1390,13 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             }
           } catch {}
         }
+        let resolvedObservations = typeof route.schedule_observations === 'string' ? route.schedule_observations : '';
+        if (!resolvedObservations && route.id) {
+          try {
+            const savedObs = localStorage.getItem(`consimp_route_observations_${route.id}`);
+            if (savedObs) resolvedObservations = savedObs;
+          } catch {}
+        }
         const data = { 
           ...initialForm, 
           ...route,
@@ -1364,6 +1407,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           duration_minutes: toNum(route.duration_minutes),
           exibir_codigo_letreiro: route.exibir_codigo_letreiro ?? false,
           simultaneous_departures: resolvedSimultaneous,
+          schedule_observations: resolvedObservations,
           sections: (route.sections || [])
             .filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination))
             .map((s: any) => ({ ...s, price: toNum(s.price) }))
@@ -1798,6 +1842,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       ...preservedTimedExtras
     ];
 
+    const cleanedObservations = (formData.schedule_observations || '').trim();
     const route = { 
       ...formData,
       prefixo_linha: formData.prefixo_linha?.trim() || '',
@@ -1811,12 +1856,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       empresa_autuante_id: formData.empresa_autuante_id || formData.company_id,
       empresa_autuante: autuanteName,
       simultaneous_departures: isSimultaneous,
-      route_legends: finalRouteLegends
+      route_legends: finalRouteLegends,
+      schedule_observations: cleanedObservations
     } as BusRoute;
     if (editingId) {
       try {
         localStorage.setItem(`consimp_route_simultaneous_${editingId}`, String(isSimultaneous));
         localStorage.setItem(`consimp_route_legends_${editingId}`, JSON.stringify(finalRouteLegends));
+        localStorage.setItem(`consimp_route_observations_${editingId}`, cleanedObservations);
       } catch {}
       onUpdateRoute({ ...route, id: editingId });
     } else {
@@ -2528,6 +2575,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         ...formData,
                                         simultaneous_departures: Boolean(formData.simultaneous_departures),
                                         schedule: formData.schedule || baseR.schedule,
+                                        schedule_observations: formData.schedule_observations ?? baseR.schedule_observations ?? '',
                                       } as BusRoute;
                                       handleOpenExportModal(currentR);
                                     }}
@@ -3109,6 +3157,42 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 </div>
                             )}
                         </div>
+
+                        {/* OBSERVAÇÕES GERAIS DA GRADE HORÁRIA PARA EXPORTAÇÃO */}
+                        <div className="bg-slate-50 dark:bg-zinc-900 p-6 md:p-8 rounded-[2.5rem] border-2 border-amber-400/80 dark:border-amber-500/40 shadow-sm space-y-4">
+                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                                <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shadow-sm shrink-0">
+                                        <FileText size={20} />
+                                    </div>
+                                    <div>
+                                        <h4 className="text-base font-black uppercase tracking-wider text-slate-900 dark:text-zinc-100">
+                                            Observações da Grade Horária
+                                        </h4>
+                                        <p className="text-[10px] text-slate-500 dark:text-zinc-400 font-bold uppercase">
+                                            O texto inserido aqui será exibido e exportado junto à grade horária (PNG, PDF e Lote ZIP)
+                                        </p>
+                                    </div>
+                                </div>
+                                {(formData.schedule_observations || '').trim().length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setFormData(prev => ({ ...prev, schedule_observations: '' }))}
+                                        className="px-3.5 py-2 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white dark:bg-red-950/40 dark:hover:bg-red-600 dark:text-red-400 dark:hover:text-white border border-red-200 dark:border-red-800/70 rounded-xl text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                                    >
+                                        <Trash2 size={13} /> Limpar Observações
+                                    </button>
+                                )}
+                            </div>
+
+                            <textarea
+                                rows={3}
+                                value={formData.schedule_observations || ''}
+                                onChange={e => setFormData(prev => ({ ...prev, schedule_observations: e.target.value }))}
+                                placeholder="Ex: Horários sujeitos a alteração em feriados • Aos domingos o embarque ocorre na Plataforma 02 • Recomenda-se chegar com 15 minutos de antecedência."
+                                className="w-full px-5 py-4 bg-white dark:bg-zinc-950 border-2 border-slate-200 dark:border-zinc-800 focus:border-amber-400 rounded-2xl font-bold text-xs text-slate-900 dark:text-zinc-100 placeholder-slate-400 outline-none transition-colors resize-y min-h-[88px]"
+                            />
+                        </div>
                     </div>
                 )}
                 
@@ -3488,7 +3572,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           systemSettings={systemSettings}
           initialTimes={exportModalTimes}
           initialLegends={exportModalLegends}
+          initialObservations={exportModalRoute.schedule_observations || ''}
           onSyncLegendsWithRoute={handleSyncLegendsWithRoute}
+          onSyncObservationsWithRoute={handleSyncObservationsWithRoute}
           onAdjustSchedule={(targetRoute) => {
             const latestRoute = routes.find(r => r.id === targetRoute.id) || targetRoute;
             setExportModalRoute(null);

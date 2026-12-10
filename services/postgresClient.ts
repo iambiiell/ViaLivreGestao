@@ -5,6 +5,7 @@
  */
 
 import { apiUrl, parseApiError, parseJsonResponse } from '../utils/api';
+import { safeLocalStorage } from '../utils/storage';
 
 export const isPostgresConfigured = true;
 export const isSupabaseConfigured = true;
@@ -12,9 +13,9 @@ export const isSupabaseConfigured = true;
 function getActiveSystemIdHeader(): string | null {
   try {
     if (typeof window === 'undefined') return null;
-    const explicit = localStorage.getItem('vialivre_system_id');
+    const explicit = safeLocalStorage.getItem('vialivre_system_id');
     if (explicit) return explicit;
-    const u = localStorage.getItem('fluxo_session_user') || localStorage.getItem('@vialivre_user');
+    const u = safeLocalStorage.getItem('fluxo_session_user') || safeLocalStorage.getItem('@vialivre_user');
     if (u) {
       const parsed = JSON.parse(u);
       if (parsed?.system_id) return String(parsed.system_id);
@@ -412,7 +413,7 @@ export const postgresClient = {
     async getUser() {
       try {
         const saved =
-          (typeof localStorage !== 'undefined' && (localStorage.getItem('@vialivre_user') || localStorage.getItem('fluxo_session_user'))) || null;
+          safeLocalStorage.getItem('@vialivre_user') || safeLocalStorage.getItem('fluxo_session_user');
         if (saved) {
           const user = JSON.parse(saved);
           return { data: { user }, error: null };
@@ -424,7 +425,7 @@ export const postgresClient = {
     async getSession() {
       try {
         const saved =
-          (typeof localStorage !== 'undefined' && (localStorage.getItem('@vialivre_user') || localStorage.getItem('fluxo_session_user'))) || null;
+          safeLocalStorage.getItem('@vialivre_user') || safeLocalStorage.getItem('fluxo_session_user');
         if (saved) {
           const user = JSON.parse(saved);
           return { data: { session: { user, access_token: 'vialivre-session' } }, error: null };

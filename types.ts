@@ -141,6 +141,7 @@ export interface BusRoute {
   empresa_autuante_id?: string;
   simultaneous_departures?: boolean;
   route_legends?: any[];
+  schedule_observations?: string;
 }
 
 export interface Occurrence {

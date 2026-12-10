@@ -112,6 +112,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     lineCode: string;
     schedule: ParsedRouteSchedule;
     legends: TimeLegendEntry[];
+    observations: string;
     isSimultaneous: boolean;
   } | null>(null);
 
@@ -173,6 +174,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       legendCount: activeBatchLegends.length,
       maxLegendTextLen,
       avgLegendTextLen,
+      observationsText: renderingRoute.observations,
       tariffText: `Tarifa: R$ ${renderingRoute.tariff}`,
       contactPhone: renderingRoute.contactPhone,
       contactEmail: renderingRoute.contactEmail,
@@ -559,6 +561,14 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             const schedule = await fetchRouteSchedule(currentRoute, routeSimultaneous);
             const legends = getLegendsForRoute(currentRoute);
 
+            let observationsStr = (currentRoute.schedule_observations || '').trim();
+            if (!observationsStr && currentRoute.id) {
+              try {
+                const savedObs = localStorage.getItem(`consimp_route_observations_${currentRoute.id}`);
+                if (savedObs && savedObs.trim()) observationsStr = savedObs.trim();
+              } catch {}
+            }
+
             const nextSeq = ++renderSeqRef.current;
 
             // Mount the hidden poster element with this route's data and unique render sequence
@@ -573,6 +583,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               lineCode: lineCodeStr,
               schedule,
               legends,
+              observations: observationsStr,
               isSimultaneous: routeSimultaneous
             });
 
@@ -935,6 +946,11 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                           {(simultaneousDepartures || route.simultaneous_departures) && (
                             <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 border border-amber-500/60">
                               Simultâneas
+                            </span>
+                          )}
+                          {Boolean((route.schedule_observations || '').trim()) && (
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-[#08456c] dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                              Obs
                             </span>
                           )}
                         </div>
@@ -1474,6 +1490,35 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {/* 3.6 OBSERVAÇÕES: Notas gerais da grade horária */}
+              {renderingRoute.observations.trim().length > 0 && (
+                <div
+                  className="bg-amber-50/90 border-t-4 border-amber-400 px-6"
+                  style={{
+                    paddingTop: `${batchPosterMetrics.obsPadY}px`,
+                    paddingBottom: `${batchPosterMetrics.obsPadY}px`,
+                  }}
+                >
+                  <div className="flex items-center gap-2 mb-1.5 pb-1 border-b border-amber-200/80 min-w-0">
+                    <span className="px-2.5 py-0.5 bg-[#08456c] text-yellow-300 font-black text-[11px] uppercase rounded font-mono shadow-xs shrink-0">
+                      OBS
+                    </span>
+                    <h4
+                      className="font-black uppercase tracking-wider text-slate-800 truncate"
+                      style={{ fontSize: `${batchPosterMetrics.obsTitlePx}px` }}
+                    >
+                      Observações da Grade Horária
+                    </h4>
+                  </div>
+                  <p
+                    className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
+                    style={{ fontSize: `${batchPosterMetrics.obsTextPx}px` }}
+                  >
+                    {renderingRoute.observations.trim()}
+                  </p>
                 </div>
               )}
 
