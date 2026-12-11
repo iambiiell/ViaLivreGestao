@@ -18,6 +18,7 @@ import {
   matchesLegendDirection,
   sortLegendsAlphabetically,
 } from '../utils/legendUtils';
+import { compareRoutesLikeMainScreen } from '../utils/routeSort';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -957,21 +958,50 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     }
   };
 
+  const resolveRouteAutuanteName = useCallback(
+    (route: BusRoute): string => {
+      const linkedCompany =
+        (route.empresa_autuante_id && companies.find(c => c.id === route.empresa_autuante_id)) ||
+        (!route.empresa_autuante_id && route.company_id && companies.find(c => c.id === route.company_id)) ||
+        (route.empresa_autuante &&
+          companies.find(c => {
+            const target = route.empresa_autuante!.trim().toLowerCase();
+            return (
+              (c.nome_fantasia && c.nome_fantasia.trim().toLowerCase() === target) ||
+              (c.name && c.name.trim().toLowerCase() === target) ||
+              (c.razao_social && c.razao_social.trim().toLowerCase() === target)
+            );
+          })) ||
+        null;
+      return (
+        linkedCompany?.nome_fantasia ||
+        linkedCompany?.name ||
+        linkedCompany?.razao_social ||
+        route.empresa_autuante ||
+        ''
+      ).trim();
+    },
+    [companies]
+  );
+
   const distinctAutuanteCompanies = useMemo(() => {
     const map = new Map<string, string>(); // value -> label
 
-    // 1. Das empresas cadastradas no sistema
+    // 1. Das empresas cadastradas no sistema (sempre prevalecem sobre nomes antigos salvos em rotas)
     companies.forEach(c => {
-      const label = c.nome_fantasia || c.name;
+      const label = (c.nome_fantasia || c.name || c.razao_social || '').trim();
       if (c.id && label) {
         map.set(c.id, label);
       }
     });
 
-    // 2. Dos itinerários que possuem empresa atuante registrada
+    // 2. Apenas itinerários cuja empresa atuante não corresponde a nenhuma empresa cadastrada por ID
     routes.forEach(r => {
-      if (r.empresa_autuante && r.empresa_autuante.trim()) {
-        const trimmed = r.empresa_autuante.trim();
+      if (r.empresa_autuante_id && map.has(r.empresa_autuante_id)) return;
+      if (!r.empresa_autuante_id && r.company_id && map.has(r.company_id)) return;
+
+      const trimmed = resolveRouteAutuanteName(r);
+      if (trimmed) {
         let exists = false;
         map.forEach((lbl) => {
           if (lbl.trim().toLowerCase() === trimmed.toLowerCase()) exists = true;
@@ -985,21 +1015,23 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     return Array.from(map.entries())
       .map(([value, label]) => ({ value, label }))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [companies, routes]);
+  }, [companies, routes, resolveRouteAutuanteName]);
 
   const filteredRoutes = useMemo(() => {
     const search = searchTerm.toLowerCase().trim();
     return routes.filter(r => {
+      const resolvedAutuanteName = resolveRouteAutuanteName(r);
+
       // 1. Filtro por Empresa Atuante Selecionada
       if (selectedAutuanteFilter) {
         const target = selectedAutuanteFilter.toLowerCase();
-        const matchesId = r.empresa_autuante_id === selectedAutuanteFilter || r.company_id === selectedAutuanteFilter;
-        const matchesName = (r.empresa_autuante || '').toLowerCase() === target;
+        const matchesId = r.empresa_autuante_id === selectedAutuanteFilter || (!r.empresa_autuante_id && r.company_id === selectedAutuanteFilter);
+        const matchesName = resolvedAutuanteName.toLowerCase() === target || (r.empresa_autuante || '').toLowerCase() === target;
         
         // Verifica também se o id selecionado corresponde ao nome da empresa
         const comp = companies.find(c => c.id === selectedAutuanteFilter);
-        const compName = (comp?.nome_fantasia || comp?.name || '').toLowerCase();
-        const matchesCompName = compName && (r.empresa_autuante || '').toLowerCase() === compName;
+        const compName = (comp?.nome_fantasia || comp?.name || comp?.razao_social || '').toLowerCase();
+        const matchesCompName = compName && (resolvedAutuanteName.toLowerCase() === compName || (r.empresa_autuante || '').toLowerCase() === compName);
 
         if (!matchesId && !matchesName && !matchesCompName) {
           return false;
@@ -1022,12 +1054,15 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         const matchesPrefix = (r.prefixo_linha || '').toLowerCase().includes(search);
         const matchesDest = (r.destination || '').toLowerCase().includes(search);
         const matchesOrigin = (r.origin || '').toLowerCase().includes(search);
-        const matchesAutuante = (r.empresa_autuante || '').toLowerCase().includes(search);
+        const matchesAutuante =
+          resolvedAutuanteName.toLowerCase().includes(search) ||
+          (r.empresa_autuante || '').toLowerCase().includes(search);
 
         const comp = companies.find(c => c.id === r.company_id || c.id === r.empresa_autuante_id);
         const matchesComp = comp && (
           (comp.name || '').toLowerCase().includes(search) || 
-          (comp.nome_fantasia || '').toLowerCase().includes(search)
+          (comp.nome_fantasia || '').toLowerCase().includes(search) ||
+          (comp.razao_social || '').toLowerCase().includes(search)
         );
         const matchesRouteLegend = getRouteLegendEntriesForAudit(r).some(leg =>
           legendMatchesQuery(leg, search)
@@ -1039,7 +1074,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       }
 
       return true;
-    }).sort((a, b) => (a.prefixo_linha || '').localeCompare(b.prefixo_linha || '', undefined, { numeric: true }));
+    }).sort(compareRoutesLikeMainScreen);
   }, [
     routes,
     searchTerm,
@@ -1049,6 +1084,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     legendSearchQuery,
     selectedLegendSymbolFilter,
     getRouteLegendEntriesForAudit,
+    resolveRouteAutuanteName,
   ]);
 
   const allServiceClasses = useMemo(() => {
@@ -1397,9 +1433,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             if (savedObs) resolvedObservations = savedObs;
           } catch {}
         }
+        const resolvedAutuante = resolveRouteAutuanteName(route);
         const data = { 
           ...initialForm, 
           ...route,
+          empresa_autuante: resolvedAutuante || route.empresa_autuante || '',
           price: toNum(route.price),
           toll: toNum(route.toll),
           boarding_fee: toNum(route.boarding_fee),
@@ -2159,6 +2197,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                   legendMatchesQuery(leg, legendSearchQuery, selectedLegendSymbolFilter)
                 )
               : [];
+            const autuanteDisplayName = resolveRouteAutuanteName(route);
             return (
             <div key={route.id} className="bg-white dark:bg-zinc-900 p-6 rounded-[2.5rem] border-2 border-yellow-400 shadow-sm hover:shadow-xl transition-all h-full flex flex-col">
               <div className="flex items-center gap-3 mb-6">
@@ -2172,14 +2211,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                           • Paradas Simultâneas
                         </span>
                       )}
-                      {route.empresa_autuante && (
+                      {autuanteDisplayName && (
                         <button
                           type="button"
-                          onClick={() => setSelectedAutuanteFilter(route.empresa_autuante_id || route.empresa_autuante || '')}
+                          onClick={() => setSelectedAutuanteFilter(route.empresa_autuante_id || (!route.empresa_autuante_id && route.company_id) || autuanteDisplayName || '')}
                           className="text-amber-600 dark:text-amber-400 font-bold hover:underline cursor-pointer inline-flex items-center gap-0.5"
                           title="Filtrar itinerários desta empresa atuante"
                         >
-                          • Autuante: {route.empresa_autuante}
+                          • Autuante: {autuanteDisplayName}
                         </button>
                       )}
                     </p>
@@ -2367,12 +2406,12 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             ...formData, 
                                             company_id: cId,
                                             empresa_autuante_id: autuanteIsSameOrEmpty ? cId : formData.empresa_autuante_id,
-                                            empresa_autuante: autuanteIsSameOrEmpty ? (comp?.name || comp?.nome_fantasia || '') : formData.empresa_autuante
+                                            empresa_autuante: autuanteIsSameOrEmpty ? (comp?.nome_fantasia || comp?.name || comp?.razao_social || '') : formData.empresa_autuante
                                         });
                                     }}
                                 >
                                     <option value="">Selecione a empresa operadora...</option>
-                                    {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                    {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name || c.razao_social}</option>)}
                                 </select>
                             </div>
 
@@ -2390,14 +2429,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         setFormData({
                                             ...formData, 
                                             empresa_autuante_id: autuanteId,
-                                            empresa_autuante: comp?.name || comp?.nome_fantasia || ''
+                                            empresa_autuante: comp?.nome_fantasia || comp?.name || comp?.razao_social || ''
                                         });
                                     }}
                                 >
                                     <option value="">Selecione a empresa autuante...</option>
                                     {companies.map(c => (
                                         <option key={c.id} value={c.id}>
-                                            {c.name} {c.id === formData.company_id ? '(Mesma da Operadora)' : ''}
+                                            {c.nome_fantasia || c.name || c.razao_social} {c.id === formData.company_id ? '(Mesma da Operadora)' : ''}
                                         </option>
                                     ))}
                                 </select>
@@ -3557,32 +3596,69 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       )}
 
       {/* Modal de Exportação do Quadro de Horários (PNG 3x) */}
-      {exportModalRoute && (
-        <TimetableExportModal
-          isOpen={!!exportModalRoute}
-          onClose={() => setExportModalRoute(null)}
-          route={exportModalRoute}
-          company={
-            companies.find(c => 
-              c.id === exportModalRoute.company_id ||
-              (c.nome_fantasia && exportModalRoute.company_id && c.nome_fantasia.toLowerCase() === exportModalRoute.company_id.toLowerCase()) ||
-              (c.name && exportModalRoute.company_id && c.name.toLowerCase() === exportModalRoute.company_id.toLowerCase())
-            ) || companies[0]
-          }
-          systemSettings={systemSettings}
-          initialTimes={exportModalTimes}
-          initialLegends={exportModalLegends}
-          initialObservations={exportModalRoute.schedule_observations || ''}
-          onSyncLegendsWithRoute={handleSyncLegendsWithRoute}
-          onSyncObservationsWithRoute={handleSyncObservationsWithRoute}
-          onAdjustSchedule={(targetRoute) => {
-            const latestRoute = routes.find(r => r.id === targetRoute.id) || targetRoute;
-            setExportModalRoute(null);
-            handleOpenModal(latestRoute, 'horario');
-          }}
-          addToast={addToast}
-        />
-      )}
+      {exportModalRoute && (() => {
+        const autuanteFilterCompany = selectedAutuanteFilter
+          ? companies.find(
+              c =>
+                c.id === selectedAutuanteFilter ||
+                (c.nome_fantasia && c.nome_fantasia.toLowerCase() === selectedAutuanteFilter.toLowerCase()) ||
+                (c.name && c.name.toLowerCase() === selectedAutuanteFilter.toLowerCase()) ||
+                (c.razao_social && c.razao_social.toLowerCase() === selectedAutuanteFilter.toLowerCase())
+            )
+          : undefined;
+
+        const routeMatchedCompany =
+          (exportModalRoute.empresa_autuante_id &&
+            companies.find(c => c.id === exportModalRoute.empresa_autuante_id)) ||
+          companies.find(c => c.id === exportModalRoute.company_id) ||
+          companies.find(c =>
+            (c.nome_fantasia && exportModalRoute.empresa_autuante && c.nome_fantasia.toLowerCase() === exportModalRoute.empresa_autuante.toLowerCase()) ||
+            (c.name && exportModalRoute.empresa_autuante && c.name.toLowerCase() === exportModalRoute.empresa_autuante.toLowerCase()) ||
+            (c.razao_social && exportModalRoute.empresa_autuante && c.razao_social.toLowerCase() === exportModalRoute.empresa_autuante.toLowerCase())
+          );
+
+        const resolvedCompany = autuanteFilterCompany || routeMatchedCompany || companies[0];
+        const resolvedActingName = (
+          (selectedAutuanteFilter
+            ? autuanteFilterCompany?.nome_fantasia ||
+              autuanteFilterCompany?.name ||
+              autuanteFilterCompany?.razao_social ||
+              distinctAutuanteCompanies.find(a => a.value === selectedAutuanteFilter)?.label ||
+              selectedAutuanteFilter
+            : '') ||
+          routeMatchedCompany?.nome_fantasia ||
+          routeMatchedCompany?.name ||
+          routeMatchedCompany?.razao_social ||
+          exportModalRoute.empresa_autuante ||
+          resolvedCompany?.nome_fantasia ||
+          resolvedCompany?.name ||
+          resolvedCompany?.razao_social ||
+          systemSettings?.company_name ||
+          'ViaLivre'
+        ).trim();
+
+        return (
+          <TimetableExportModal
+            isOpen={!!exportModalRoute}
+            onClose={() => setExportModalRoute(null)}
+            route={exportModalRoute}
+            company={resolvedCompany}
+            actingCompanyName={resolvedActingName}
+            systemSettings={systemSettings}
+            initialTimes={exportModalTimes}
+            initialLegends={exportModalLegends}
+            initialObservations={exportModalRoute.schedule_observations || ''}
+            onSyncLegendsWithRoute={handleSyncLegendsWithRoute}
+            onSyncObservationsWithRoute={handleSyncObservationsWithRoute}
+            onAdjustSchedule={(targetRoute) => {
+              const latestRoute = routes.find(r => r.id === targetRoute.id) || targetRoute;
+              setExportModalRoute(null);
+              handleOpenModal(latestRoute, 'horario');
+            }}
+            addToast={addToast}
+          />
+        );
+      })()}
 
       {/* Modal de Exportação em Lote (ZIP contendo PNGs de várias rotas) */}
       {isBatchExportOpen && (
@@ -3591,6 +3667,18 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           onClose={() => setIsBatchExportOpen(false)}
           routes={routes}
           companies={companies}
+          initialSelectedCompanyId={
+            selectedAutuanteFilter
+              ? companies.find(
+                  c =>
+                    c.id === selectedAutuanteFilter ||
+                    (c.nome_fantasia && c.nome_fantasia.toLowerCase() === selectedAutuanteFilter.toLowerCase()) ||
+                    (c.name && c.name.toLowerCase() === selectedAutuanteFilter.toLowerCase())
+                )?.id
+              : undefined
+          }
+          initialAutuanteFilter={selectedAutuanteFilter || undefined}
+          initialSearchTerm={searchTerm || undefined}
           systemSettings={systemSettings}
           trips={trips}
           addToast={addToast}

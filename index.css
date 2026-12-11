@@ -389,16 +389,16 @@
   .glass-modal,
   .modal-card,
   .modal-container,
-  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > div:not(.sidebar-drawer-el):not(.absolute),
-  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > motion.div:not(.absolute),
-  html:not(.dark):not(.glass-disabled) .fixed.inset-0 [class*="max-w-"],
-  html:not(.dark):not(.glass-disabled) .fixed.inset-0 [class*="rounded-[3rem]"],
-  html:not(.dark):not(.glass-disabled) .fixed.inset-0 [class*="rounded-[2.5rem]"],
-  html:not(.dark):not(.glass-disabled) .fixed.inset-0 [class*="rounded-3xl"],
-  html:not(.dark):not(.glass-disabled) .fixed.inset-0 [role="dialog"],
-  html:not(.dark):not(.glass-disabled) div[class*="fixed"][class*="inset-0"] > div:not(.sidebar-drawer-el):not(.absolute),
-  html:not(.dark):not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"],
-  html:not(.dark):not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [role="dialog"] {
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > div:not(.sidebar-drawer-el):not(.absolute):not(.no-glass),
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > motion.div:not(.absolute):not(.no-glass),
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > [class*="max-w-"]:not(.no-glass),
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > [class*="rounded-[3rem]"]:not(.no-glass),
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > [class*="rounded-[2.5rem]"]:not(.no-glass),
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 > [class*="rounded-3xl"]:not(.no-glass),
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 [role="dialog"]:not(.no-glass),
+  html:not(.dark):not(.glass-disabled) div[class*="fixed"][class*="inset-0"] > div:not(.sidebar-drawer-el):not(.absolute):not(.no-glass),
+  html:not(.dark):not(.glass-disabled) div[class*="fixed"][class*="inset-0"] > [class*="max-w-"]:not(.no-glass),
+  html:not(.dark):not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [role="dialog"]:not(.no-glass) {
     background: rgba(255, 255, 255, 0.88) !important;
     backdrop-filter: blur(20px) saturate(180%) !important;
     -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
@@ -410,16 +410,16 @@
   html.dark:not(.glass-disabled) .glass-modal,
   html.dark:not(.glass-disabled) .modal-card,
   html.dark:not(.glass-disabled) .modal-container,
-  html.dark:not(.glass-disabled) .fixed.inset-0 > div:not(.sidebar-drawer-el):not(.absolute),
-  html.dark:not(.glass-disabled) .fixed.inset-0 > motion.div:not(.absolute),
-  html.dark:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"],
-  html.dark:not(.glass-disabled) .fixed.inset-0 [class*="rounded-[3rem]"],
-  html.dark:not(.glass-disabled) .fixed.inset-0 [class*="rounded-[2.5rem]"],
-  html.dark:not(.glass-disabled) .fixed.inset-0 [class*="rounded-3xl"],
-  html.dark:not(.glass-disabled) .fixed.inset-0 [role="dialog"],
-  html.dark:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] > div:not(.sidebar-drawer-el):not(.absolute),
-  html.dark:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"],
-  html.dark:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [role="dialog"] {
+  html.dark:not(.glass-disabled) .fixed.inset-0 > div:not(.sidebar-drawer-el):not(.absolute):not(.no-glass),
+  html.dark:not(.glass-disabled) .fixed.inset-0 > motion.div:not(.absolute):not(.no-glass),
+  html.dark:not(.glass-disabled) .fixed.inset-0 > [class*="max-w-"]:not(.no-glass),
+  html.dark:not(.glass-disabled) .fixed.inset-0 > [class*="rounded-[3rem]"]:not(.no-glass),
+  html.dark:not(.glass-disabled) .fixed.inset-0 > [class*="rounded-[2.5rem]"]:not(.no-glass),
+  html.dark:not(.glass-disabled) .fixed.inset-0 > [class*="rounded-3xl"]:not(.no-glass),
+  html.dark:not(.glass-disabled) .fixed.inset-0 [role="dialog"]:not(.no-glass),
+  html.dark:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] > div:not(.sidebar-drawer-el):not(.absolute):not(.no-glass),
+  html.dark:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] > [class*="max-w-"]:not(.no-glass),
+  html.dark:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [role="dialog"]:not(.no-glass) {
     background: rgba(18, 18, 24, 0.90) !important;
     backdrop-filter: blur(20px) saturate(180%) !important;
     -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
@@ -508,11 +508,12 @@
   :root:not(.glass-disabled) span:not(.badge):not(.tag):not([class*="bg-"]):not([class*="rounded-md"]):not([class*="rounded-lg"]),
   :root:not(.glass-disabled) label,
   :root:not(.glass-disabled) .logo-sistema,
-  :root:not(.glass-disabled) .fixed.inset-0 .border-b,
-  :root:not(.glass-disabled) .fixed.inset-0 .border-b > div,
+  :root:not(.glass-disabled) .fixed.inset-0 .border-b:not(.bg-slate-900):not(.bg-red-500):not(.bg-slate-800),
+  :root:not(.glass-disabled) .fixed.inset-0 .border-b:not(.bg-slate-900):not(.bg-red-500):not(.bg-slate-800) > div,
   :root:not(.glass-disabled) .fixed.inset-0 header,
   :root:not(.glass-disabled) .fixed.inset-0 h2,
   :root:not(.glass-disabled) .fixed.inset-0 h3,
+  :root:not(.glass-disabled) .fixed.inset-0 h4,
   :root:not(.glass-disabled) .fixed.inset-0 label,
   html.glass-enabled h1,
   html.glass-enabled h2,
@@ -522,11 +523,12 @@
   html.glass-enabled span:not(.badge):not(.tag):not([class*="bg-"]):not([class*="rounded-md"]):not([class*="rounded-lg"]),
   html.glass-enabled label,
   html.glass-enabled .logo-sistema,
-  html.glass-enabled .fixed.inset-0 .border-b,
-  html.glass-enabled .fixed.inset-0 .border-b > div,
+  html.glass-enabled .fixed.inset-0 .border-b:not(.bg-slate-900):not(.bg-red-500):not(.bg-slate-800),
+  html.glass-enabled .fixed.inset-0 .border-b:not(.bg-slate-900):not(.bg-red-500):not(.bg-slate-800) > div,
   html.glass-enabled .fixed.inset-0 header,
   html.glass-enabled .fixed.inset-0 h2,
   html.glass-enabled .fixed.inset-0 h3,
+  html.glass-enabled .fixed.inset-0 h4,
   html.glass-enabled .fixed.inset-0 label {
     background: transparent !important;
     background-color: transparent !important;

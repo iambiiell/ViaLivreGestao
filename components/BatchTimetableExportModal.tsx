@@ -39,12 +39,19 @@ import {
   matchesLegendDirection,
   sortLegendsAlphabetically,
 } from '../utils/legendUtils';
+import {
+  routeMatchesCompanyOrAutuante,
+  sortRoutesLikeMainScreen,
+} from '../utils/routeSort';
 
 interface BatchTimetableExportModalProps {
   isOpen: boolean;
   onClose: () => void;
   routes: BusRoute[];
   companies: Company[];
+  initialSelectedCompanyId?: string;
+  initialAutuanteFilter?: string;
+  initialSearchTerm?: string;
   systemSettings?: SystemSettings;
   trips?: Trip[];
   addToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
@@ -71,14 +78,41 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   onClose,
   routes = [],
   companies = [],
+  initialSelectedCompanyId,
+  initialAutuanteFilter,
+  initialSearchTerm,
   systemSettings,
   trips = [],
   addToast
 }) => {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('AUTO');
-  const [filterBySelectedCompany, setFilterBySelectedCompany] = useState<boolean>(false);
-  const [selectedRouteIds, setSelectedRouteIds] = useState<Set<string>>(() => new Set(routes.map(r => r.id)));
+  const [searchTerm, setSearchTerm] = useState(() => initialSearchTerm || '');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(() => initialSelectedCompanyId || 'AUTO');
+  const [filterBySelectedCompany, setFilterBySelectedCompany] = useState<boolean>(() => Boolean(initialSelectedCompanyId));
+
+  React.useEffect(() => {
+    if (isOpen && initialSelectedCompanyId) {
+      const exists = companies.some(c => c.id === initialSelectedCompanyId);
+      if (exists) {
+        setSelectedCompanyId(initialSelectedCompanyId);
+      }
+    }
+  }, [isOpen, initialSelectedCompanyId, companies]);
+
+  const sortedRoutes = useMemo(() => sortRoutesLikeMainScreen(routes), [routes]);
+
+  const [selectedRouteIds, setSelectedRouteIds] = useState<Set<string>>(() => {
+    const ordered = sortRoutesLikeMainScreen(routes);
+    if (initialSelectedCompanyId) {
+      const targetComp = companies.find(c => c.id === initialSelectedCompanyId);
+      if (targetComp) {
+        return new Set(ordered.filter(r => routeMatchesCompanyOrAutuante(r, targetComp)).map(r => r.id));
+      }
+    }
+    if (initialAutuanteFilter) {
+      return new Set(ordered.filter(r => routeMatchesCompanyOrAutuante(r, initialAutuanteFilter)).map(r => r.id));
+    }
+    return new Set(ordered.map(r => r.id));
+  });
   const [simultaneousDepartures, setSimultaneousDepartures] = useState(false);
   const [includeIda, setIncludeIda] = useState(true);
   const [includeVolta, setIncludeVolta] = useState(true);
@@ -92,9 +126,12 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   }, []);
   const [effectiveDate, setEffectiveDate] = useState(todayStr);
 
-  // Progress state during batch generation
+  // Progress & cancellation state during batch generation
   const [isExporting, setIsExporting] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
+  const cancelRequestedRef = useRef(false);
+  const closeAfterCancelRef = useRef(false);
   const [currentProgress, setCurrentProgress] = useState({ current: 0, total: 0, routeName: '', percent: 0 });
   const [completedList, setCompletedList] = useState<{ id: string; name: string; success: boolean; error?: string }[]>([]);
 
@@ -183,16 +220,31 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   }, [renderingRoute, activeBatchLegends, includeIda, includeVolta, effectiveDate]);
 
   const resolveRouteCompany = (route: BusRoute): Company | null => {
-    if (!route.company_id) return null;
-    const raw = String(route.company_id).trim().toLowerCase();
+    const autuanteId = route.empresa_autuante_id ? String(route.empresa_autuante_id).trim() : '';
+    const operatorId = route.company_id ? String(route.company_id).trim() : '';
+    const rawName = (route.empresa_autuante || '').trim().toLowerCase();
+
+    if (autuanteId) {
+      const byAutuanteId = companies.find(c => c.id === autuanteId);
+      if (byAutuanteId) return byAutuanteId;
+    }
+    if (!autuanteId && operatorId) {
+      const byOperatorId = companies.find(c => c.id === operatorId);
+      if (byOperatorId) return byOperatorId;
+    }
+
+    const rawId = (autuanteId || operatorId).toLowerCase();
     return (
       companies.find(
         c =>
-          c.id === route.company_id ||
-          (c.nome_fantasia && c.nome_fantasia.toLowerCase() === raw) ||
-          (c.name && c.name.toLowerCase() === raw) ||
-          (c.razao_social && c.razao_social.toLowerCase() === raw)
-      ) || null
+          (rawId && c.nome_fantasia && c.nome_fantasia.toLowerCase() === rawId) ||
+          (rawId && c.name && c.name.toLowerCase() === rawId) ||
+          (rawId && c.razao_social && c.razao_social.toLowerCase() === rawId) ||
+          (rawName && c.nome_fantasia && c.nome_fantasia.toLowerCase() === rawName) ||
+          (rawName && c.name && c.name.toLowerCase() === rawName) ||
+          (rawName && c.razao_social && c.razao_social.toLowerCase() === rawName)
+      ) ||
+      (operatorId ? companies.find(c => c.id === operatorId) || null : null)
     );
   };
 
@@ -202,32 +254,40 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   }, [selectedCompanyId, companies]);
 
   const matchesActingCompany = (route: BusRoute, company: Company): boolean => {
-    if (!route.company_id) return false;
-    if (route.company_id === company.id) return true;
-    const raw = String(route.company_id).trim().toLowerCase();
-    return Boolean(
-      (company.nome_fantasia && company.nome_fantasia.toLowerCase() === raw) ||
-      (company.name && company.name.toLowerCase() === raw) ||
-      (company.razao_social && company.razao_social.toLowerCase() === raw)
-    );
+    return routeMatchesCompanyOrAutuante(route, company);
   };
 
   const companyScopedRoutes = useMemo(() => {
-    if (!filterBySelectedCompany || !selectedActingCompany) return routes;
-    return routes.filter(r => matchesActingCompany(r, selectedActingCompany));
-  }, [routes, filterBySelectedCompany, selectedActingCompany]);
+    if (!filterBySelectedCompany) return sortedRoutes;
+    if (selectedActingCompany) {
+      return sortedRoutes.filter(r => matchesActingCompany(r, selectedActingCompany));
+    }
+    if (initialAutuanteFilter) {
+      return sortedRoutes.filter(r => routeMatchesCompanyOrAutuante(r, initialAutuanteFilter));
+    }
+    return sortedRoutes;
+  }, [sortedRoutes, filterBySelectedCompany, selectedActingCompany, initialAutuanteFilter]);
 
-  // Filtered routes based on search and optional company filter
+  // Filtered routes organized and sorted identically to the main RouteManager screen
   const filteredRoutes = useMemo(() => {
     const term = searchTerm.toLowerCase().trim();
     if (!term) return companyScopedRoutes;
-    return companyScopedRoutes.filter(r => 
-      (r.prefixo_linha || '').toLowerCase().includes(term) ||
-      (r.origin || '').toLowerCase().includes(term) ||
-      (r.destination || '').toLowerCase().includes(term) ||
-      (r.route_type || '').toLowerCase().includes(term)
-    );
-  }, [companyScopedRoutes, searchTerm]);
+    return companyScopedRoutes.filter(r => {
+      const matchesPrefix = (r.prefixo_linha || '').toLowerCase().includes(term);
+      const matchesOrigin = (r.origin || '').toLowerCase().includes(term);
+      const matchesDest = (r.destination || '').toLowerCase().includes(term);
+      const matchesType = (r.route_type || '').toLowerCase().includes(term);
+      const matchesAutuante = (r.empresa_autuante || '').toLowerCase().includes(term);
+      const comp = companies.find(c => c.id === r.company_id || c.id === r.empresa_autuante_id);
+      const matchesComp = Boolean(
+        comp &&
+          ((comp.name || '').toLowerCase().includes(term) ||
+            (comp.nome_fantasia || '').toLowerCase().includes(term) ||
+            (comp.razao_social || '').toLowerCase().includes(term))
+      );
+      return matchesPrefix || matchesOrigin || matchesDest || matchesType || matchesAutuante || matchesComp;
+    });
+  }, [companyScopedRoutes, searchTerm, companies]);
 
   const handleChangeActingCompany = (newCompanyId: string) => {
     setSelectedCompanyId(newCompanyId);
@@ -236,7 +296,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     } else if (filterBySelectedCompany) {
       const targetComp = companies.find(c => c.id === newCompanyId);
       if (targetComp) {
-        setSelectedRouteIds(new Set(routes.filter(r => matchesActingCompany(r, targetComp)).map(r => r.id)));
+        setSelectedRouteIds(new Set(sortedRoutes.filter(r => matchesActingCompany(r, targetComp)).map(r => r.id)));
       }
     }
   };
@@ -245,7 +305,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     setFilterBySelectedCompany(checked);
     if (checked && selectedActingCompany) {
       setSelectedRouteIds(
-        new Set(routes.filter(r => matchesActingCompany(r, selectedActingCompany)).map(r => r.id))
+        new Set(sortedRoutes.filter(r => matchesActingCompany(r, selectedActingCompany)).map(r => r.id))
       );
     }
   };
@@ -502,6 +562,20 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     return Array.from(entriesMap.values());
   };
 
+  const handleCancelOrClose = () => {
+    if (!isExporting) {
+      onClose();
+      return;
+    }
+    cancelRequestedRef.current = true;
+    closeAfterCancelRef.current = true;
+    setIsCancelling(true);
+    setCurrentProgress(prev => ({
+      ...prev,
+      routeName: 'Cancelando exportação em lote...'
+    }));
+  };
+
   // Execute Batch Export into ZIP (background-safe: Web Lock + Worker timers + MessageChannel, zero requestAnimationFrame)
   const handleStartBatchExport = async () => {
     const selectedList = companyScopedRoutes.filter(r => selectedRouteIds.has(r.id));
@@ -510,6 +584,9 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       return;
     }
 
+    cancelRequestedRef.current = false;
+    closeAfterCancelRef.current = false;
+    setIsCancelling(false);
     setIsExporting(true);
     setCompletedList([]);
     const zip = new JSZip();
@@ -517,10 +594,17 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     const titleTracker = createDocumentTitleProgressTracker();
 
     let successCount = 0;
+    const usedZipEntryNames = new Set<string>();
+    const sanitizeFilenamePart = (val: string) =>
+      val.trim().replace(/[/\\?%*:|"<>]/g, '-').replace(/\s+/g, ' ').trim();
 
     try {
       await runWithBackgroundExportSession(async () => {
+        const resolvedBatchCompanyNames = new Set<string>();
+
         for (let i = 0; i < total; i++) {
+          if (cancelRequestedRef.current) break;
+
           const currentRoute = selectedList[i];
           const routeDisplayName = `${currentRoute.prefixo_linha || ''} ${currentRoute.origin} x ${currentRoute.destination}`.trim();
           const percent = Math.round((i / total) * 100);
@@ -535,10 +619,23 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
           try {
             const routeCompany = selectedActingCompany || resolveRouteCompany(currentRoute);
+            const rawActingDisplay = (
+              routeCompany?.nome_fantasia ||
+              routeCompany?.name ||
+              routeCompany?.razao_social ||
+              currentRoute.empresa_autuante ||
+              systemSettings?.company_name ||
+              'ViaLivre'
+            ).trim();
+            if (rawActingDisplay) {
+              resolvedBatchCompanyNames.add(rawActingDisplay);
+            }
+
             const compName = (
               routeCompany?.nome_fantasia || 
               routeCompany?.name || 
               routeCompany?.razao_social || 
+              currentRoute.empresa_autuante ||
               systemSettings?.company_name || 
               'EMPRESA'
             ).toUpperCase();
@@ -559,6 +656,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             }
 
             const schedule = await fetchRouteSchedule(currentRoute, routeSimultaneous);
+            if (cancelRequestedRef.current) break;
+
             const legends = getLegendsForRoute(currentRoute);
 
             let observationsStr = (currentRoute.schedule_observations || '').trim();
@@ -589,11 +688,13 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
             // Wait deterministically via MessageChannel + Worker timer (no requestAnimationFrame)
             const posterEl = await waitForRenderSequence(hiddenPosterRef, nextSeq, 2500);
+            if (cancelRequestedRef.current) break;
             if (!posterEl) {
               throw new Error("Elemento do cartaz não encontrado no DOM");
             }
 
             await waitForNodeReadyForCapture(posterEl, { settleMs: 45, imageTimeoutMs: 3000 });
+            if (cancelRequestedRef.current) break;
 
             const dataUrl = await captureElementToPngDataUrl(posterEl, {
               pixelRatio: 3,
@@ -607,26 +708,45 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 return !node.classList?.contains('no-export');
               }
             });
+            if (cancelRequestedRef.current) break;
 
             // Convert base64 dataUrl to pure base64 string
             const base64Data = dataUrl.split(',')[1];
 
-            // Sanitize filename
-            const cleanLineCode = lineCodeStr.replace(/[/\\?%*:|"<>]/g, '-');
-            const cleanOrigin = (currentRoute.origin || 'Origem').trim().replace(/[/\\?%*:|"<>]/g, '-');
-            const cleanDest = (currentRoute.destination || 'Destino').trim().replace(/[/\\?%*:|"<>]/g, '-');
+            // Sanitize filename parts keeping "Grade Horária - (Empresa Atuante)"
+            const cleanCompLabel = sanitizeFilenamePart(rawActingDisplay) || 'ViaLivre';
+            const cleanLineCode = sanitizeFilenamePart(lineCodeStr);
+            const cleanOrigin = sanitizeFilenamePart(currentRoute.origin || 'Origem') || 'Origem';
+            const cleanDest = sanitizeFilenamePart(currentRoute.destination || 'Destino') || 'Destino';
+            const routeDetail = cleanLineCode
+              ? `${cleanLineCode} - ${cleanOrigin} x ${cleanDest}`
+              : `${cleanOrigin} x ${cleanDest}`;
 
-            const filename = cleanLineCode
-              ? `${cleanLineCode} - ${cleanOrigin} x ${cleanDest}.png`
-              : `${cleanOrigin} x ${cleanDest}.png`;
+            let baseEntryName =
+              total === 1
+                ? `Grade Horária - ${cleanCompLabel}`
+                : `Grade Horária - ${cleanCompLabel} - ${routeDetail}`;
+            let candidateFilename = `${baseEntryName}.png`;
+            let dupIdx = 2;
+            while (usedZipEntryNames.has(candidateFilename.toLowerCase())) {
+              candidateFilename = `${baseEntryName} (${dupIdx++}).png`;
+            }
+            usedZipEntryNames.add(candidateFilename.toLowerCase());
 
-            zip.file(filename, base64Data, { base64: true });
+            zip.file(candidateFilename, base64Data, { base64: true });
             successCount++;
             setCompletedList(prev => [...prev, { id: currentRoute.id, name: routeDisplayName, success: true }]);
           } catch (err: any) {
+            if (cancelRequestedRef.current) break;
             console.error(`Erro ao gerar PNG para rota ${routeDisplayName}:`, err);
             setCompletedList(prev => [...prev, { id: currentRoute.id, name: routeDisplayName, success: false, error: err?.message || 'Erro ao renderizar' }]);
           }
+        }
+
+        if (cancelRequestedRef.current) {
+          titleTracker.restore();
+          addToast?.("Exportação em lote cancelada.", "warning");
+          return;
         }
 
         // Finished processing all routes - generate zip
@@ -639,17 +759,25 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
         titleTracker.update(`📦 Compactando ZIP (${successCount}/${total})...`);
 
         const zipBlob = await zip.generateAsync({ type: 'blob' });
+        if (cancelRequestedRef.current) {
+          titleTracker.restore();
+          addToast?.("Exportação em lote cancelada.", "warning");
+          return;
+        }
 
-        const dateStr = effectiveDate.replace(/\//g, '-');
-        const actingSlug = selectedActingCompany
-          ? (selectedActingCompany.nome_fantasia || selectedActingCompany.name || selectedActingCompany.razao_social || '')
-              .trim()
-              .replace(/[/\\?%*:|"<>]/g, '-')
-              .replace(/\s+/g, '_')
-          : '';
-        const zipFilename = actingSlug
-          ? `Grades_de_Horarios_${actingSlug}_${dateStr}.zip`
-          : `Grades_de_Horarios_ViaLivre_${dateStr}.zip`;
+        const selectedActingRaw = selectedActingCompany
+          ? (
+              selectedActingCompany.nome_fantasia ||
+              selectedActingCompany.name ||
+              selectedActingCompany.razao_social ||
+              ''
+            ).trim()
+          : resolvedBatchCompanyNames.size === 1
+            ? Array.from(resolvedBatchCompanyNames)[0]
+            : (systemSettings?.company_name || 'ViaLivre').trim();
+
+        const cleanZipCompany = sanitizeFilenamePart(selectedActingRaw) || 'ViaLivre';
+        const zipFilename = `Grade Horária - ${cleanZipCompany}.zip`;
 
         triggerSafeFileDownload(zipBlob, zipFilename);
 
@@ -657,13 +785,22 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
         titleTracker.complete(`✅ ${successCount} grades exportadas!`);
       });
     } catch (zipErr) {
-      console.error("Erro ao gerar arquivo compactado ZIP:", zipErr);
-      addToast?.("Erro ao compactar o arquivo ZIP.", "error");
+      if (!cancelRequestedRef.current) {
+        console.error("Erro ao gerar arquivo compactado ZIP:", zipErr);
+        addToast?.("Erro ao compactar o arquivo ZIP.", "error");
+      }
       titleTracker.restore();
     } finally {
+      const shouldCloseAfterCancel = cancelRequestedRef.current && closeAfterCancelRef.current;
+      cancelRequestedRef.current = false;
+      closeAfterCancelRef.current = false;
+      setIsCancelling(false);
       setIsExporting(false);
       setIsMinimized(false);
       setRenderingRoute(null);
+      if (shouldCloseAfterCancel) {
+        onClose();
+      }
     }
   };
 
@@ -680,14 +817,25 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 Exportando em 2º plano ({currentProgress.current}/{currentProgress.total})
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsMinimized(false)}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors shrink-0"
-              title="Restaurar janela de exportação"
-            >
-              <Maximize2 size={14} />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsMinimized(false)}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors shrink-0"
+                title="Restaurar janela de exportação"
+              >
+                <Maximize2 size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelOrClose}
+                disabled={isCancelling}
+                className="p-1.5 rounded-lg bg-red-600/90 hover:bg-red-600 text-white transition-colors shrink-0 disabled:opacity-50"
+                title="Cancelar exportação em lote"
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
           <p className="text-[11px] text-slate-300 truncate font-medium">
             {currentProgress.routeName || 'Preparando grade...'}
@@ -705,27 +853,31 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           </div>
         </div>
       ) : (
-        <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-6 overflow-y-auto">
+        <div
+          onClick={() => { if (!isExporting) onClose(); }}
+          className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-6 overflow-y-auto"
+        >
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
+        onClick={(e) => e.stopPropagation()}
         className="bg-white dark:bg-zinc-900 w-full max-w-full xl:max-w-5xl max-h-[96dvh] rounded-2xl sm:rounded-3xl shadow-2xl border-2 border-yellow-400 flex flex-col overflow-hidden"
       >
         {/* Modal Header */}
-        <div className="p-4 sm:p-5 sm:px-8 bg-slate-900 text-white flex flex-wrap justify-between items-start sm:items-center gap-3 border-b border-slate-800 shrink-0 max-w-full">
+        <div className="p-4 sm:p-5 sm:px-8 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white flex flex-wrap justify-between items-start sm:items-center gap-3 border-b border-slate-200 dark:border-slate-800 shrink-0 max-w-full">
           <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
             <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-[#ff6a00] flex items-center justify-center text-slate-950 font-black shadow-lg shrink-0">
               <FolderArchive size={22} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-xl font-black uppercase italic tracking-tight text-white flex flex-wrap items-center gap-2">
+              <h2 className="text-base sm:text-xl font-black uppercase italic tracking-tight text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                 <span>Exportação em Lote de Grades (ZIP)</span>
                 <span className="text-[10px] not-italic font-sans font-black bg-amber-400 text-slate-950 px-2.5 py-0.5 rounded-full uppercase tracking-normal shrink-0">
                   Alta Resolução (PNG)
                 </span>
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5 break-words">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 break-words">
                 Selecione as rotas desejadas para gerar e baixar um arquivo compactado (.ZIP) com todas as grades em PNG.
               </p>
             </div>
@@ -735,7 +887,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               <button
                 type="button"
                 onClick={() => setIsMinimized(true)}
-                className="px-2.5 py-2 text-xs font-black uppercase tracking-wider bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-xl flex items-center gap-1.5 transition-colors"
+                className="px-2.5 py-2 text-xs font-black uppercase tracking-wider bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-amber-300 rounded-xl flex items-center gap-1.5 transition-colors"
                 title="Continuar exportação em segundo plano dentro da tela"
               >
                 <Minimize2 size={15} />
@@ -743,9 +895,11 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               </button>
             )}
             <button
-              onClick={onClose}
-              disabled={isExporting}
-              className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0"
+              type="button"
+              onClick={handleCancelOrClose}
+              disabled={isCancelling}
+              title={isExporting ? 'Cancelar exportação e fechar' : 'Fechar janela'}
+              className="p-2 text-slate-600 hover:text-slate-950 dark:text-slate-400 dark:hover:text-white rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
             >
               <X size={24} />
             </button>
@@ -793,7 +947,13 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 <option value="AUTO" className="dark:bg-zinc-900">
                   Automático (Empresa vinculada à rota)
                 </option>
-                {companies.map((c) => (
+                {[...companies]
+                  .sort((a, b) =>
+                    (a.nome_fantasia || a.name || a.razao_social || '').localeCompare(
+                      b.nome_fantasia || b.name || b.razao_social || ''
+                    )
+                  )
+                  .map((c) => (
                   <option key={c.id} value={c.id} className="dark:bg-zinc-900">
                     {c.nome_fantasia || c.name || c.razao_social}
                   </option>
@@ -963,10 +1123,18 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                         {route.origin} <span className="text-amber-500 not-italic font-sans">x</span> {route.destination}
                       </h4>
 
-                      {effectiveCompany && (
-                        <p className={`text-[10px] font-bold uppercase mt-1 truncate ${selectedActingCompany ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`}>
-                          {selectedActingCompany ? 'Atuante: ' : 'Empresa: '}
-                          {effectiveCompany.nome_fantasia || effectiveCompany.name || effectiveCompany.razao_social}
+                      {route.origin_station_platform && route.destination_station_platform && (
+                        <p className="text-[9px] font-bold text-yellow-600 dark:text-yellow-400 mt-1 uppercase">
+                          Plat: {route.origin_station_platform} ➔ {route.destination_station_platform}
+                        </p>
+                      )}
+
+                      {(effectiveCompany || route.empresa_autuante) && (
+                        <p className={`text-[10px] font-bold uppercase mt-1 truncate ${selectedActingCompany ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-zinc-400'}`}>
+                          {selectedActingCompany ? 'Atuante: ' : (effectiveCompany || route.empresa_autuante) ? '• Autuante: ' : 'Empresa: '}
+                          {selectedActingCompany
+                            ? (selectedActingCompany.nome_fantasia || selectedActingCompany.name || selectedActingCompany.razao_social)
+                            : (effectiveCompany?.nome_fantasia || effectiveCompany?.name || effectiveCompany?.razao_social || route.empresa_autuante)}
                         </p>
                       )}
                     </div>
@@ -993,7 +1161,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               initial={{ opacity: 0, y: 30 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 30 }}
-              className="p-5 bg-slate-900 text-white border-t-2 border-yellow-400 shrink-0 space-y-3 shadow-2xl"
+              className="p-5 bg-transparent no-glass border-t-2 border-yellow-400 shrink-0 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1001,27 +1169,27 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                     <Loader2 size={22} className="animate-spin text-slate-950" />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-sm font-black uppercase tracking-wider text-yellow-300">
+                    <h4 className="text-sm font-black uppercase tracking-wider text-slate-900 dark:text-yellow-300 bg-transparent">
                       Processando {currentProgress.current} de {currentProgress.total} grades
                     </h4>
-                    <p className="text-xs text-slate-300 truncate max-w-full sm:max-w-md">
+                    <p className="text-xs text-slate-600 dark:text-slate-300 truncate bg-transparent">
                       {currentProgress.routeName}
                     </p>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
-                  <span className="text-xl font-mono font-black text-amber-400">
+                  <span className="text-xl font-mono font-black text-amber-600 dark:text-amber-400">
                     {currentProgress.percent}%
                   </span>
-                  <span className="text-[10px] font-bold text-slate-400 block uppercase">
+                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block uppercase">
                     Progresso Geral
                   </span>
                 </div>
               </div>
 
               {/* Progress bar */}
-              <div className="w-full bg-slate-800 rounded-full h-3 overflow-hidden border border-slate-700">
+              <div className="w-full bg-slate-200 dark:bg-slate-800 rounded-full h-3 overflow-hidden border border-slate-300 dark:border-slate-700">
                 <div
                   className="bg-gradient-to-r from-yellow-400 to-[#ff6a00] h-full transition-all duration-300 rounded-full"
                   style={{ width: `${currentProgress.percent}%` }}
@@ -1039,11 +1207,12 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <button
-              onClick={onClose}
-              disabled={isExporting}
-              className="flex-1 sm:flex-none px-5 sm:px-6 py-3 rounded-xl text-xs font-black uppercase border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
+              type="button"
+              onClick={handleCancelOrClose}
+              disabled={isCancelling}
+              className="flex-1 sm:flex-none px-5 sm:px-6 py-3 rounded-xl text-xs font-black uppercase border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50 cursor-pointer"
             >
-              Cancelar
+              {isCancelling ? 'Cancelando...' : 'Cancelar'}
             </button>
             <button
               onClick={handleStartBatchExport}

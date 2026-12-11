@@ -9,6 +9,7 @@ import BackupSchedulePanel from './BackupSchedulePanel';
 import SubscriptionExpirationAlert from './SubscriptionExpirationAlert';
 import { formatActivationKey, isValidActivationKey, ACTIVATION_KEY_PLACEHOLDER, ACTIVATION_KEY_ERROR_MESSAGE } from '../utils/activationKey';
 import { isBlank } from '../utils/validation';
+import { runCascadeSyncForUpdate } from '../utils/cascadeSync';
 
 interface SystemConfigManagerProps {
   currentUser?: User | null;
@@ -319,7 +320,29 @@ const SystemConfigManager: React.FC<SystemConfigManagerProps> = ({ currentUser, 
         } catch (e) {}
         applyThemeVariables(cleanedSettings.theme_color);
       }
-      await Promise.all(roles.map(role => db.update('role_configs', role)));
+      const updatedRoles = await Promise.all(roles.map(role => db.update('role_configs', role)));
+      try {
+        const allUsers = await db.fetchAll<User>('users');
+        for (const savedRole of updatedRoles) {
+          if (!savedRole) continue;
+          await runCascadeSyncForUpdate(
+            'role_configs',
+            savedRole,
+            savedRole,
+            {
+              companies: [],
+              routes: [],
+              vehicles: [],
+              users: allUsers || [],
+              cities: [],
+              busStations: [],
+              ticketBooths: [],
+              trips: [],
+              roleConfigs: roles,
+            }
+          );
+        }
+      } catch {}
       window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
       addToast("Configurações atualizadas com sucesso!", "success");
     } catch (error) {

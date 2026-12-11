@@ -449,7 +449,10 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                 </div>
 
                 <div className="space-y-2 text-[9px] text-slate-500 dark:text-zinc-400 font-bold uppercase transition-colors">
-                    <p className="flex items-center gap-2"><Building2 size={12} className="text-slate-400"/> {vehicle.company_name}</p>
+                    <p className="flex items-center gap-2"><Building2 size={12} className="text-slate-400"/> {(() => {
+                      const comp = companies.find(c => c.id === vehicle.company_id);
+                      return comp?.nome_fantasia || comp?.name || comp?.razao_social || vehicle.company_name;
+                    })()}</p>
                     <p className="flex items-center gap-2"><MapPin size={12} className="text-blue-500"/> Atuação: {vehicle.base_city || 'Não definida'}</p>
                     {vehicle.skin_id && (
                       <p className="flex items-center gap-2"><Palette size={12} className="text-indigo-500"/> Skin: {skins.find(s => s.id === vehicle.skin_id)?.skin_name || 'Personalizada'}</p>
@@ -589,12 +592,12 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                                 setFormData({
                                     ...formData, 
                                     company_id: e.target.value,
-                                    company_name: company?.name || ''
+                                    company_name: company?.nome_fantasia || company?.name || company?.razao_social || ''
                                 });
                             }}
                         >
                             <option value="">Selecione...</option>
-                            {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                            {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name || c.razao_social}</option>)}
                         </select>
                     </div>
 

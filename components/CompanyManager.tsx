@@ -244,14 +244,48 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
         setErrors(new Set());
         setFormError(null);
 
+        const trimmedRazao = formData.razao_social?.trim() || '';
+        const trimmedFantasia = formData.nome_fantasia?.trim() || '';
+        const trimmedEmail = formData.contact_email?.trim() || '';
+        const trimmedPhone = formData.contact_phone?.trim() || '';
+        const trimmedCep = formData.cep?.trim() || '';
+        const trimmedStreet = formData.address_street?.trim() || '';
+        const trimmedNumber = formData.address_number?.trim() || '';
+        const trimmedNeighborhood = formData.address_neighborhood?.trim() || '';
+        const trimmedCity = formData.address_city?.trim() || '';
+        const trimmedState = formData.address_state?.trim() || '';
+        const trimmedComplement = formData.address_complement?.trim() || '';
+
         const companyData = {
             ...formData,
-            razao_social: formData.razao_social?.trim() || '',
-            nome_fantasia: formData.nome_fantasia?.trim() || '',
-            name: formData.nome_fantasia?.trim() || '',
-            contact_email: formData.contact_email?.trim() || '',
-            contact_phone: formData.contact_phone?.trim() || '',
-            address_number: formData.address_number?.trim() || '',
+            razao_social: trimmedRazao,
+            nome_fantasia: trimmedFantasia,
+            name: trimmedFantasia || trimmedRazao,
+            trade_name: trimmedFantasia,
+            corporate_name: trimmedRazao,
+            contact_email: trimmedEmail,
+            email: trimmedEmail,
+            contact_phone: trimmedPhone,
+            phone: trimmedPhone,
+            telefone: trimmedPhone,
+            cep: trimmedCep,
+            address_zip_code: trimmedCep,
+            zip: trimmedCep,
+            zip_code: trimmedCep,
+            address_street: trimmedStreet,
+            logradouro: trimmedStreet,
+            address_number: trimmedNumber,
+            numero: trimmedNumber,
+            address_neighborhood: trimmedNeighborhood,
+            bairro: trimmedNeighborhood,
+            address_city: trimmedCity,
+            cidade: trimmedCity,
+            city: trimmedCity,
+            address_state: trimmedState,
+            uf: trimmedState,
+            state: trimmedState,
+            address_complement: trimmedComplement,
+            complemento: trimmedComplement,
         } as Company;
 
         if (editingId) onUpdateCompany({ ...companyData, id: editingId });

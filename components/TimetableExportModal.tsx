@@ -76,6 +76,7 @@ export interface TimetableExportModalProps {
   onClose: () => void;
   route: BusRoute;
   company?: Company;
+  actingCompanyName?: string;
   systemSettings?: SystemSettings;
   initialTimes?: {
     weekdays: string[] | DirectionalTimes | any;
@@ -139,6 +140,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   onClose,
   route,
   company,
+  actingCompanyName,
   systemSettings,
   initialTimes,
   initialLegends,
@@ -188,6 +190,19 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       'EMPRESA'
     ).toUpperCase();
   }, [company, systemSettings]);
+
+  const exportCompanyDisplayName = useMemo(() => {
+    const raw = (
+      actingCompanyName ||
+      route.empresa_autuante ||
+      company?.nome_fantasia ||
+      company?.name ||
+      company?.razao_social ||
+      systemSettings?.company_name ||
+      'ViaLivre'
+    ).trim();
+    return raw.replace(/[/\\?%*:|"<>]/g, '-').replace(/\s+/g, ' ').trim() || 'ViaLivre';
+  }, [actingCompanyName, route.empresa_autuante, company, systemSettings]);
 
   // Telefone e email devem seguir o cadastro da empresa da rota a ser exportada
   const defaultContactPhone = useMemo(() => {
@@ -1460,14 +1475,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           }
         });
 
-        // Padrão solicitado: "Código da Linha": "Ponto de Origem" x "Ponto de Destino"
-        const lineCode = (route.prefixo_linha || route.code || '').trim();
-        const origin = (route.origin || 'Origem').trim();
-        const destination = (route.destination || 'Destino').trim();
-
-        const exportFilename = lineCode 
-          ? `${lineCode}: ${origin} x ${destination} (A4).png`
-          : `${origin} x ${destination} (A4).png`;
+        const exportFilename = `Grade Horária - ${exportCompanyDisplayName}.png`;
 
         triggerSafeFileDownload(dataUrl, exportFilename);
 
@@ -1532,13 +1540,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           pdf.addImage(dataUrl, 'PNG', offsetX, 0, drawW, drawH, undefined, 'FAST');
         }
 
-        const lineCode = (route.prefixo_linha || route.code || '').trim();
-        const origin = (route.origin || 'Origem').trim();
-        const destination = (route.destination || 'Destino').trim();
-
-        const exportFilename = lineCode 
-          ? `${lineCode}: ${origin} x ${destination} (A4).pdf`
-          : `${origin} x ${destination} (A4).pdf`;
+        const exportFilename = `Grade Horária - ${exportCompanyDisplayName}.pdf`;
 
         const pdfBlob = pdf.output('blob');
         triggerSafeFileDownload(pdfBlob, exportFilename);
@@ -1638,16 +1640,16 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
         className="bg-white dark:bg-zinc-900 w-full max-w-full xl:max-w-7xl max-h-[96dvh] rounded-2xl sm:rounded-3xl shadow-2xl border-2 border-slate-200 dark:border-zinc-800 flex flex-col overflow-hidden"
       >
         {/* Modal Top Header */}
-        <div className="p-3 sm:p-4 sm:px-6 bg-slate-900 text-white flex flex-wrap justify-between items-center gap-3 border-b border-slate-800 shrink-0 max-w-full">
+        <div className="p-3 sm:p-4 sm:px-6 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white flex flex-wrap justify-between items-center gap-3 border-b border-slate-200 dark:border-slate-800 shrink-0 max-w-full">
           <div className="flex items-center gap-3 min-w-0 flex-1 basis-[210px] order-1">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#ff6a00] flex items-center justify-center text-white font-black shadow-md shrink-0">
               <Bus size={20} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-lg font-black uppercase italic tracking-tight text-white leading-tight break-words">
+              <h2 className="text-sm sm:text-lg font-black uppercase italic tracking-tight text-slate-900 dark:text-white leading-tight break-words">
                 Exportar Grade de Horários (PNG)
               </h2>
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider break-words">
+              <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider break-words">
                 {route.prefixo_linha ? `${route.prefixo_linha} • ` : ''}{route.origin} x {route.destination}
               </p>
             </div>
@@ -1655,7 +1657,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
           <button
             onClick={handleRequestClose}
-            className="p-2 text-slate-300 hover:text-white rounded-xl hover:bg-slate-800 transition-colors shrink-0 order-2 lg:order-3"
+            className="p-2 text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors shrink-0 order-2 lg:order-3"
             title="Fechar"
             aria-label="Fechar"
           >
@@ -1684,8 +1686,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               onClick={() => setShowConfigDrawer(!showConfigDrawer)}
               className={`px-3 py-2 rounded-xl text-xs font-black uppercase flex items-center justify-center gap-1.5 transition-all border shrink-0 ${
                 showConfigDrawer 
-                  ? 'bg-slate-700 text-amber-300 border-amber-400 shadow-sm' 
-                  : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                  ? 'bg-slate-900 dark:bg-slate-700 text-amber-300 border-amber-400 shadow-sm' 
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
               title="Ajuste rápido de horários para a folha A4"
             >
@@ -1696,7 +1698,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
             <button
               onClick={handleDownloadPDF}
               disabled={isExporting}
-              className="px-3 sm:px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 shadow-md active:scale-95 transition-all border border-slate-700 disabled:opacity-50 shrink-0"
+              className="px-3 sm:px-3.5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 shadow-md active:scale-95 transition-all border border-slate-800 dark:border-slate-700 disabled:opacity-50 shrink-0"
               title="Exportar grade em documento PDF formatado para folha A4"
             >
               <FileText size={15} className="text-rose-400" />

@@ -57,6 +57,7 @@ import { db, TableName, ALL_BACKUP_TABLES } from './services/database';
 import { EmailService } from './services/emailService';
 import { resolveThemeColors, applyThemeVariables, applyThemeMode } from './utils/themeHelper';
 import { safeLocalStorage } from './utils/storage';
+import { runCascadeSyncForUpdate } from './utils/cascadeSync';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -1897,16 +1898,43 @@ const App: React.FC = () => {
           }
         }
         else if (action === 'update') {
+          const getExistingBeforeUpdate = () => {
+            const targetId = itemOrId?.id;
+            if (!targetId) return null;
+            switch (table) {
+              case 'companies': return companies.find(x => x.id === targetId) || null;
+              case 'routes': return routes.find(x => x.id === targetId) || null;
+              case 'vehicles': return vehicles.find(x => x.id === targetId) || null;
+              case 'users': return users.find(x => x.id === targetId) || null;
+              case 'cities': return cities.find(x => x.id === targetId) || null;
+              case 'bus_stations': return busStations.find(x => x.id === targetId) || null;
+              case 'ticket_booths': return ticketBooths.find(x => x.id === targetId) || null;
+              case 'trips': return trips.find(x => x.id === targetId) || null;
+              case 'occurrences': return reports.find(x => x.id === targetId) || null;
+              case 'role_configs': return roleConfigs.find(x => x.id === targetId) || null;
+              default: return null;
+            }
+          };
+
+          const previousItem = getExistingBeforeUpdate();
           const payloadWithSystem = { ...itemOrId };
           if (currentUser?.system_id && !payloadWithSystem.system_id) {
             payloadWithSystem.system_id = currentUser.system_id;
           }
-          res = await db.update(table, payloadWithSystem);
+          res = await db.update(table, payloadWithSystem, { silent: true });
           if (res) {
             const updatedItem: any = res;
             if (table === 'routes') setRoutes(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
             else if (table === 'trips') setTrps(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
-            else if (table === 'users') setUsers(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
+            else if (table === 'users') {
+              setUsers(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
+              if (currentUser && updatedItem.id === currentUser.id) {
+                const mergedCurr = { ...currentUser, ...updatedItem };
+                setCurrentUser(mergedCurr);
+                currentUserRef.current = mergedCurr;
+                saveSessionMetadata(mergedCurr, computeUserVersion(mergedCurr));
+              }
+            }
             else if (table === 'companies') setCompanies(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
             else if (table === 'vehicles') setVehicles(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
             else if (table === 'occurrences') setReports(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
@@ -1919,6 +1947,47 @@ const App: React.FC = () => {
             else if (table === 'shifts') setShifts(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
             else if (table === 'notifications') setNotifications(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
             else if (table === 'skins') setSkins(prev => prev.map(x => x.id === updatedItem.id ? updatedItem : x));
+
+            try {
+              await runCascadeSyncForUpdate(
+                table,
+                previousItem,
+                updatedItem,
+                {
+                  companies: table === 'companies' ? companies.map(x => x.id === updatedItem.id ? updatedItem : x) : companies,
+                  routes: table === 'routes' ? routes.map(x => x.id === updatedItem.id ? updatedItem : x) : routes,
+                  vehicles: table === 'vehicles' ? vehicles.map(x => x.id === updatedItem.id ? updatedItem : x) : vehicles,
+                  users: table === 'users' ? users.map(x => x.id === updatedItem.id ? updatedItem : x) : users,
+                  cities: table === 'cities' ? cities.map(x => x.id === updatedItem.id ? updatedItem : x) : cities,
+                  busStations: table === 'bus_stations' ? busStations.map(x => x.id === updatedItem.id ? updatedItem : x) : busStations,
+                  ticketBooths: table === 'ticket_booths' ? ticketBooths.map(x => x.id === updatedItem.id ? updatedItem : x) : ticketBooths,
+                  trips: table === 'trips' ? trips.map(x => x.id === updatedItem.id ? updatedItem : x) : trips,
+                  reports: table === 'occurrences' ? reports.map(x => x.id === updatedItem.id ? updatedItem : x) : reports,
+                  roleConfigs,
+                  systemSettings,
+                },
+                {
+                  setCompanies,
+                  setRoutes,
+                  setVehicles,
+                  setUsers,
+                  setCities,
+                  setBusStations,
+                  setTicketBooths,
+                  setTrips: setTrps,
+                  setReports,
+                  setSystemSettings: (updater) => setSystemSettings(prev => updater(prev)),
+                  setCurrentUser: (updater) => setCurrentUser(prev => {
+                    const next = updater(prev);
+                    currentUserRef.current = next;
+                    if (next) saveSessionMetadata(next, computeUserVersion(next));
+                    return next;
+                  }),
+                }
+              );
+            } catch (cascadeErr) {
+              console.warn('[CASCADE_SYNC] Falha parcial ao sincronizar registros relacionados:', cascadeErr);
+            }
           }
         }
         else {

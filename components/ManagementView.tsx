@@ -10,6 +10,7 @@ import RestorePanel from './RestorePanel';
 import TransportCard from './TransportCard';
 import { formatFixed } from '../utils/number';
 import { collectMissingFields, isPositiveNumber } from '../utils/validation';
+import { runCascadeSyncForUpdate } from '../utils/cascadeSync';
 
 const SHIFTS = ['6x1', '5x1', '5x2', '12x36'];
 
@@ -421,7 +422,28 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
     setIsLoading(true);
     try {
         if (cleanedRole.id) {
-            await db.update('role_configs', cleanedRole as RoleConfig);
+            const prevRole = roles.find(r => r.id === cleanedRole.id) || null;
+            const savedRole = await db.update('role_configs', cleanedRole as RoleConfig);
+            if (savedRole) {
+              try {
+                await runCascadeSyncForUpdate(
+                  'role_configs',
+                  prevRole,
+                  savedRole,
+                  {
+                    companies,
+                    routes: [],
+                    vehicles: [],
+                    users: [],
+                    cities: [],
+                    busStations: [],
+                    ticketBooths: [],
+                    trips: [],
+                    roleConfigs: roles,
+                  }
+                );
+              } catch {}
+            }
             addToast("Cargo atualizado.", "success");
         } else {
             await db.create('role_configs', cleanedRole);

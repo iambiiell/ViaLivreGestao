@@ -264,7 +264,10 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
                 </td>
                 <td className="px-8 py-5">
                     <p className="text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase transition-colors">{user.login_acesso || '---'}</p>
-                    <p className="text-[8px] font-bold text-yellow-600 uppercase tracking-widest">{user.unidade || 'SEM UNIDADE'}</p>
+                    <p className="text-[8px] font-bold text-yellow-600 uppercase tracking-widest">{(() => {
+                      const comp = companies.find(c => c.id === user.company_id);
+                      return comp?.nome_fantasia || comp?.name || comp?.razao_social || user.unidade || 'SEM UNIDADE';
+                    })()}</p>
                 </td>
                 <td className="px-8 py-5">
                     <span className={`px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-widest transition-colors ${

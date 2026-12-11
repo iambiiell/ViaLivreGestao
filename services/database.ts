@@ -1663,7 +1663,11 @@ export const db = {
     }
   },
 
-  update: async <T extends { id: string; system_id?: string }>(table: TableName, item: T): Promise<T | null> => {
+  update: async <T extends { id: string; system_id?: string }>(
+    table: TableName,
+    item: T,
+    options?: { silent?: boolean }
+  ): Promise<T | null> => {
     const payload = cleanPayload(table, item, true);
 
     if (item.id) {
@@ -1718,7 +1722,7 @@ export const db = {
       setLocalData(table, localList);
       updateStatus({ isOffline: false, lastError: null });
 
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && !options?.silent) {
         window.dispatchEvent(new CustomEvent('vialivre-data-changed', { detail: { table, action: 'update', item: updatedItem } }));
       }
 
@@ -1733,13 +1737,15 @@ export const db = {
         if (idx !== -1) localList[idx] = { ...localList[idx], ...payload };
         else localList.push(payload);
         setLocalData(table, localList);
-        if (typeof window !== 'undefined') {
+        if (typeof window !== 'undefined' && !options?.silent) {
           window.dispatchEvent(new CustomEvent('vialivre-data-changed', { detail: { table, action: 'update', item: payload } }));
         }
         return item;
       }
 
-      dispatchSystemToast(`Erro ao atualizar no PostgreSQL (${table}): ${e?.message || 'Falha na atualização'}`, 'error');
+      if (!options?.silent) {
+        dispatchSystemToast(`Erro ao atualizar no PostgreSQL (${table}): ${e?.message || 'Falha na atualização'}`, 'error');
+      }
       throw e;
     }
   },
