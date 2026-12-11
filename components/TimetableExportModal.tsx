@@ -51,7 +51,8 @@ import {
   ListChecks,
   Pencil,
   FileText,
-  Clock
+  Clock,
+  AlertTriangle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -479,6 +480,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const [legendFormText, setLegendFormText] = useState<string>('');
   const [editingLegendId, setEditingLegendId] = useState<string | null>(null);
   const [editingOriginalSymbol, setEditingOriginalSymbol] = useState<string | null>(null);
+  const [pendingLegendConflict, setPendingLegendConflict] = useState<{
+    mode: 'single' | 'bulk';
+    conflicts: {
+      day: LegendDayKey;
+      dir: LegendDirectionKey;
+      time: string;
+      existingSymbol: string;
+      existingText: string;
+    }[];
+    freeTimes: { day: LegendDayKey; dir: LegendDirectionKey; time: string }[];
+    allTargetTimes: { day: LegendDayKey; dir: LegendDirectionKey; time: string }[];
+  } | null>(null);
 
   const getLegendForTime = (day: LegendDayKey, direction: LegendDirectionKey, time: string) => {
     return timeLegends.find(l => {
@@ -486,6 +499,28 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       if (!matchesLegendDirection(l.direction, direction, simultaneousDepartures)) return false;
       return getLegendTimesList(l).includes(time);
     });
+  };
+
+  const findConflictingLegendForTime = (
+    day: LegendDayKey,
+    direction: LegendDirectionKey,
+    time: string
+  ): { existingSymbol: string; existingText: string } | null => {
+    const cleanOrigKey = (editingOriginalSymbol || '').trim().toLowerCase();
+    const matched = timeLegends.find(l => {
+      if (cleanOrigKey && l.symbol.trim().toLowerCase() === cleanOrigKey) return false;
+      if (l.day !== day) return false;
+      const matchesDir = simultaneousDepartures
+        ? matchesLegendDirection(l.direction, 'ida', true) || matchesLegendDirection(l.direction, 'volta', true)
+        : matchesLegendDirection(l.direction, direction, false);
+      if (!matchesDir) return false;
+      return getLegendTimesList(l).includes(time);
+    });
+    if (!matched) return null;
+    return {
+      existingSymbol: matched.symbol,
+      existingText: (matched.text || '').trim(),
+    };
   };
 
   const activeLegendsList = useMemo(() => {
@@ -704,6 +739,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     setLegendFormDays(activeDays);
     setLegendFormActiveDay(legend.day);
     setLegendFormTimesByDayDir(timesByDayDir);
+    setPendingLegendConflict(null);
     setIsLegendModalOpen(true);
   };
 
@@ -758,43 +794,139 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       l.text && l.text.trim()
     );
     setLegendFormText(match ? match.text.trim() : '');
+    setPendingLegendConflict(null);
 
     setIsLegendModalOpen(true);
   };
 
-  const toggleLegendTimeForDayDir = (day: LegendDayKey, dir: LegendDirectionKey, t: string) => {
+  const applyLegendTimeSelections = (
+    items: { day: LegendDayKey; dir: LegendDirectionKey; time: string }[]
+  ) => {
+    if (items.length === 0) return;
     setLegendFormTimesByDayDir(prev => {
-      if (simultaneousDepartures) {
-        const current = prev[day].ida || [];
-        const updated = current.includes(t) ? current.filter(x => x !== t) : [...current, t].sort();
-        return { ...prev, [day]: { ida: updated, volta: [...updated] } };
-      }
-      const current = prev[day][dir] || [];
-      const updated = current.includes(t) ? current.filter(x => x !== t) : [...current, t].sort();
-      return {
-        ...prev,
-        [day]: {
-          ...prev[day],
-          [dir]: updated,
-        },
+      const next: DirectionalDayTimes = {
+        weekdays: { ida: [...prev.weekdays.ida], volta: [...prev.weekdays.volta] },
+        saturday: { ida: [...prev.saturday.ida], volta: [...prev.saturday.volta] },
+        sunday: { ida: [...prev.sunday.ida], volta: [...prev.sunday.volta] },
       };
+      items.forEach(({ day, dir, time }) => {
+        if (simultaneousDepartures) {
+          if (!next[day].ida.includes(time)) {
+            next[day].ida.push(time);
+            next[day].ida.sort((a, b) => a.localeCompare(b));
+          }
+          if (!next[day].volta.includes(time)) {
+            next[day].volta.push(time);
+            next[day].volta.sort((a, b) => a.localeCompare(b));
+          }
+        } else {
+          if (!next[day][dir].includes(time)) {
+            next[day][dir].push(time);
+            next[day][dir].sort((a, b) => a.localeCompare(b));
+          }
+        }
+      });
+      return next;
     });
   };
 
+  const toggleLegendTimeForDayDir = (day: LegendDayKey, dir: LegendDirectionKey, t: string) => {
+    const current = simultaneousDepartures
+      ? legendFormTimesByDayDir[day]?.ida || []
+      : legendFormTimesByDayDir[day]?.[dir] || [];
+
+    if (current.includes(t)) {
+      setLegendFormTimesByDayDir(prev => {
+        if (simultaneousDepartures) {
+          const updated = (prev[day].ida || []).filter(x => x !== t);
+          return { ...prev, [day]: { ida: updated, volta: [...updated] } };
+        }
+        const updated = (prev[day][dir] || []).filter(x => x !== t);
+        return {
+          ...prev,
+          [day]: {
+            ...prev[day],
+            [dir]: updated,
+          },
+        };
+      });
+      return;
+    }
+
+    const existing = findConflictingLegendForTime(day, dir, t);
+    if (existing) {
+      setPendingLegendConflict({
+        mode: 'single',
+        conflicts: [{ day, dir, time: t, ...existing }],
+        freeTimes: [],
+        allTargetTimes: [{ day, dir, time: t }],
+      });
+      return;
+    }
+
+    applyLegendTimeSelections([{ day, dir, time: t }]);
+  };
+
   const handleSelectAllLegendTimesForDay = (day: LegendDayKey, target: 'ida' | 'volta' | 'both' = 'both') => {
-    setLegendFormTimesByDayDir(prev => {
-      if (simultaneousDepartures) {
-        const allUnified = Array.from(new Set([...(times[day].ida || []), ...(times[day].volta || [])])).sort();
-        return { ...prev, [day]: { ida: allUnified, volta: [...allUnified] } };
+    const candidates: { day: LegendDayKey; dir: LegendDirectionKey; time: string }[] = [];
+
+    if (simultaneousDepartures) {
+      const allUnified = Array.from(new Set([...(times[day].ida || []), ...(times[day].volta || [])])).sort();
+      const selected = new Set([
+        ...(legendFormTimesByDayDir[day]?.ida || []),
+        ...(legendFormTimesByDayDir[day]?.volta || []),
+      ]);
+      allUnified.forEach(t => {
+        if (!selected.has(t)) {
+          candidates.push({ day, dir: 'ida', time: t });
+        }
+      });
+    } else {
+      if (target === 'ida' || target === 'both') {
+        (times[day].ida || []).forEach(t => {
+          if (!(legendFormTimesByDayDir[day]?.ida || []).includes(t)) {
+            candidates.push({ day, dir: 'ida', time: t });
+          }
+        });
       }
-      return {
-        ...prev,
-        [day]: {
-          ida: target === 'ida' || target === 'both' ? [...(times[day].ida || [])] : prev[day].ida,
-          volta: target === 'volta' || target === 'both' ? [...(times[day].volta || [])] : prev[day].volta,
-        },
-      };
+      if (target === 'volta' || target === 'both') {
+        (times[day].volta || []).forEach(t => {
+          if (!(legendFormTimesByDayDir[day]?.volta || []).includes(t)) {
+            candidates.push({ day, dir: 'volta', time: t });
+          }
+        });
+      }
+    }
+
+    const conflicts: {
+      day: LegendDayKey;
+      dir: LegendDirectionKey;
+      time: string;
+      existingSymbol: string;
+      existingText: string;
+    }[] = [];
+    const freeTimes: { day: LegendDayKey; dir: LegendDirectionKey; time: string }[] = [];
+
+    candidates.forEach(item => {
+      const existing = findConflictingLegendForTime(item.day, item.dir, item.time);
+      if (existing) {
+        conflicts.push({ ...item, ...existing });
+      } else {
+        freeTimes.push(item);
+      }
     });
+
+    if (conflicts.length > 0) {
+      setPendingLegendConflict({
+        mode: 'bulk',
+        conflicts,
+        freeTimes,
+        allTargetTimes: candidates,
+      });
+      return;
+    }
+
+    applyLegendTimeSelections(candidates);
   };
 
   const handleClearAllLegendTimesForDay = (day: LegendDayKey) => {
@@ -811,26 +943,55 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       .map(s => s.trim())
       .filter(Boolean);
 
-    setLegendFormTimesByDayDir(prev => {
-      const dayObj = prev[legendFormActiveDay];
-      if (simultaneousDepartures || legendFormCustomDir === 'both') {
-        return {
-          ...prev,
-          [legendFormActiveDay]: {
-            ida: Array.from(new Set([...dayObj.ida, ...parts])).sort(),
-            volta: Array.from(new Set([...dayObj.volta, ...parts])).sort(),
-          }
-        };
-      }
-      return {
-        ...prev,
-        [legendFormActiveDay]: {
-          ...dayObj,
-          [legendFormCustomDir]: Array.from(new Set([...dayObj[legendFormCustomDir], ...parts])).sort(),
+    const candidates: { day: LegendDayKey; dir: LegendDirectionKey; time: string }[] = [];
+    const dayObj = legendFormTimesByDayDir[legendFormActiveDay];
+
+    parts.forEach(t => {
+      if (simultaneousDepartures) {
+        if (!dayObj.ida.includes(t) || !dayObj.volta.includes(t)) {
+          candidates.push({ day: legendFormActiveDay, dir: 'ida', time: t });
         }
-      };
+      } else {
+        if ((legendFormCustomDir === 'ida' || legendFormCustomDir === 'both') && !dayObj.ida.includes(t)) {
+          candidates.push({ day: legendFormActiveDay, dir: 'ida', time: t });
+        }
+        if ((legendFormCustomDir === 'volta' || legendFormCustomDir === 'both') && !dayObj.volta.includes(t)) {
+          candidates.push({ day: legendFormActiveDay, dir: 'volta', time: t });
+        }
+      }
     });
+
+    const conflicts: {
+      day: LegendDayKey;
+      dir: LegendDirectionKey;
+      time: string;
+      existingSymbol: string;
+      existingText: string;
+    }[] = [];
+    const freeTimes: { day: LegendDayKey; dir: LegendDirectionKey; time: string }[] = [];
+
+    candidates.forEach(item => {
+      const existing = findConflictingLegendForTime(item.day, item.dir, item.time);
+      if (existing) {
+        conflicts.push({ ...item, ...existing });
+      } else {
+        freeTimes.push(item);
+      }
+    });
+
     setLegendFormCustomInput('');
+
+    if (conflicts.length > 0) {
+      setPendingLegendConflict({
+        mode: conflicts.length === 1 && freeTimes.length === 0 ? 'single' : 'bulk',
+        conflicts,
+        freeTimes,
+        allTargetTimes: candidates,
+      });
+      return;
+    }
+
+    applyLegendTimeSelections(candidates);
   };
 
   const getDaySelectedCount = (day: LegendDayKey) => {
@@ -869,13 +1030,72 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     const newSymKey = cleanSymbol.toLowerCase();
 
     commitTimeLegends(prev => {
-      // Remove todas as entradas antigas associadas ao símbolo editado ou ao símbolo destino antes de reconstruir
-      const updated = prev.filter(l => {
-        if (editingLegendId && l.id === editingLegendId) return false;
+      const assignedByDayDir: Record<LegendDayKey, { ida: Set<string>; volta: Set<string> }> = {
+        weekdays: {
+          ida: new Set(legendFormTimesByDayDir.weekdays?.ida || []),
+          volta: new Set(legendFormTimesByDayDir.weekdays?.volta || []),
+        },
+        saturday: {
+          ida: new Set(legendFormTimesByDayDir.saturday?.ida || []),
+          volta: new Set(legendFormTimesByDayDir.saturday?.volta || []),
+        },
+        sunday: {
+          ida: new Set(legendFormTimesByDayDir.sunday?.ida || []),
+          volta: new Set(legendFormTimesByDayDir.sunday?.volta || []),
+        },
+      };
+
+      // Remove entradas antigas do símbolo editado/destino e limpa horários substituídos de outras legendas
+      const updated: TimeLegendEntry[] = [];
+      prev.forEach(l => {
+        if (editingLegendId && l.id === editingLegendId) return;
         const lKey = l.symbol.trim().toLowerCase();
-        if (origSymKey && lKey === origSymKey) return false;
-        if (lKey === newSymKey) return false;
-        return true;
+        if (origSymKey && lKey === origSymKey) return;
+        if (lKey === newSymKey) return;
+
+        const dayAssigned = assignedByDayDir[l.day];
+        if (!dayAssigned) {
+          updated.push(l);
+          return;
+        }
+
+        const origTimes = getLegendTimesList(l);
+        if (l.direction === 'both' && !simultaneousDepartures) {
+          const remainingIda = origTimes.filter(t => !dayAssigned.ida.has(t));
+          const remainingVolta = origTimes.filter(t => !dayAssigned.volta.has(t));
+          const sameBoth =
+            remainingIda.length === remainingVolta.length &&
+            remainingIda.every((t, idx) => t === remainingVolta[idx]);
+          if (sameBoth) {
+            if (remainingIda.length > 0) {
+              updated.push({ ...l, times: remainingIda, time: remainingIda[0] || '' });
+            }
+          } else {
+            if (remainingIda.length > 0) {
+              updated.push({ ...l, id: `${l.id}_ida`, direction: 'ida', times: remainingIda, time: remainingIda[0] || '' });
+            }
+            if (remainingVolta.length > 0) {
+              updated.push({ ...l, id: `${l.id}_volta`, direction: 'volta', times: remainingVolta, time: remainingVolta[0] || '' });
+            }
+          }
+          return;
+        }
+
+        const conflictsIda = matchesLegendDirection(l.direction, 'ida', simultaneousDepartures);
+        const conflictsVolta = matchesLegendDirection(l.direction, 'volta', simultaneousDepartures);
+        const remainingTimes = origTimes.filter(t => {
+          if (conflictsIda && dayAssigned.ida.has(t)) return false;
+          if (conflictsVolta && dayAssigned.volta.has(t)) return false;
+          return true;
+        });
+
+        if (remainingTimes.length > 0) {
+          updated.push({
+            ...l,
+            times: remainingTimes,
+            time: remainingTimes[0] || '',
+          });
+        }
       });
 
       (['weekdays', 'saturday', 'sunday'] as const).forEach(day => {
@@ -912,6 +1132,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
     setEditingLegendId(null);
     setEditingOriginalSymbol(null);
+    setPendingLegendConflict(null);
     addToast?.(`Legenda salva com sucesso para todos os ${totalSelectedLegendTimesCount} horário(s) selecionados!`, "success");
     setIsLegendModalOpen(false);
   };
@@ -3035,15 +3256,25 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           <div className="flex flex-wrap gap-2 p-2.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-700 max-h-40 overflow-y-auto custom-scrollbar">
                             {allDisplayTimes.map(t => {
                               const isSelected = selectedSet.has(t);
+                              const existingLeg = !isSelected
+                                ? findConflictingLegendForTime(legendFormActiveDay, 'ida', t)
+                                : null;
                               return (
                                 <button
                                   type="button"
                                   key={`sim-${t}`}
                                   onClick={() => toggleLegendTimeForDayDir(legendFormActiveDay, 'ida', t)}
+                                  title={
+                                    existingLeg
+                                      ? `Já possui legenda cadastrada: [${existingLeg.existingSymbol}] ${existingLeg.existingText || 'Sem descrição'}`
+                                      : undefined
+                                  }
                                   className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold flex items-center gap-1.5 transition-all active:scale-95 ${
                                     isSelected
                                       ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-500 shadow-sm font-black'
-                                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 border border-slate-200 dark:border-zinc-700'
+                                      : existingLeg
+                                        ? 'bg-amber-50 dark:bg-amber-950/30 text-slate-800 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-950/60 border border-amber-300 dark:border-amber-700'
+                                        : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 border border-slate-200 dark:border-zinc-700'
                                   }`}
                                 >
                                   {isSelected ? (
@@ -3052,6 +3283,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                     <Square size={13} className="text-slate-400 dark:text-zinc-500" />
                                   )}
                                   <span>{t}</span>
+                                  {existingLeg && (
+                                    <span className="px-1 py-0.2 bg-slate-900 text-amber-300 rounded text-[9px] font-black leading-tight">
+                                      {existingLeg.existingSymbol}
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
@@ -3096,15 +3332,25 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                 <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto custom-scrollbar">
                                   {availableForDir.map(t => {
                                     const isSelected = selectedForDir.includes(t);
+                                    const existingLeg = !isSelected
+                                      ? findConflictingLegendForTime(legendFormActiveDay, dir, t)
+                                      : null;
                                     return (
                                       <button
                                         type="button"
                                         key={`${dir}-${t}`}
                                         onClick={() => toggleLegendTimeForDayDir(legendFormActiveDay, dir, t)}
+                                        title={
+                                          existingLeg
+                                            ? `Já possui legenda cadastrada: [${existingLeg.existingSymbol}] ${existingLeg.existingText || 'Sem descrição'}`
+                                            : undefined
+                                        }
                                         className={`px-2.5 py-1 rounded-xl text-xs font-mono font-bold flex items-center gap-1 transition-all active:scale-95 ${
                                           isSelected
                                             ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-500 shadow-sm font-black'
-                                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 border border-slate-200 dark:border-zinc-700'
+                                            : existingLeg
+                                              ? 'bg-amber-50 dark:bg-amber-950/30 text-slate-800 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-950/60 border border-amber-300 dark:border-amber-700'
+                                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 border border-slate-200 dark:border-zinc-700'
                                         }`}
                                       >
                                         {isSelected ? (
@@ -3113,6 +3359,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                           <Square size={12} className="text-slate-400 dark:text-zinc-500" />
                                         )}
                                         <span>{t}</span>
+                                        {existingLeg && (
+                                          <span className="px-1 py-0.2 bg-slate-900 text-amber-300 rounded text-[9px] font-black leading-tight">
+                                            {existingLeg.existingSymbol}
+                                          </span>
+                                        )}
                                       </button>
                                     );
                                   })}
@@ -3554,7 +3805,10 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   <div className="flex flex-wrap items-center gap-2 ml-auto">
                     <button
                       type="button"
-                      onClick={() => setIsLegendModalOpen(false)}
+                      onClick={() => {
+                        setPendingLegendConflict(null);
+                        setIsLegendModalOpen(false);
+                      }}
                       className="px-4 py-2 bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded-xl text-xs font-bold transition-colors"
                     >
                       Cancelar
@@ -3569,6 +3823,152 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {/* Diálogo de Confirmação ao Selecionar Horário com Legenda já Cadastrada */}
+                <AnimatePresence>
+                  {pendingLegendConflict && (
+                    <div className="fixed inset-0 z-[340] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-4">
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.95, y: 10 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                        className="bg-white dark:bg-zinc-900 w-full max-w-lg rounded-2xl shadow-2xl border-2 border-amber-400 overflow-hidden"
+                      >
+                        <div className="p-4 sm:px-5 bg-slate-900 text-white flex items-center justify-between gap-3 border-b border-slate-800">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="p-2 bg-amber-400 text-slate-950 rounded-xl shrink-0">
+                              <AlertTriangle size={18} />
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="text-sm font-black uppercase tracking-tight truncate">
+                                {pendingLegendConflict.conflicts.length === 1
+                                  ? 'Horário já Possui Legenda Cadastrada'
+                                  : `${pendingLegendConflict.conflicts.length} Horários já Possuem Legenda`}
+                              </h4>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                Deseja substituir a legenda cadastrada ou manter a atual?
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPendingLegendConflict(null)}
+                            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+                          >
+                            <X size={18} />
+                          </button>
+                        </div>
+
+                        <div className="p-4 sm:p-5 space-y-3.5 max-h-[60vh] overflow-y-auto custom-scrollbar">
+                          <div className="space-y-2">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                              Legenda cadastrada atualmente:
+                            </span>
+                            <div className="space-y-2 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
+                              {pendingLegendConflict.conflicts.map((item, idx) => {
+                                const dayTxt =
+                                  item.day === 'weekdays'
+                                    ? 'Dias Úteis'
+                                    : item.day === 'saturday'
+                                      ? 'Sábado'
+                                      : 'Domingo';
+                                const dirTxt = simultaneousDepartures
+                                  ? ''
+                                  : item.dir === 'volta'
+                                    ? ` • Destino (${route.destination || 'Destino'})`
+                                    : ` • Origem (${route.origin || 'Origem'})`;
+                                return (
+                                  <div
+                                    key={`${item.day}-${item.dir}-${item.time}-${idx}`}
+                                    className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-300 dark:border-amber-800 space-y-1.5"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-mono font-black text-xs px-2 py-0.5 bg-slate-900 text-amber-300 rounded-md">
+                                        {item.time}
+                                      </span>
+                                      <span className="text-[10px] font-black uppercase text-slate-600 dark:text-zinc-300">
+                                        {dayTxt}{dirTxt}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 p-2 rounded-lg border border-amber-200 dark:border-zinc-700">
+                                      <span className="font-mono font-black text-xs px-2 py-0.5 bg-amber-400 text-slate-950 rounded shadow-2xs shrink-0">
+                                        {item.existingSymbol}
+                                      </span>
+                                      <span className="text-xs font-bold text-slate-800 dark:text-zinc-100 break-words">
+                                        {item.existingText || 'Sem descrição cadastrada'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {(legendFormSymbol.trim() || legendFormText.trim()) && (
+                            <div className="p-3 bg-slate-100 dark:bg-zinc-800/70 rounded-xl border border-slate-200 dark:border-zinc-700 space-y-1">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                                Se substituir, será aplicada a legenda:
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-black text-xs px-2 py-0.5 bg-[#08456c] text-yellow-300 rounded shrink-0">
+                                  {legendFormSymbol.trim() || '*'}
+                                </span>
+                                <span className="text-xs font-bold text-slate-800 dark:text-zinc-100 break-words">
+                                  {legendFormText.trim() || 'Nova legenda em edição'}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          <p className="text-xs text-slate-600 dark:text-zinc-300 font-medium leading-relaxed">
+                            {pendingLegendConflict.mode === 'bulk' && pendingLegendConflict.freeTimes.length > 0
+                              ? `Você pode manter as legendas existentes (selecionando apenas os ${pendingLegendConflict.freeTimes.length} horário(s) livres) ou substituir todas.`
+                              : 'Escolha se deseja manter a legenda cadastrada atualmente ou substituir pela nova legenda.'}
+                          </p>
+                        </div>
+
+                        <div className="p-3.5 sm:px-5 bg-slate-50 dark:bg-zinc-950 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-end gap-2">
+                          {pendingLegendConflict.mode === 'bulk' && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingLegendConflict(null)}
+                              className="px-3.5 py-2 bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded-xl text-xs font-bold transition-colors mr-auto"
+                            >
+                              Cancelar
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (pendingLegendConflict.mode === 'bulk' && pendingLegendConflict.freeTimes.length > 0) {
+                                applyLegendTimeSelections(pendingLegendConflict.freeTimes);
+                              }
+                              setPendingLegendConflict(null);
+                            }}
+                            className="px-4 py-2 bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 border-2 border-slate-300 dark:border-zinc-600 rounded-xl text-xs font-black uppercase transition-colors"
+                          >
+                            {pendingLegendConflict.mode === 'bulk' && pendingLegendConflict.freeTimes.length > 0
+                              ? `Manter (${pendingLegendConflict.freeTimes.length} livres)`
+                              : 'Manter Legenda Atual'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              applyLegendTimeSelections(pendingLegendConflict.allTargetTimes);
+                              setPendingLegendConflict(null);
+                            }}
+                            className="px-4 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 rounded-xl text-xs font-black uppercase flex items-center gap-1.5 shadow-md active:scale-95 transition-all"
+                          >
+                            <Check size={14} />
+                            <span>
+                              {pendingLegendConflict.conflicts.length > 1 ? 'Substituir Legendas' : 'Substituir Legenda'}
+                            </span>
+                          </button>
+                        </div>
+                      </motion.div>
+                    </div>
+                  )}
+                </AnimatePresence>
               </motion.div>
             </div>
           )}

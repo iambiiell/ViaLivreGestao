@@ -12,7 +12,8 @@ import {
   Calendar,
   CheckSquare,
   Square,
-  ListChecks
+  ListChecks,
+  AlertTriangle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -201,6 +202,18 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
   const [customInputDir, setCustomInputDir] = useState<'ida' | 'volta' | 'both'>(normalizedTargetDir);
   const [errors, setErrors] = useState<Set<string>>(new Set());
   const [formError, setFormError] = useState<string | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<{
+    mode: 'single' | 'bulk';
+    conflicts: {
+      day: OperationDayKey;
+      dir: LegendDirectionKey;
+      time: string;
+      existingSymbol: string;
+      existingText: string;
+    }[];
+    freeTimes: { day: OperationDayKey; dir: LegendDirectionKey; time: string }[];
+    allTargetTimes: { day: OperationDayKey; dir: LegendDirectionKey; time: string }[];
+  } | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -278,6 +291,7 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
       setActiveDayTabs(activeDays);
       setErrors(new Set());
       setFormError(null);
+      setPendingConflict(null);
     }
   }, [
     isOpen,
@@ -316,36 +330,147 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
     setCurrentDayTab(day);
   };
 
+  // Verifica se um horário (dia/sentido) já possui uma legenda cadastrada na rota
+  const findRegisteredLegendForSlot = (
+    day: OperationDayKey,
+    dir: LegendDirectionKey,
+    time: string
+  ): { existingSymbol: string; existingText: string } | null => {
+    const cleanOrigKey = (originalSymbol || '').trim().toLowerCase();
+
+    const lookupText = (symKey: string, fallbackSym: string) => {
+      const matched = existingLegends.find(l => l.symbol.trim().toLowerCase() === symKey);
+      return {
+        existingSymbol: matched?.symbol || fallbackSym,
+        existingText: (matched?.text || '').trim(),
+      };
+    };
+
+    if (symbolTimesDirMap && Object.keys(symbolTimesDirMap).length > 0) {
+      for (const [symKey, dirObj] of Object.entries(symbolTimesDirMap)) {
+        if (cleanOrigKey && symKey === cleanOrigKey) continue;
+        const hasInDir = hasDirectionalMode
+          ? (dirObj?.[day]?.[dir] || []).includes(time)
+          : (dirObj?.[day]?.ida || []).includes(time) || (dirObj?.[day]?.volta || []).includes(time);
+        if (hasInDir) {
+          return lookupText(symKey, symKey.toUpperCase());
+        }
+      }
+    }
+
+    if (symbolTimesMap && Object.keys(symbolTimesMap).length > 0) {
+      for (const [symKey, dayObj] of Object.entries(symbolTimesMap)) {
+        if (cleanOrigKey && symKey === cleanOrigKey) continue;
+        if ((dayObj?.[day] || []).includes(time)) {
+          return lookupText(symKey, symKey.toUpperCase());
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const applyTimeSelections = (items: { day: OperationDayKey; dir: LegendDirectionKey; time: string }[]) => {
+    if (items.length === 0) return;
+    setErrors(prev => { const n = new Set(prev); n.delete('times'); return n; });
+    setFormError(null);
+    setSelectedTimesByDayDir(prev => {
+      const next: DirectionalDayTimes = {
+        weekdays: { ida: [...prev.weekdays.ida], volta: [...prev.weekdays.volta] },
+        saturday: { ida: [...prev.saturday.ida], volta: [...prev.saturday.volta] },
+        sunday: { ida: [...prev.sunday.ida], volta: [...prev.sunday.volta] },
+      };
+      items.forEach(({ day, dir, time }) => {
+        if (!next[day][dir].includes(time)) {
+          next[day][dir].push(time);
+          next[day][dir].sort((a, b) => a.localeCompare(b));
+        }
+      });
+      return next;
+    });
+  };
+
   // Alterna a seleção de um horário específico no dia e sentido correntes
   const toggleTimeForDayDir = (day: OperationDayKey, dir: LegendDirectionKey, time: string) => {
     setErrors(prev => { const n = new Set(prev); n.delete('times'); return n; });
     setFormError(null);
-    setSelectedTimesByDayDir(prev => {
-      const currentList = prev[day][dir] || [];
-      const updated = currentList.includes(time)
-        ? currentList.filter(t => t !== time)
-        : [...currentList, time].sort((a, b) => a.localeCompare(b));
-      return {
+
+    const currentList = selectedTimesByDayDir[day]?.[dir] || [];
+    if (currentList.includes(time)) {
+      setSelectedTimesByDayDir(prev => ({
         ...prev,
         [day]: {
           ...prev[day],
-          [dir]: updated,
+          [dir]: (prev[day][dir] || []).filter(t => t !== time),
         },
-      };
-    });
+      }));
+      return;
+    }
+
+    const existing = findRegisteredLegendForSlot(day, dir, time);
+    if (existing) {
+      setPendingConflict({
+        mode: 'single',
+        conflicts: [{ day, dir, time, ...existing }],
+        freeTimes: [],
+        allTargetTimes: [{ day, dir, time }],
+      });
+      return;
+    }
+
+    applyTimeSelections([{ day, dir, time }]);
   };
 
   // Seleciona todos os horários cadastrados do dia corrente (para Origem, Destino ou Ambos)
   const handleSelectAllForDay = (day: OperationDayKey, targetDir: 'ida' | 'volta' | 'both' = 'both') => {
     const availIda = availableTimesByDayDir ? availableTimesByDayDir[day]?.ida || [] : availableTimesByDay[day] || [];
     const availVolta = availableTimesByDayDir ? availableTimesByDayDir[day]?.volta || [] : [];
-    setSelectedTimesByDayDir(prev => ({
-      ...prev,
-      [day]: {
-        ida: targetDir === 'ida' || targetDir === 'both' ? [...availIda] : prev[day].ida,
-        volta: targetDir === 'volta' || targetDir === 'both' ? [...availVolta] : prev[day].volta,
-      },
-    }));
+
+    const candidates: { day: OperationDayKey; dir: LegendDirectionKey; time: string }[] = [];
+    if (targetDir === 'ida' || targetDir === 'both') {
+      availIda.forEach(t => {
+        if (!(selectedTimesByDayDir[day]?.ida || []).includes(t)) {
+          candidates.push({ day, dir: 'ida', time: t });
+        }
+      });
+    }
+    if (hasDirectionalMode && (targetDir === 'volta' || targetDir === 'both')) {
+      availVolta.forEach(t => {
+        if (!(selectedTimesByDayDir[day]?.volta || []).includes(t)) {
+          candidates.push({ day, dir: 'volta', time: t });
+        }
+      });
+    }
+
+    const conflicts: {
+      day: OperationDayKey;
+      dir: LegendDirectionKey;
+      time: string;
+      existingSymbol: string;
+      existingText: string;
+    }[] = [];
+    const freeTimes: { day: OperationDayKey; dir: LegendDirectionKey; time: string }[] = [];
+
+    candidates.forEach(item => {
+      const existing = findRegisteredLegendForSlot(item.day, item.dir, item.time);
+      if (existing) {
+        conflicts.push({ ...item, ...existing });
+      } else {
+        freeTimes.push(item);
+      }
+    });
+
+    if (conflicts.length > 0) {
+      setPendingConflict({
+        mode: 'bulk',
+        conflicts,
+        freeTimes,
+        allTargetTimes: candidates,
+      });
+      return;
+    }
+
+    applyTimeSelections(candidates);
   };
 
   // Limpa todos os horários selecionados do dia corrente
@@ -364,19 +489,50 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
       .map(s => s.trim())
       .filter(Boolean);
 
-    setSelectedTimesByDayDir(prev => {
-      const dayObj = prev[currentDayTab];
-      const applyIda = !hasDirectionalMode || customInputDir === 'ida' || customInputDir === 'both';
-      const applyVolta = hasDirectionalMode && (customInputDir === 'volta' || customInputDir === 'both');
-      return {
-        ...prev,
-        [currentDayTab]: {
-          ida: applyIda ? Array.from(new Set([...dayObj.ida, ...parts])).sort((a, b) => a.localeCompare(b)) : dayObj.ida,
-          volta: applyVolta ? Array.from(new Set([...dayObj.volta, ...parts])).sort((a, b) => a.localeCompare(b)) : dayObj.volta,
-        },
-      };
+    const applyIda = !hasDirectionalMode || customInputDir === 'ida' || customInputDir === 'both';
+    const applyVolta = hasDirectionalMode && (customInputDir === 'volta' || customInputDir === 'both');
+
+    const candidates: { day: OperationDayKey; dir: LegendDirectionKey; time: string }[] = [];
+    parts.forEach(t => {
+      if (applyIda && !(selectedTimesByDayDir[currentDayTab]?.ida || []).includes(t)) {
+        candidates.push({ day: currentDayTab, dir: 'ida', time: t });
+      }
+      if (applyVolta && !(selectedTimesByDayDir[currentDayTab]?.volta || []).includes(t)) {
+        candidates.push({ day: currentDayTab, dir: 'volta', time: t });
+      }
     });
+
+    const conflicts: {
+      day: OperationDayKey;
+      dir: LegendDirectionKey;
+      time: string;
+      existingSymbol: string;
+      existingText: string;
+    }[] = [];
+    const freeTimes: { day: OperationDayKey; dir: LegendDirectionKey; time: string }[] = [];
+
+    candidates.forEach(item => {
+      const existing = findRegisteredLegendForSlot(item.day, item.dir, item.time);
+      if (existing) {
+        conflicts.push({ ...item, ...existing });
+      } else {
+        freeTimes.push(item);
+      }
+    });
+
     setCustomInputTime('');
+
+    if (conflicts.length > 0) {
+      setPendingConflict({
+        mode: conflicts.length === 1 && freeTimes.length === 0 ? 'single' : 'bulk',
+        conflicts,
+        freeTimes,
+        allTargetTimes: candidates,
+      });
+      return;
+    }
+
+    applyTimeSelections(candidates);
   };
 
   const mergeMappedTimesForSymbol = (cleanSym: string) => {
@@ -696,15 +852,25 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                           <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-0.5 custom-scrollbar">
                             {timesList.map(timeStr => {
                               const isSelected = currentSelected.includes(timeStr);
+                              const existingLeg = !isSelected
+                                ? findRegisteredLegendForSlot(currentDayTab, dir, timeStr)
+                                : null;
                               return (
                                 <button
                                   key={`${dir}-${timeStr}`}
                                   type="button"
                                   onClick={() => toggleTimeForDayDir(currentDayTab, dir, timeStr)}
+                                  title={
+                                    existingLeg
+                                      ? `Já possui legenda cadastrada: [${existingLeg.existingSymbol}] ${existingLeg.existingText || 'Sem descrição'}`
+                                      : undefined
+                                  }
                                   className={`px-2.5 py-1 rounded-xl font-mono text-xs font-bold flex items-center gap-1 transition-all active:scale-95 ${
                                     isSelected
                                       ? 'bg-amber-400 text-slate-950 font-black ring-2 ring-amber-500 shadow-xs'
-                                      : 'bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 border border-slate-200 dark:border-zinc-700'
+                                      : existingLeg
+                                        ? 'bg-amber-50 dark:bg-amber-950/30 text-slate-800 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-950/60 border border-amber-300 dark:border-amber-700'
+                                        : 'bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 border border-slate-200 dark:border-zinc-700'
                                   }`}
                                 >
                                   {isSelected ? (
@@ -713,6 +879,11 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                                     <Square size={12} className="text-slate-400" />
                                   )}
                                   <span>{timeStr}</span>
+                                  {existingLeg && (
+                                    <span className="px-1 py-0.2 bg-slate-900 text-amber-300 rounded text-[9px] font-black leading-tight">
+                                      {existingLeg.existingSymbol}
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
@@ -742,15 +913,25 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                   <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-1 custom-scrollbar">
                     {timesList.map(timeStr => {
                       const isSelected = currentSelected.includes(timeStr);
+                      const existingLeg = !isSelected
+                        ? findRegisteredLegendForSlot(currentDayTab, 'ida', timeStr)
+                        : null;
                       return (
                         <button
                           key={timeStr}
                           type="button"
                           onClick={() => toggleTimeForDayDir(currentDayTab, 'ida', timeStr)}
+                          title={
+                            existingLeg
+                              ? `Já possui legenda cadastrada: [${existingLeg.existingSymbol}] ${existingLeg.existingText || 'Sem descrição'}`
+                              : undefined
+                          }
                           className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 ${
                             isSelected
                               ? 'bg-amber-400 text-slate-950 font-black ring-2 ring-amber-500 shadow-xs'
-                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 border border-slate-200 dark:border-zinc-700'
+                              : existingLeg
+                                ? 'bg-amber-50 dark:bg-amber-950/30 text-slate-800 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-950/60 border border-amber-300 dark:border-amber-700'
+                                : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 border border-slate-200 dark:border-zinc-700'
                           }`}
                         >
                           {isSelected ? (
@@ -759,6 +940,11 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
                             <Square size={12} className="text-slate-400" />
                           )}
                           <span>{timeStr}</span>
+                          {existingLeg && (
+                            <span className="px-1 py-0.2 bg-slate-900 text-amber-300 rounded text-[9px] font-black leading-tight">
+                              {existingLeg.existingSymbol}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -1004,6 +1190,144 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
             </div>
           </div>
         </form>
+
+        {/* Diálogo de Confirmação ao Selecionar Horário com Legenda já Cadastrada */}
+        <AnimatePresence>
+          {pendingConflict && (
+            <div className="fixed inset-0 z-[340] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                className="bg-white dark:bg-zinc-900 w-full max-w-lg rounded-2xl shadow-2xl border-2 border-amber-400 overflow-hidden"
+              >
+                <div className="p-4 sm:px-5 bg-slate-900 text-white flex items-center justify-between gap-3 border-b border-slate-800">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-2 bg-amber-400 text-slate-950 rounded-xl shrink-0">
+                      <AlertTriangle size={18} />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-black uppercase tracking-tight truncate">
+                        {pendingConflict.conflicts.length === 1
+                          ? 'Horário já Possui Legenda Cadastrada'
+                          : `${pendingConflict.conflicts.length} Horários já Possuem Legenda`}
+                      </h4>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Deseja substituir a legenda cadastrada ou manter a atual?
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingConflict(null)}
+                    className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="p-4 sm:p-5 space-y-3.5 max-h-[60vh] overflow-y-auto custom-scrollbar">
+                  <div className="space-y-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                      Legenda cadastrada atualmente:
+                    </span>
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
+                      {pendingConflict.conflicts.map((item, idx) => (
+                        <div
+                          key={`${item.day}-${item.dir}-${item.time}-${idx}`}
+                          className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-300 dark:border-amber-800 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-black text-xs px-2 py-0.5 bg-slate-900 text-amber-300 rounded-md">
+                                {item.time}
+                              </span>
+                              <span className="text-[10px] font-black uppercase text-slate-600 dark:text-zinc-300">
+                                {DAY_LABELS[item.day].short}
+                                {hasDirectionalMode
+                                  ? ` • ${item.dir === 'volta' ? `Destino (${destinationLabel})` : `Origem (${originLabel})`}`
+                                  : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 p-2 rounded-lg border border-amber-200 dark:border-zinc-700">
+                            <span className="font-mono font-black text-xs px-2 py-0.5 bg-amber-400 text-slate-950 rounded shadow-2xs shrink-0">
+                              {item.existingSymbol}
+                            </span>
+                            <span className="text-xs font-bold text-slate-800 dark:text-zinc-100 break-words">
+                              {item.existingText || 'Sem descrição cadastrada'}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {(symbol.trim() || text.trim()) && (
+                    <div className="p-3 bg-slate-100 dark:bg-zinc-800/70 rounded-xl border border-slate-200 dark:border-zinc-700 space-y-1">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                        Se substituir, será aplicada a legenda:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-black text-xs px-2 py-0.5 bg-[#08456c] text-yellow-300 rounded shrink-0">
+                          {symbol.trim() || '*'}
+                        </span>
+                        <span className="text-xs font-bold text-slate-800 dark:text-zinc-100 break-words">
+                          {text.trim() || 'Nova legenda em edição'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="text-xs text-slate-600 dark:text-zinc-300 font-medium leading-relaxed">
+                    {pendingConflict.mode === 'bulk' && pendingConflict.freeTimes.length > 0
+                      ? `Você pode manter as legendas existentes (selecionando apenas os ${pendingConflict.freeTimes.length} horário(s) livres) ou substituir todas.`
+                      : 'Escolha se deseja manter a legenda cadastrada atualmente ou substituir pela nova legenda.'}
+                  </p>
+                </div>
+
+                <div className="p-3.5 sm:px-5 bg-slate-50 dark:bg-zinc-950 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-end gap-2">
+                  {pendingConflict.mode === 'bulk' && (
+                    <button
+                      type="button"
+                      onClick={() => setPendingConflict(null)}
+                      className="px-3.5 py-2 bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded-xl text-xs font-bold transition-colors mr-auto"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (pendingConflict.mode === 'bulk' && pendingConflict.freeTimes.length > 0) {
+                        applyTimeSelections(pendingConflict.freeTimes);
+                      }
+                      setPendingConflict(null);
+                    }}
+                    className="px-4 py-2 bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 border-2 border-slate-300 dark:border-zinc-600 rounded-xl text-xs font-black uppercase transition-colors"
+                  >
+                    {pendingConflict.mode === 'bulk' && pendingConflict.freeTimes.length > 0
+                      ? `Manter (${pendingConflict.freeTimes.length} livres)`
+                      : 'Manter Legenda Atual'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyTimeSelections(pendingConflict.allTargetTimes);
+                      setPendingConflict(null);
+                    }}
+                    className="px-4 py-2 bg-[#ff6a00] hover:bg-[#e65f00] text-white rounded-xl text-xs font-black uppercase flex items-center gap-1.5 shadow-md active:scale-95 transition-all"
+                  >
+                    <Check size={14} />
+                    <span>
+                      {pendingConflict.conflicts.length > 1 ? 'Substituir Legendas' : 'Substituir Legenda'}
+                    </span>
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
       </motion.div>
     </div>
   );
