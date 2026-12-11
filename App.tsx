@@ -2044,6 +2044,27 @@ const App: React.FC = () => {
     }
   };
 
+  const handleBatchUpdateRoutes = async (updatedRoutes: BusRoute[]): Promise<boolean> => {
+    if (!updatedRoutes || updatedRoutes.length === 0) return false;
+    try {
+      const updatedMap = new Map<string, BusRoute>();
+      for (const routeItem of updatedRoutes) {
+        const payloadWithSystem = {
+          ...routeItem,
+          system_id: currentUser?.system_id || routeItem.system_id,
+        };
+        const saved = await db.update<BusRoute>('routes', payloadWithSystem, { silent: true });
+        updatedMap.set(routeItem.id, (saved as BusRoute) || routeItem);
+      }
+      setRoutes(prev => prev.map(r => updatedMap.get(r.id) || r));
+      loadInitialData();
+      return true;
+    } catch (error: any) {
+      addToast(error?.message || 'Erro ao atualizar rotas em lote.', 'error');
+      return false;
+    }
+  };
+
   const handleUpdateSystemSettings = useCallback(async (newSettings: Partial<SystemSettings> | SystemSettings) => {
     setSystemSettings(prev => {
       const updated: SystemSettings = {
@@ -2342,7 +2363,8 @@ const App: React.FC = () => {
     isMobile,
     handleAddTrip,
     handleUpdateTrip,
-    handleDeleteTrip
+    handleDeleteTrip,
+    onBatchUpdateRoutes: handleBatchUpdateRoutes
   };
 
   // Renderização da Versão Mobile Dedicada (Tamanho Padrão 412 px × 732 px)

@@ -18,7 +18,8 @@ import {
   RefreshCw,
   Building2,
   Minimize2,
-  Maximize2
+  Maximize2,
+  FileText
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import JSZip from 'jszip';
@@ -54,6 +55,11 @@ interface BatchTimetableExportModalProps {
   initialSearchTerm?: string;
   systemSettings?: SystemSettings;
   trips?: Trip[];
+  onApplyObservationsToRoutes?: (
+    routeIds: string[],
+    observationText: string,
+    mode: 'replace' | 'append'
+  ) => Promise<void> | void;
   addToast?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -83,11 +89,15 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
   initialSearchTerm,
   systemSettings,
   trips = [],
+  onApplyObservationsToRoutes,
   addToast
 }) => {
   const [searchTerm, setSearchTerm] = useState(() => initialSearchTerm || '');
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>(() => initialSelectedCompanyId || 'AUTO');
   const [filterBySelectedCompany, setFilterBySelectedCompany] = useState<boolean>(() => Boolean(initialSelectedCompanyId));
+  const [sharedObservationMode, setSharedObservationMode] = useState<'individual' | 'replace' | 'append'>('individual');
+  const [sharedObservationText, setSharedObservationText] = useState<string>('');
+  const [isSavingSharedObs, setIsSavingSharedObs] = useState<boolean>(false);
 
   React.useEffect(() => {
     if (isOpen && initialSelectedCompanyId) {
@@ -668,6 +678,15 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               } catch {}
             }
 
+            const sharedObsTrimmed = sharedObservationText.trim();
+            if (sharedObservationMode === 'replace') {
+              observationsStr = sharedObsTrimmed;
+            } else if (sharedObservationMode === 'append' && sharedObsTrimmed) {
+              observationsStr = observationsStr
+                ? (observationsStr.includes(sharedObsTrimmed) ? observationsStr : `${observationsStr}\n${sharedObsTrimmed}`)
+                : sharedObsTrimmed;
+            }
+
             const nextSeq = ++renderSeqRef.current;
 
             // Mount the hidden poster element with this route's data and unique render sequence
@@ -1025,6 +1044,71 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               </label>
             </div>
           )}
+
+          {/* Shared Observation Controls for Selected Routes */}
+          <div className="flex flex-col gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[10px] font-black uppercase text-slate-700 dark:text-zinc-200">
+                <FileText size={14} className="text-[#08456c] dark:text-blue-400 shrink-0" />
+                <span>Observação nas Rotas Selecionadas:</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'individual', label: 'Manter individual de cada rota' },
+                  { id: 'replace', label: 'Aplicar comum (Substituir)' },
+                  { id: 'append', label: 'Acrescentar comum' },
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => setSharedObservationMode(opt.id as 'individual' | 'replace' | 'append')}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-colors cursor-pointer ${
+                      sharedObservationMode === opt.id
+                        ? 'bg-[#08456c] text-white'
+                        : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {sharedObservationMode !== 'individual' && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={sharedObservationText}
+                  onChange={(e) => setSharedObservationText(e.target.value)}
+                  disabled={isExporting || isSavingSharedObs}
+                  placeholder="Digite a observação para aplicar em todas as rotas selecionadas..."
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-900 dark:text-zinc-100 outline-none focus:border-blue-500"
+                />
+                {onApplyObservationsToRoutes && (
+                  <button
+                    type="button"
+                    disabled={isExporting || isSavingSharedObs || selectedRouteIds.size === 0}
+                    onClick={async () => {
+                      const targetIds = companyScopedRoutes.filter(r => selectedRouteIds.has(r.id)).map(r => r.id);
+                      if (targetIds.length === 0) return;
+                      setIsSavingSharedObs(true);
+                      try {
+                        await onApplyObservationsToRoutes(targetIds, sharedObservationText, sharedObservationMode);
+                      } finally {
+                        setIsSavingSharedObs(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-black uppercase tracking-wider whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                    title="Grava esta observação permanentemente no cadastro das rotas selecionadas"
+                  >
+                    {isSavingSharedObs ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                    <span>Salvar nas {companyScopedRoutes.filter(r => selectedRouteIds.has(r.id)).length} selecionadas</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Selection Toolbar */}
@@ -1104,15 +1188,25 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                             {route.route_type || 'URBANO'}
                           </span>
                           {(simultaneousDepartures || route.simultaneous_departures) && (
-                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 border border-amber-500/60">
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-300 text-[#020617] border border-amber-500/60">
                               Simultâneas
                             </span>
                           )}
-                          {Boolean((route.schedule_observations || '').trim()) && (
-                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-[#08456c] dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                              Obs
-                            </span>
-                          )}
+                          {(() => {
+                            let hasObs = Boolean((route.schedule_observations || '').trim());
+                            if (!hasObs && route.id) {
+                              try {
+                                const saved = localStorage.getItem(`consimp_route_observations_${route.id}`);
+                                hasObs = Boolean(saved && saved.trim());
+                              } catch {}
+                            }
+                            if (!hasObs) return null;
+                            return (
+                              <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-[#08456c] dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                Obs
+                              </span>
+                            );
+                          })()}
                         </div>
                         <div className="text-amber-500">
                           {isSelected ? <CheckSquare size={20} className="text-amber-500 fill-amber-100 dark:fill-amber-950" /> : <Square size={20} className="text-slate-300 dark:text-zinc-600" />}

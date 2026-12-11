@@ -19,8 +19,14 @@ import {
   Gauge
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
-import { Vehicle, Company, Inspection, MaintenanceRecord, BusRoute } from '../types';
-import { formatDate } from '../utils/dateFormatter';
+import { Vehicle, Company, Inspection, MaintenanceRecord, BusRoute, User } from '../types';
+import { formatDate, formatDateTime } from '../utils/dateFormatter';
+import {
+  resolveCorporateProfile,
+  loadImageAsPngDataUrl,
+  drawCorporatePdfHeader,
+  drawCorporatePdfFooters,
+} from '../utils/corporatePdfExport';
 
 interface VehiclePdfReportModalProps {
   isOpen: boolean;
@@ -31,6 +37,7 @@ interface VehiclePdfReportModalProps {
   maintenanceRecords: MaintenanceRecord[];
   routes?: BusRoute[];
   systemSettings?: any;
+  currentUser?: User | null;
   addToast?: (msg: string, type?: 'success' | 'error' | 'warning') => void;
 }
 
@@ -46,6 +53,7 @@ export const VehiclePdfReportModal: React.FC<VehiclePdfReportModalProps> = ({
   maintenanceRecords,
   routes = [],
   systemSettings,
+  currentUser,
   addToast
 }) => {
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodOption>('current_month');
@@ -190,37 +198,29 @@ export const VehiclePdfReportModal: React.FC<VehiclePdfReportModalProps> = ({
 
       const pageWidth = doc.internal.pageSize.getWidth(); // 297mm
       const pageHeight = doc.internal.pageSize.getHeight(); // 210mm
-      const margin = 14;
-      let currentY = 14;
+      const margin = 12;
 
-      // 1. Cabeçalho Corporativo
-      doc.setFillColor(15, 23, 42); // slate-900
-      doc.rect(margin, currentY, pageWidth - margin * 2, 24, 'F');
+      const corporate = resolveCorporateProfile(companies, undefined, systemSettings);
+      const logoDataUrl = await loadImageAsPngDataUrl(corporate.logoUrl);
+      const emissionTimestamp = formatDateTime(new Date());
+      const filterDesc = `Período: ${periodDetails.label} • Status: ${selectedStatus === 'ALL' ? 'Todos' : selectedStatus}`;
 
-      // Título
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(16);
-      doc.setTextColor(250, 204, 21); // yellow-400
-      doc.text('VIALIVRE GESTÃO - RELATÓRIO OFICIAL DA FROTA', margin + 6, currentY + 10);
+      const drawHeaderOnCurrentPage = () =>
+        drawCorporatePdfHeader(
+          doc,
+          {
+            title: 'Relatório Oficial da Frota',
+            subtitle: periodDetails.label,
+            filterSummary: filterDesc,
+            issuerName: currentUser?.full_name || currentUser?.name || undefined,
+            emissionLabel: emissionTimestamp,
+            corporate,
+            logoDataUrl,
+          },
+          margin
+        );
 
-      // Subtítulo
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9);
-      doc.setTextColor(241, 245, 249); // slate-100
-      doc.text(
-        `Período Analisado: ${periodDetails.label} | Filtro: ${selectedStatus === 'ALL' ? 'Todos os Veículos' : selectedStatus}`,
-        margin + 6,
-        currentY + 18
-      );
-
-      // Data de emissão à direita
-      const emissionDate = new Date().toLocaleString('pt-BR');
-      doc.setFontSize(8);
-      doc.setTextColor(148, 163, 184); // slate-400
-      doc.text(`Emissão: ${emissionDate}`, pageWidth - margin - 6, currentY + 10, { align: 'right' });
-      doc.text(`Banco: Supabase PostgreSQL`, pageWidth - margin - 6, currentY + 18, { align: 'right' });
-
-      currentY += 28;
+      let currentY = drawHeaderOnCurrentPage();
 
       // 2. Quadro Resumo de Indicadores (KPIs)
       const cardWidth = (pageWidth - margin * 2 - 12) / 4;
@@ -259,63 +259,41 @@ export const VehiclePdfReportModal: React.FC<VehiclePdfReportModalProps> = ({
       const headers = [
         { label: 'PREFIXO', width: 22, align: 'left' },
         { label: 'PLACA', width: 24, align: 'left' },
-        { label: 'MODELO / CARROCERIA', width: 48, align: 'left' },
+        { label: 'MODELO / CARROCERIA', width: 50, align: 'left' },
         { label: 'STATUS', width: 28, align: 'center' },
-        { label: 'EMPRESA', width: 45, align: 'left' },
+        { label: 'EMPRESA', width: 47, align: 'left' },
         { label: 'CIDADE BASE', width: 34, align: 'left' },
         { label: 'KM NO PERÍODO', width: 34, align: 'right' },
         { label: 'PRÓX. PREVENTIVA', width: 34, align: 'center' }
       ];
 
-      // Cabeçalho da tabela
-      doc.setFillColor(30, 41, 59); // slate-800
-      doc.rect(margin, currentY, pageWidth - margin * 2, 8, 'F');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(255, 255, 255);
+      const drawTableHeader = (y: number) => {
+        doc.setFillColor(30, 41, 59); // slate-800
+        doc.rect(margin, y, pageWidth - margin * 2, 8, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(255, 255, 255);
 
-      let xOffset = margin;
-      headers.forEach(h => {
-        const textX = h.align === 'center' ? xOffset + h.width / 2 : h.align === 'right' ? xOffset + h.width - 3 : xOffset + 3;
-        doc.text(h.label, textX, currentY + 5.5, { align: h.align as any });
-        xOffset += h.width;
-      });
+        let xOffset = margin;
+        headers.forEach(h => {
+          const textX = h.align === 'center' ? xOffset + h.width / 2 : h.align === 'right' ? xOffset + h.width - 3 : xOffset + 3;
+          doc.text(h.label, textX, y + 5.5, { align: h.align as any });
+          xOffset += h.width;
+        });
+      };
 
+      drawTableHeader(currentY);
       currentY += 8;
 
       // Linhas da tabela
       const rowHeight = 7.5;
-      const maxRowsPerPage = 18;
-      let pageNumber = 1;
 
       filteredList.forEach((veh, index) => {
-        // Nova página se ultrapassar o limite inferior
         if (currentY + rowHeight > pageHeight - 16) {
-          // Rodapé da página anterior
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7);
-          doc.setTextColor(148, 163, 184);
-          doc.text(`Página ${pageNumber} • ViaLivre Gestão • Documento emitido para fins de auditoria operacional`, margin, pageHeight - 8);
-          doc.text(`Média de KM da Frota: ${summaryMetrics.avgKmInPeriod.toLocaleString('pt-BR')} km`, pageWidth - margin, pageHeight - 8, { align: 'right' });
-
           doc.addPage();
-          pageNumber++;
-          currentY = 14;
-
-          // Repete cabeçalho resumido
-          doc.setFillColor(30, 41, 59);
-          doc.rect(margin, currentY, pageWidth - margin * 2, 7, 'F');
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7.5);
-          doc.setTextColor(255, 255, 255);
-
-          let rxOffset = margin;
-          headers.forEach(h => {
-            const textX = h.align === 'center' ? rxOffset + h.width / 2 : h.align === 'right' ? rxOffset + h.width - 3 : rxOffset + 3;
-            doc.text(h.label, textX, currentY + 5, { align: h.align as any });
-            rxOffset += h.width;
-          });
-          currentY += 7;
+          currentY = drawHeaderOnCurrentPage();
+          drawTableHeader(currentY);
+          currentY += 8;
         }
 
         // Fundo zebrado
@@ -394,12 +372,7 @@ export const VehiclePdfReportModal: React.FC<VehiclePdfReportModalProps> = ({
         currentY += rowHeight;
       });
 
-      // Rodapé da última página
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(148, 163, 184);
-      doc.text(`Página ${pageNumber} • ViaLivre Gestão de Frotas • Sincronizado com Supabase Database`, margin, pageHeight - 8);
-      doc.text(`Média de KM por Veículo no Período: ${summaryMetrics.avgKmInPeriod.toLocaleString('pt-BR')} km`, pageWidth - margin, pageHeight - 8, { align: 'right' });
+      drawCorporatePdfFooters(doc, corporate.tradeName || corporate.displayName, emissionTimestamp, margin);
 
       // Salvar arquivo
       const periodSanitized = selectedPeriod.replace('_', '-');

@@ -9,6 +9,8 @@ import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
 import { VehiclePdfReportModal } from './VehiclePdfReportModal';
 import { toNum } from '../utils/number';
 import { collectMissingFields, isPositiveNumber } from '../utils/validation';
+import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { QuickStatusFilter, isVehicleActive, matchesQuickStatus } from '../utils/statusFilter';
 
 interface VehicleManagerProps {
   vehicles: Vehicle[];
@@ -60,6 +62,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
   const [maintenanceCosts, setMaintenanceCosts] = useState<Record<string, number>>({});
   const [maintenanceRecords, setMaintenanceRecords] = useState<MaintenanceRecord[]>([]);
   const [errors, setErrors] = useState<Set<string>>(new Set());
@@ -180,14 +183,21 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
     return { daysLeft: diffDays, nextDateStr: formatDate(nextDate) };
   };
 
+  const vehicleStatusCounts = useMemo(() => {
+    const active = vehicles.filter(isVehicleActive).length;
+    return { all: vehicles.length, active, inactive: vehicles.length - active };
+  }, [vehicles]);
+
   const filteredVehicles = useMemo(() => {
     return vehicles.filter(v => 
-      v.prefix.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      v.plate.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (v.chassis || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (v.model || '').toLowerCase().includes(searchTerm.toLowerCase())
+      matchesQuickStatus(isVehicleActive(v), statusFilter) && (
+        v.prefix.toLowerCase().includes(searchTerm.toLowerCase()) || 
+        v.plate.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (v.chassis || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (v.model || '').toLowerCase().includes(searchTerm.toLowerCase())
+      )
     ).sort((a, b) => a.prefix.localeCompare(b.prefix, undefined, { numeric: true }));
-  }, [vehicles, searchTerm]);
+  }, [vehicles, searchTerm, statusFilter]);
 
   const getLastInspectionDate = (vehicleId: string) => {
       const vehicleInspections = inspections
@@ -328,15 +338,18 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white dark:bg-zinc-900 p-8 rounded-[2.5rem] shadow-sm border border-slate-100 dark:border-zinc-800 gap-4 transition-colors">
         <div className="flex-1 w-full">
           <h2 className="text-3xl font-black text-slate-800 dark:text-zinc-100 uppercase italic leading-none transition-colors">Gerenciamento de Frota</h2>
-          <div className="mt-6 relative max-w-md">
-              <Search className="absolute left-4 top-4 text-slate-400" size={18} />
-              <input 
-                type="text" 
-                placeholder="Pesquisar prefixo ou placa..." 
-                className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black uppercase outline-none dark:text-zinc-300 shadow-inner" 
-                value={searchTerm || ''} 
-                onChange={e => setSearchTerm(e.target.value)} 
-              />
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                  <Search className="absolute left-4 top-4 text-slate-400" size={18} />
+                  <input 
+                    type="text" 
+                    placeholder="Pesquisar prefixo ou placa..." 
+                    className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black uppercase outline-none dark:text-zinc-300 shadow-inner" 
+                    value={searchTerm || ''} 
+                    onChange={e => setSearchTerm(e.target.value)} 
+                  />
+              </div>
+              <QuickStatusFilterBar value={statusFilter} onChange={setStatusFilter} counts={vehicleStatusCounts} compact />
           </div>
         </div>
         <div className="flex items-center gap-3 w-full md:w-auto">
@@ -790,6 +803,7 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
         maintenanceRecords={maintenanceRecords}
         routes={routes}
         systemSettings={systemSettings}
+        currentUser={currentUser}
         addToast={addToast}
       />
     </div>

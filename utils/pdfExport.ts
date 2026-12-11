@@ -1,78 +1,57 @@
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
+import { Company, SystemSettings, User } from '../types';
+import { exportElementWithCorporateHeaderToPDF } from './corporatePdfExport';
 
 export interface PDFExportOptions {
   fileName?: string;
   title?: string;
   subtitle?: string;
+  filterSummary?: string;
   orientation?: 'portrait' | 'landscape';
   unit?: 'mm' | 'pt';
   format?: 'a4' | 'letter';
   companyName?: string;
+  companies?: Company[];
+  companyId?: string;
+  systemSettings?: Partial<SystemSettings> | null;
+  currentUser?: User | null;
   scale?: number;
 }
 
 /**
- * Exports an HTML element directly to a formatted PDF using html2canvas and jsPDF.
+ * Exports an HTML element directly to a formatted PDF with corporate header and footers.
  */
 export async function exportElementToPDF(
   element: HTMLElement,
   options: PDFExportOptions = {}
 ): Promise<void> {
-  const {
-    fileName = `relatorio_${new Date().toISOString().split('T')[0]}.pdf`,
-    title = 'ViaLivre • Relatório de Gestão de Frotas',
-    orientation,
-    scale = 2,
-  } = options;
+  const effectiveCompanies: Company[] =
+    options.companies && options.companies.length > 0
+      ? options.companies
+      : options.companyName
+        ? [
+            {
+              id: options.companyId || 'default',
+              name: options.companyName,
+              nome_fantasia: options.companyName,
+              razao_social: options.companyName,
+              cnpj: '',
+              active: true,
+              contact_email: '',
+              contact_phone: '',
+            },
+          ]
+        : [];
 
-  const isDark = document.documentElement.classList.contains('dark');
-
-  // Capture canvas with high resolution and correct background color
-  const canvas = await html2canvas(element, {
-    scale,
-    useCORS: true,
-    logging: false,
-    backgroundColor: isDark ? '#18181b' : '#ffffff',
-    windowWidth: element.scrollWidth || window.innerWidth,
-    windowHeight: element.scrollHeight || window.innerHeight,
+  await exportElementWithCorporateHeaderToPDF(element, {
+    fileName: options.fileName,
+    title: options.title || 'Relatório de Gestão de Frotas',
+    subtitle: options.subtitle,
+    filterSummary: options.filterSummary,
+    orientation: options.orientation,
+    scale: options.scale,
+    companies: effectiveCompanies,
+    companyId: options.companyId,
+    systemSettings: options.systemSettings,
+    currentUser: options.currentUser,
   });
-
-  const imgData = canvas.toDataURL('image/png');
-
-  // Auto determine best orientation if not provided
-  const chosenOrientation = orientation || (canvas.width > canvas.height * 1.15 ? 'landscape' : 'portrait');
-
-  const pdf = new jsPDF({
-    orientation: chosenOrientation,
-    unit: 'mm',
-    format: 'a4',
-  });
-
-  const pageWidth = pdf.internal.pageSize.getWidth();
-  const pageHeight = pdf.internal.pageSize.getHeight();
-  const margin = 8; // 8mm margin
-  const contentWidth = pageWidth - margin * 2;
-  const contentHeight = (canvas.height * contentWidth) / canvas.width;
-
-  let heightLeft = contentHeight;
-  let position = margin;
-
-  pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight, undefined, 'FAST');
-  heightLeft -= (pageHeight - margin * 2);
-
-  while (heightLeft > 0) {
-    position = heightLeft - contentHeight + margin;
-    pdf.addPage();
-    pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight, undefined, 'FAST');
-    heightLeft -= (pageHeight - margin * 2);
-  }
-
-  // Set document title
-  pdf.setProperties({
-    title,
-    creator: 'ViaLivre Gestão de Frotas',
-  });
-
-  pdf.save(fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`);
 }

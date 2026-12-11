@@ -5,6 +5,8 @@ import { fetchAddress } from '../services/cep';
 import { cnpjMask, phoneMask, cepMask, ieMask } from '../utils/masks';
 import { collectMissingFields, isValidCEPDigits, isValidCNPJDigits, isValidEmail } from '../utils/validation';
 import { motion, AnimatePresence } from 'framer-motion';
+import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { QuickStatusFilter, isCompanyActive, isBoothActive, matchesQuickStatus } from '../utils/statusFilter';
 
 interface CompanyManagerProps {
   companies: Company[];
@@ -38,6 +40,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isLoadingCep, setIsLoadingCep] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
   const [errors, setErrors] = useState<Set<string>>(new Set());
   const [formError, setFormError] = useState<string | null>(null);
   const logoFileInputRef = useRef<HTMLInputElement>(null);
@@ -51,15 +54,28 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
     address_city: '', address_state: '', address_complement: '', phone: '', email: '', booth_manager: ''
   });
 
+  const statusCounts = useMemo(() => {
+    if (activeTab === 'COMPANIES') {
+      const list = companies || [];
+      const active = list.filter(isCompanyActive).length;
+      return { all: list.length, active, inactive: list.length - active };
+    }
+    const list = ticketBooths || [];
+    const active = list.filter(isBoothActive).length;
+    return { all: list.length, active, inactive: list.length - active };
+  }, [activeTab, companies, ticketBooths]);
+
   const filteredCompanies = useMemo(() => {
     return (companies || [])
       .filter(c => 
-          (c.nome_fantasia || c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-          (c.razao_social || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-          (c.cnpj || '').includes(searchTerm)
+          matchesQuickStatus(isCompanyActive(c), statusFilter) && (
+            (c.nome_fantasia || c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
+            (c.razao_social || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
+            (c.cnpj || '').includes(searchTerm)
+          )
       )
       .sort((a, b) => (a.nome_fantasia || a.name || '').localeCompare(b.nome_fantasia || b.name || ''));
-  }, [companies, searchTerm]);
+  }, [companies, searchTerm, statusFilter]);
 
   const managerCollaborators = useMemo(() => {
     return (users || []).filter(u => 
@@ -69,9 +85,9 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
 
   const filteredBooths = useMemo(() => {
     return (ticketBooths || [])
-        .filter(b => (b.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || (b.cnpj || '').includes(searchTerm))
+        .filter(b => matchesQuickStatus(isBoothActive(b), statusFilter) && ((b.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || (b.cnpj || '').includes(searchTerm)))
         .sort((a, b) => a.name.localeCompare(b.name));
-  }, [ticketBooths, searchTerm]);
+  }, [ticketBooths, searchTerm, statusFilter]);
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -258,6 +274,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
 
         const companyData = {
             ...formData,
+            active: formData.active !== false,
             razao_social: trimmedRazao,
             nome_fantasia: trimmedFantasia,
             name: trimmedFantasia || trimmedRazao,
@@ -314,6 +331,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
 
         const cleanBoothData = {
             ...boothData,
+            active: boothData.active !== false,
             name: boothData.name?.trim() || '',
             email: boothData.email?.trim() || '',
             phone: boothData.phone?.trim() || '',
@@ -347,15 +365,18 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                     Guichês de Venda
                 </button>
             </div>
-            <div className="relative max-w-md">
-                <Search className="absolute left-4 top-4 text-slate-400" size={18} />
-                <input 
-                    type="text" 
-                    placeholder={activeTab === 'COMPANIES' ? "Pesquisar por nome ou CNPJ..." : "Pesquisar guichês..."}
-                    className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black outline-none dark:text-zinc-300 shadow-inner transition-all"
-                    value={searchTerm}
-                    onChange={e => setSearchTerm(e.target.value)}
-                />
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                  <Search className="absolute left-4 top-4 text-slate-400" size={18} />
+                  <input 
+                      type="text" 
+                      placeholder={activeTab === 'COMPANIES' ? "Pesquisar por nome ou CNPJ..." : "Pesquisar guichês..."}
+                      className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black outline-none dark:text-zinc-300 shadow-inner transition-all"
+                      value={searchTerm}
+                      onChange={e => setSearchTerm(e.target.value)}
+                  />
+              </div>
+              <QuickStatusFilterBar value={statusFilter} onChange={setStatusFilter} counts={statusCounts} compact />
             </div>
         </div>
         <button onClick={() => handleOpenModal()} className="bg-slate-900 dark:bg-yellow-400 text-white dark:text-slate-900 px-8 py-4 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center gap-2 shadow-xl hover:bg-slate-800 transition-all">
@@ -473,6 +494,26 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                       </div>
                     </div>
 
+                    <div className="col-span-full flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-zinc-900 px-5 py-4 rounded-2xl border border-slate-100 dark:border-zinc-800">
+                        <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400">Status do Cadastro</span>
+                        <div className="inline-flex rounded-xl bg-white dark:bg-zinc-950 p-1 border border-slate-200 dark:border-zinc-800">
+                            <button
+                                type="button"
+                                onClick={() => setFormData({ ...formData, active: true })}
+                                className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${formData.active !== false ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                            >
+                                Ativa
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setFormData({ ...formData, active: false })}
+                                className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${formData.active === false ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                            >
+                                Inativa
+                            </button>
+                        </div>
+                    </div>
+
                     <div className="col-span-full">
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Razão Social *</label>
                         <input className={inputClass('razao_social')} value={formData.razao_social || ''} onChange={e => setFormData({...formData, razao_social: e.target.value})} />
@@ -533,6 +574,26 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="col-span-full flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-zinc-900 px-5 py-4 rounded-2xl border border-slate-100 dark:border-zinc-800">
+                        <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400">Status do Guichê</span>
+                        <div className="inline-flex rounded-xl bg-white dark:bg-zinc-950 p-1 border border-slate-200 dark:border-zinc-800">
+                            <button
+                                type="button"
+                                onClick={() => setBoothData({ ...boothData, active: true })}
+                                className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${boothData.active !== false ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                            >
+                                Ativo
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setBoothData({ ...boothData, active: false })}
+                                className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${boothData.active === false ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                            >
+                                Inativo
+                            </button>
+                        </div>
+                    </div>
+
                     <div className="col-span-full">
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Nome do Guichê *</label>
                         <input className={inputClass('name')} value={boothData.name || ''} onChange={e => setBoothData({...boothData, name: e.target.value})} />
@@ -645,8 +706,13 @@ const CompanyCard = ({ company, onDuplicate, onEdit, onDelete, isDeleting, setDe
                     <Building2 size={28} />
                 )}
             </div>
-            <div>
-                <h3 className="font-black text-slate-800 dark:text-zinc-100 uppercase text-xs truncate max-w-[150px] transition-colors">{company.nome_fantasia || company.name}</h3>
+            <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-black text-slate-800 dark:text-zinc-100 uppercase text-xs truncate max-w-[150px] transition-colors">{company.nome_fantasia || company.name}</h3>
+                  {!isCompanyActive(company) && (
+                    <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">Inativa</span>
+                  )}
+                </div>
                 <p className="text-[8px] font-mono text-slate-400 truncate max-w-[150px]">CNPJ: {company.cnpj}</p>
             </div>
         </div>
@@ -670,8 +736,13 @@ const BoothCard = ({ booth, onDuplicate, onEdit, onDelete, isDeleting, setDeleti
     <div className="bg-white dark:bg-zinc-900 p-6 rounded-[2.5rem] border border-slate-100 dark:border-zinc-800 shadow-sm relative overflow-hidden flex flex-col h-full group hover:shadow-xl transition-all">
         <div className="flex items-center gap-4 mb-6">
             <div className="w-14 h-14 bg-yellow-50 dark:bg-yellow-900/10 rounded-2xl flex items-center justify-center text-yellow-600 transition-colors"><Ticket size={28} /></div>
-            <div>
-                <h3 className="font-black text-slate-800 dark:text-zinc-100 uppercase text-xs truncate max-w-[150px] transition-colors">{booth.name}</h3>
+            <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-black text-slate-800 dark:text-zinc-100 uppercase text-xs truncate max-w-[150px] transition-colors">{booth.name}</h3>
+                  {!isBoothActive(booth) && (
+                    <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">Inativo</span>
+                  )}
+                </div>
                 <div className="flex items-center gap-2 mt-1">
                     <ShieldCheck size={10} className="text-emerald-500" />
                     <p className="text-[7px] font-black text-slate-400 uppercase ring-1 ring-slate-100 px-1 rounded-sm">Guichê Homologado</p>

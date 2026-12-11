@@ -32,12 +32,25 @@ import {
 import { motion } from 'framer-motion';
 import { exportElementToPDF } from '../utils/pdfExport';
 import { toNum, formatFixed } from '../utils/number';
+import {
+  QuickStatusFilter,
+  getQuickStatusLabel,
+  isRouteActive,
+  isTripActiveForStatusFilter,
+  matchesQuickStatus,
+} from '../utils/statusFilter';
 
 interface AnalyticsPanelProps {
   allTrips: Trip[];
   routes: BusRoute[];
   companies: Company[];
   isMobile?: boolean;
+  statusFilter?: QuickStatusFilter;
+  companyIdFilter?: string;
+  onCompanyIdFilterChange?: (companyId: string) => void;
+  systemSettings?: any;
+  currentUser?: any;
+  addToast?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 const Custom30DaysTooltip = ({ active, payload, label }: any) => {
@@ -129,9 +142,20 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   allTrips = [],
   routes = [],
   companies = [],
-  isMobile = false
+  isMobile = false,
+  statusFilter = 'ALL',
+  companyIdFilter,
+  onCompanyIdFilterChange,
+  systemSettings,
+  currentUser,
+  addToast,
 }) => {
-  const [filterCompanyId, setFilterCompanyId] = useState<string>('');
+  const [internalCompanyId, setInternalCompanyId] = useState<string>('');
+  const filterCompanyId = companyIdFilter !== undefined ? companyIdFilter : internalCompanyId;
+  const setFilterCompanyId = (nextId: string) => {
+    if (onCompanyIdFilterChange) onCompanyIdFilterChange(nextId);
+    else setInternalCompanyId(nextId);
+  };
   const [daysRange, setDaysRange] = useState<number>(30); // 7, 15 ou 30 dias
   const [routeMetric, setRouteMetric] = useState<'pax' | 'revenue' | 'occupancy'>('pax');
   const [chartViewMode, setChartViewMode] = useState<'total' | 'detailed'>('total');
@@ -144,11 +168,17 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     try {
       await exportElementToPDF(panelRef.current, {
         fileName: `analise_desempenho_${daysRange}d_${new Date().toISOString().split('T')[0]}.pdf`,
-        title: `ViaLivre • Análise de Desempenho (${daysRange} Dias)`,
+        title: `Análise de Desempenho (${daysRange} Dias)`,
+        filterSummary: `Período: ${daysRange} dias • Status: ${getQuickStatusLabel(statusFilter)}`,
+        companies,
+        companyId: filterCompanyId,
+        systemSettings,
+        currentUser,
       });
+      addToast?.('PDF de análises exportado com cabeçalho corporativo!', 'success');
     } catch (e) {
       console.error('Erro ao exportar PDF de análises:', e);
-      alert('Erro ao gerar relatório em PDF das análises.');
+      addToast?.('Erro ao gerar relatório em PDF das análises.', 'error');
     } finally {
       setIsGeneratingPDF(false);
     }
@@ -206,7 +236,8 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       if (!point) return;
 
       const route = routes.find(r => r.id === trip.route_id);
-      if (filterCompanyId && route?.company_id !== filterCompanyId) return;
+      if (filterCompanyId && route?.company_id !== filterCompanyId && route?.empresa_autuante_id !== filterCompanyId) return;
+      if (!matchesQuickStatus(isTripActiveForStatusFilter(trip, routes, companies), statusFilter)) return;
 
       let tripPax = 0;
       let pagantes = 0;
@@ -244,7 +275,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     });
 
     return dataPoints;
-  }, [allTrips, routes, filterCompanyId, daysRange]);
+  }, [allTrips, routes, companies, filterCompanyId, daysRange, statusFilter]);
 
   // 2. Rotas com melhor desempenho
   const routePerformanceData = useMemo(() => {
@@ -271,7 +302,8 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
 
       const route = routes.find(r => r.id === trip.route_id);
       if (!route) return;
-      if (filterCompanyId && route.company_id !== filterCompanyId) return;
+      if (filterCompanyId && route.company_id !== filterCompanyId && route.empresa_autuante_id !== filterCompanyId) return;
+      if (!matchesQuickStatus(isTripActiveForStatusFilter(trip, routes, companies), statusFilter)) return;
 
       const company = companies.find(c => c.id === route.company_id);
 
@@ -310,7 +342,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     // Se nenhuma viagem foi encontrada no período, preenche com as rotas cadastradas
     if (Object.keys(routeStats).length === 0) {
       routes
-        .filter(r => !filterCompanyId || r.company_id === filterCompanyId)
+        .filter(r => (!filterCompanyId || r.company_id === filterCompanyId || r.empresa_autuante_id === filterCompanyId) && matchesQuickStatus(isRouteActive(r), statusFilter))
         .slice(0, 5)
         .forEach(route => {
           const company = companies.find(c => c.id === route.company_id);
@@ -342,7 +374,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
     }
 
     return list;
-  }, [allTrips, routes, companies, filterCompanyId, daysRange, routeMetric]);
+  }, [allTrips, routes, companies, filterCompanyId, daysRange, routeMetric, statusFilter]);
 
   // Resumo Geral das Análises
   const analyticsSummary = useMemo(() => {
@@ -464,7 +496,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
               >
                 <option value="">Todo o Grupo</option>
                 {companies.map(c => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
+                  <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>
                 ))}
               </select>
             </div>

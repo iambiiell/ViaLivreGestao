@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Building2, PlayCircle, Users, DollarSign, Bus, TrendingUp, Clock, Calendar, ArrowRight, Search, X, AlertTriangle, ExternalLink, Download, BarChart3, LayoutDashboard, Sparkles, ChevronLeft, ChevronRight, ArrowLeftRight } from 'lucide-react';
-import { Trip, BusRoute, Company, IssueReport, City, PassengerDetails, Subscription } from '../types';
+import { Building2, PlayCircle, Users, DollarSign, Bus, TrendingUp, Clock, Calendar, ArrowRight, Search, X, AlertTriangle, ExternalLink, Download, BarChart3, LayoutDashboard, Sparkles, ChevronLeft, ChevronRight, ArrowLeftRight, FileText } from 'lucide-react';
+import { Trip, BusRoute, Company, IssueReport, City, PassengerDetails, Subscription, User } from '../types';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import AnalyticsPanel from './AnalyticsPanel';
@@ -11,6 +11,16 @@ import { formatDate, formatDateTime } from '../utils/dateFormatter';
 import PreventiveMaintenanceWidget from './PreventiveMaintenanceWidget';
 import SubscriptionExpirationAlert from './SubscriptionExpirationAlert';
 import { toNum, formatFixed } from '../utils/number';
+import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { CorporatePdfExportModal } from './CorporatePdfExportModal';
+import {
+  QuickStatusFilter,
+  isRouteActive,
+  isTripActiveForStatusFilter,
+  isUserActive,
+  isVehicleActive,
+  matchesQuickStatus,
+} from '../utils/statusFilter';
 
 interface DashboardProps {
   allTrips: Trip[];
@@ -20,10 +30,12 @@ interface DashboardProps {
   reports: IssueReport[];
   vehicles?: any[];
   users?: any[];
+  currentUser?: User | null;
   subscription?: Subscription | null;
   onForceBackup?: () => void;
   isMobile?: boolean;
   systemSettings?: any;
+  addToast?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 const CustomTooltip = ({ active, payload, label }: any) => {
@@ -81,10 +93,12 @@ const StatCard: React.FC<{ title: string; value: string; icon: React.ReactNode; 
   </motion.div>
 );
 
-const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], companies = [], vehicles = [], users = [], subscription, onForceBackup, isMobile = false, systemSettings }) => {
+const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], companies = [], vehicles = [], users = [], currentUser, subscription, onForceBackup, isMobile = false, systemSettings, addToast }) => {
   const [activeTab, setActiveTab] = useState<'realtime' | 'analytics'>('realtime');
   const [mobileCardIndex, setMobileCardIndex] = useState<number>(0);
   const [filterCompanyId, setFilterCompanyId] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
+  const [isCorporatePdfModalOpen, setIsCorporatePdfModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
 
@@ -121,11 +135,78 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
     return diffDays;
   }, [subscription]);
 
+  const companyScopedRoutes = useMemo(
+    () =>
+      routes.filter(
+        r => !filterCompanyId || r.company_id === filterCompanyId || r.empresa_autuante_id === filterCompanyId
+      ),
+    [routes, filterCompanyId]
+  );
+
+  const companyScopedVehicles = useMemo(
+    () => vehicles.filter(v => !filterCompanyId || v.company_id === filterCompanyId),
+    [vehicles, filterCompanyId]
+  );
+
+  const companyScopedUsers = useMemo(
+    () => users.filter(u => !filterCompanyId || u.company_id === filterCompanyId),
+    [users, filterCompanyId]
+  );
+
+  const companyScopedTrips = useMemo(() => {
+    if (!filterCompanyId) return allTrips;
+    return allTrips.filter(t => {
+      const r = routes.find(rt => rt.id === t.route_id);
+      return r?.company_id === filterCompanyId || r?.empresa_autuante_id === filterCompanyId;
+    });
+  }, [allTrips, routes, filterCompanyId]);
+
+  const statusCounts = useMemo(() => {
+    const activeRoutes = companyScopedRoutes.filter(isRouteActive).length;
+    const inactiveRoutes = companyScopedRoutes.length - activeRoutes;
+    const activeVehicles = companyScopedVehicles.filter(isVehicleActive).length;
+    const inactiveVehicles = companyScopedVehicles.length - activeVehicles;
+    const staff = companyScopedUsers.filter(u => u.role !== 'PASSENGER');
+    const activeStaff = staff.filter(isUserActive).length;
+    const inactiveStaff = staff.length - activeStaff;
+
+    const active = activeRoutes + activeVehicles + activeStaff;
+    const inactive = inactiveRoutes + inactiveVehicles + inactiveStaff;
+    return {
+      all: active + inactive,
+      active,
+      inactive,
+    };
+  }, [companyScopedRoutes, companyScopedVehicles, companyScopedUsers]);
+
+  const scopedRoutes = useMemo(
+    () => companyScopedRoutes.filter(r => matchesQuickStatus(isRouteActive(r), statusFilter)),
+    [companyScopedRoutes, statusFilter]
+  );
+
+  const scopedVehicles = useMemo(
+    () => companyScopedVehicles.filter(v => matchesQuickStatus(isVehicleActive(v), statusFilter)),
+    [companyScopedVehicles, statusFilter]
+  );
+
+  const scopedUsers = useMemo(
+    () => companyScopedUsers.filter(u => matchesQuickStatus(isUserActive(u), statusFilter)),
+    [companyScopedUsers, statusFilter]
+  );
+
+  const scopedTrips = useMemo(
+    () =>
+      companyScopedTrips.filter(t =>
+        matchesQuickStatus(isTripActiveForStatusFilter(t, routes, companies), statusFilter)
+      ),
+    [companyScopedTrips, routes, companies, statusFilter]
+  );
+
   const summary = useMemo(() => {
     let totalPax = 0; let revenue = 0; let tripCount = 0;
     const today = new Date().toISOString().split('T')[0];
     
-    allTrips.filter(t => t.trip_date.split('T')[0] === today && (!filterCompanyId || routes.find(r => r.id === t.route_id)?.company_id === filterCompanyId)).forEach(trip => {
+    scopedTrips.filter(t => t.trip_date.split('T')[0] === today).forEach(trip => {
       if (trip.status === 'Concluída' || trip.status === 'Em Rota') {
         tripCount++;
         const route = routes.find(r => r.id === trip.route_id);
@@ -140,7 +221,7 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
       }
     });
     return { totalPax, revenue, tripCount };
-  }, [allTrips, routes, filterCompanyId]);
+  }, [scopedTrips, routes]);
 
   const hourlyData = useMemo(() => {
     const hoursMap: Record<string, { hour: string; passengers: number; revenue: number }> = {};
@@ -156,17 +237,12 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
     }
 
     const today = new Date().toISOString().split('T')[0];
-    let filteredTrips = allTrips.filter(t => 
-      t.trip_date.split('T')[0] === today && 
-      (!filterCompanyId || routes.find(r => r.id === t.route_id)?.company_id === filterCompanyId)
-    );
+    let filteredTrips = scopedTrips.filter(t => t.trip_date.split('T')[0] === today);
 
     // Fallback: If today's trips are empty or have zero passenger entries, 
     // fall back to grouping all loaded trips to ensure the chart is populated!
     if (filteredTrips.length === 0 || filteredTrips.every(t => !t.passengers || Object.keys(t.passengers).length === 0)) {
-      filteredTrips = allTrips.filter(t => 
-        !filterCompanyId || routes.find(r => r.id === t.route_id)?.company_id === filterCompanyId
-      );
+      filteredTrips = scopedTrips;
     }
 
     filteredTrips.forEach(trip => {
@@ -212,17 +288,12 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
     }
 
     const today = new Date().toISOString().split('T')[0];
-    let filteredTrips = allTrips.filter(t => 
-      t.trip_date.split('T')[0] === today && 
-      (!filterCompanyId || routes.find(r => r.id === t.route_id)?.company_id === filterCompanyId)
-    );
+    let filteredTrips = scopedTrips.filter(t => t.trip_date.split('T')[0] === today);
 
     // Fallback: If today's trips are empty or have zero passenger entries, 
     // fall back to grouping all loaded trips to ensure the chart is populated!
     if (filteredTrips.length === 0 || filteredTrips.every(t => !t.passengers || Object.keys(t.passengers).length === 0)) {
-      filteredTrips = allTrips.filter(t => 
-        !filterCompanyId || routes.find(r => r.id === t.route_id)?.company_id === filterCompanyId
-      );
+      filteredTrips = scopedTrips;
     }
 
     filteredTrips.forEach(trip => {
@@ -255,7 +326,7 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
           tripCount: item.tripCount
         };
       });
-  }, [allTrips, routes, filterCompanyId]);
+  }, [scopedTrips]);
 
   const weeklyDailyRevenueData = useMemo(() => {
     const days: { dateStr: string; label: string; fullDate: string; revenue: number; trips: number; pax: number }[] = [];
@@ -283,13 +354,12 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
       });
     }
 
-    allTrips.forEach(trip => {
+    scopedTrips.forEach(trip => {
       if (!trip.trip_date) return;
       const tripDateStr = trip.trip_date.split('T')[0];
       const dayItem = days.find(d => d.dateStr === tripDateStr);
       
       const route = routes.find(r => r.id === trip.route_id);
-      if (filterCompanyId && route?.company_id !== filterCompanyId) return;
 
       let tripRev = 0;
       let tripPax = 0;
@@ -315,7 +385,7 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
     });
 
     return days;
-  }, [allTrips, routes, filterCompanyId]);
+  }, [scopedTrips, routes]);
 
   const weeklySummary = useMemo(() => {
     const totalRev = weeklyDailyRevenueData.reduce((acc, d) => acc + d.revenue, 0);
@@ -342,19 +412,16 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
   // Memoized filtered trips list
   const activeTodayTrips = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
-    if (!allTrips || allTrips.length === 0) return [];
+    if (!scopedTrips || scopedTrips.length === 0) return [];
 
-    return allTrips.filter(t => {
+    return scopedTrips.filter(t => {
       if (!t.trip_date) return false;
       const matchesDate = t.trip_date.split('T')[0] === today;
       if (!matchesDate) return false;
 
-      const r = routes.find(ro => ro.id === t.route_id);
-      const matchesCompany = !filterCompanyId || r?.company_id === filterCompanyId;
-      if (!matchesCompany) return false;
-
       if (!normalizedSearch) return true;
 
+      const r = routes.find(ro => ro.id === t.route_id);
       const driverMatch = t.driver_name?.toLowerCase().includes(normalizedSearch);
       const busMatch = t.bus_number?.includes(normalizedSearch);
       const originMatch = r?.origin?.toLowerCase().includes(normalizedSearch);
@@ -364,11 +431,66 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
 
       return Boolean(driverMatch || busMatch || originMatch || destinationMatch || lineMatch || statusMatch);
     }).sort((a, b) => (a.departure_time || '').localeCompare(b.departure_time || ''));
-  }, [allTrips, normalizedSearch, routes, filterCompanyId]);
+  }, [scopedTrips, normalizedSearch, routes]);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-700">
-      <OperationsSummary trips={allTrips} vehicles={vehicles} users={users} routes={routes} />
+      {/* Barra Superior de Gestão Rápida: Filtro de Status + Empresa + Exportação Corporativa PDF */}
+      <div className="bg-white dark:bg-zinc-900 p-4 sm:p-5 rounded-[2rem] border border-slate-100 dark:border-zinc-800 shadow-sm flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-wrap">
+          <div className="pr-2">
+            <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400 dark:text-zinc-500">
+              Gestão do Painel
+            </p>
+            <h2 className="text-sm font-black uppercase italic text-slate-900 dark:text-white leading-tight">
+              Filtro Rápido de Status
+            </h2>
+          </div>
+
+          <QuickStatusFilterBar
+            value={statusFilter}
+            onChange={next => {
+              triggerHaptic('light');
+              setStatusFilter(next);
+            }}
+            counts={statusCounts}
+          />
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-2xl border border-slate-200 dark:border-zinc-700 flex items-center gap-2 h-11 shadow-sm">
+            <Building2 size={16} className="text-yellow-600 shrink-0" />
+            <select
+              aria-label="Filtrar por empresa"
+              className="bg-transparent text-[10px] font-black uppercase outline-none text-slate-800 dark:text-zinc-200 pr-2 cursor-pointer w-full sm:w-auto"
+              value={filterCompanyId}
+              onChange={e => setFilterCompanyId(e.target.value)}
+            >
+              <option value="">Todo o Grupo</option>
+              {companies.map(c => (
+                <option key={c.id} value={c.id}>
+                  {c.nome_fantasia || c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              setIsCorporatePdfModalOpen(true);
+            }}
+            className="h-11 px-5 bg-slate-900 dark:bg-yellow-400 hover:bg-black dark:hover:bg-yellow-500 text-yellow-400 dark:text-slate-950 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-md transition-all border border-slate-800 dark:border-yellow-500 whitespace-nowrap shrink-0 cursor-pointer"
+            title="Exportar relatório gerencial detalhado em PDF com cabeçalho corporativo"
+          >
+            <FileText size={15} className="shrink-0" />
+            <span>Exportar PDF Corporativo</span>
+          </button>
+        </div>
+      </div>
+
+      <OperationsSummary trips={scopedTrips} vehicles={scopedVehicles} users={scopedUsers} routes={scopedRoutes} />
 
       {/* Alerta de Assinatura Expirando */}
       <SubscriptionExpirationAlert 
@@ -450,6 +572,12 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
               routes={routes} 
               companies={companies} 
               isMobile={isMobile}
+              statusFilter={statusFilter}
+              companyIdFilter={filterCompanyId}
+              onCompanyIdFilterChange={setFilterCompanyId}
+              systemSettings={systemSettings}
+              currentUser={currentUser}
+              addToast={addToast}
             />
           </motion.div>
         ) : (
@@ -502,13 +630,6 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
                   Backup de Segurança <Download size={12} className="text-yellow-400" />
                 </button>
               )}
-              <div className="bg-white dark:bg-zinc-900 p-2 rounded-2xl border border-slate-100 dark:border-zinc-800 flex items-center gap-2 h-12 shadow-sm">
-                  <Building2 size={16} className="text-yellow-600 ml-2" />
-                  <select className="bg-transparent text-[10px] font-black uppercase outline-none dark:text-zinc-300 pr-2" value={filterCompanyId} onChange={e => setFilterCompanyId(e.target.value)}>
-                    <option value="">Todo o Grupo</option>
-                    {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
-              </div>
           </div>
       </div>
 
@@ -605,8 +726,8 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
 
       {/* Widget Visual de Manutenção Preventiva da Frota */}
       <PreventiveMaintenanceWidget 
-        vehicles={vehicles} 
-        allTrips={allTrips} 
+        vehicles={scopedVehicles} 
+        allTrips={scopedTrips} 
         systemSettings={systemSettings} 
       />
 
@@ -859,11 +980,32 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
           routes={routes} 
           companies={companies} 
           isMobile={isMobile}
+          statusFilter={statusFilter}
+          companyIdFilter={filterCompanyId}
+          onCompanyIdFilterChange={setFilterCompanyId}
+          systemSettings={systemSettings}
+          currentUser={currentUser}
+          addToast={addToast}
         />
       </div>
       </motion.div>
       )}
       </AnimatePresence>
+
+      <CorporatePdfExportModal
+        isOpen={isCorporatePdfModalOpen}
+        onClose={() => setIsCorporatePdfModalOpen(false)}
+        trips={allTrips}
+        routes={routes}
+        vehicles={vehicles}
+        users={users}
+        companies={companies}
+        systemSettings={systemSettings}
+        currentUser={currentUser}
+        initialCompanyId={filterCompanyId}
+        initialStatusFilter={statusFilter}
+        addToast={addToast}
+      />
     </div>
   );
 };

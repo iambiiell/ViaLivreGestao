@@ -6,6 +6,8 @@ import { UserCircle, Pencil, X, Trash2, ArrowUpDown, UserPlus, Mail, Phone, Shie
 import { phoneMask, cpfMask, cepMask } from '../utils/masks';
 import { db } from '../services/database';
 import { collectMissingFields, isValidEmail } from '../utils/validation';
+import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { QuickStatusFilter, isUserActive, matchesQuickStatus } from '../utils/statusFilter';
 
 interface UserManagerProps {
   users: User[];
@@ -24,6 +26,7 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
   const [errors, setErrors] = useState<Set<string>>(new Set());
   const [formError, setFormError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -36,7 +39,9 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
     system_id: currentUser?.system_id || db.getSystemId() || undefined,
     login_acesso: '',
     senha_acesso: '',
-    job_title: 'Administrador'
+    job_title: 'Administrador',
+    active: true,
+    status: 'ACTIVE'
   };
   const [formData, setFormData] = useState<Partial<User>>(initialFormState);
 
@@ -59,15 +64,23 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
     if (onClearInitialData) onClearInitialData();
   };
 
+  const userStatusCounts = useMemo(() => {
+    const list = users || [];
+    const active = list.filter(isUserActive).length;
+    return { all: list.length, active, inactive: list.length - active };
+  }, [users]);
+
   const filteredUsers = useMemo(() => {
     return (users || [])
         .filter(u => 
-            (u.full_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (u.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (u.login_acesso || '').toLowerCase().includes(searchTerm.toLowerCase())
+            matchesQuickStatus(isUserActive(u), statusFilter) && (
+              (u.full_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+              (u.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+              (u.login_acesso || '').toLowerCase().includes(searchTerm.toLowerCase())
+            )
         )
         .sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
-  }, [users, searchTerm]);
+  }, [users, searchTerm, statusFilter]);
 
   const handleOpenModal = (user?: User) => {
     if (user) { 
@@ -143,15 +156,18 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white dark:bg-zinc-900 p-8 rounded-[2.5rem] shadow-sm border border-slate-100 dark:border-zinc-800 transition-colors gap-4">
         <div className="flex-1 w-full">
             <h2 className="text-2xl font-black text-slate-800 dark:text-zinc-100 tracking-tighter uppercase italic leading-none transition-colors">Controle de Acessos</h2>
-            <div className="mt-6 relative max-w-md">
-                <Search className="absolute left-4 top-4 text-slate-400" size={18} />
-                <input 
-                    type="text" 
-                    placeholder="Pesquisar por nome ou e-mail..." 
-                    className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black uppercase outline-none dark:text-zinc-300 shadow-inner"
-                    value={searchTerm || ''}
-                    onChange={e => setSearchTerm(e.target.value)}
-                />
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[220px] max-w-md">
+                    <Search className="absolute left-4 top-4 text-slate-400" size={18} />
+                    <input 
+                        type="text" 
+                        placeholder="Pesquisar por nome ou e-mail..." 
+                        className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black uppercase outline-none dark:text-zinc-300 shadow-inner"
+                        value={searchTerm || ''}
+                        onChange={e => setSearchTerm(e.target.value)}
+                    />
+                </div>
+                <QuickStatusFilterBar value={statusFilter} onChange={setStatusFilter} counts={userStatusCounts} compact />
             </div>
         </div>
         <button onClick={() => handleOpenModal()} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl active:scale-95 transition-all"><UserPlus size={18} /> Novo Acesso</button>
@@ -177,7 +193,12 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
                 )}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="font-black text-slate-800 dark:text-zinc-100 text-xs uppercase truncate">{user.full_name || user.name}</p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="font-black text-slate-800 dark:text-zinc-100 text-xs uppercase truncate">{user.full_name || user.name}</p>
+                  {!isUserActive(user) && (
+                    <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">Inativo</span>
+                  )}
+                </div>
                 <p className="text-[10px] text-blue-600 font-bold truncate">{user.email}</p>
               </div>
             </div>
@@ -257,7 +278,12 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
                             )}
                         </div>
                         <div>
-                            <p className="font-black text-slate-800 dark:text-zinc-100 text-xs uppercase transition-colors">{user.full_name || user.name}</p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-black text-slate-800 dark:text-zinc-100 text-xs uppercase transition-colors">{user.full_name || user.name}</p>
+                              {!isUserActive(user) && (
+                                <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">Inativo</span>
+                              )}
+                            </div>
                             <p className="text-[10px] text-blue-600 font-bold">{user.email}</p>
                         </div>
                     </div>
@@ -459,6 +485,26 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
                     </p>
                   </div>
                 )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-zinc-900 px-5 py-4 rounded-2xl border border-slate-100 dark:border-zinc-800">
+                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400">Status do Acesso</span>
+                  <div className="inline-flex rounded-xl bg-white dark:bg-zinc-950 p-1 border border-slate-200 dark:border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, active: true, status: 'ACTIVE' })}
+                      className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${isUserActive(formData as User) ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                    >
+                      Ativo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, active: false, status: 'INACTIVE' })}
+                      className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${!isUserActive(formData as User) ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                    >
+                      Inativo
+                    </button>
+                  </div>
+                </div>
 
                 {currentUser?.email === 'via.nicolau.sa@gmail.com' && (
                   <div className="flex items-center gap-3 p-4 bg-yellow-50 dark:bg-yellow-900/10 rounded-2xl border border-yellow-100 dark:border-yellow-900/30">

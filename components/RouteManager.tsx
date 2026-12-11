@@ -19,6 +19,9 @@ import {
   sortLegendsAlphabetically,
 } from '../utils/legendUtils';
 import { compareRoutesLikeMainScreen } from '../utils/routeSort';
+import BatchObservationsModal from './BatchObservationsModal';
+import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { QuickStatusFilter, isRouteActive, matchesQuickStatus } from '../utils/statusFilter';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -31,6 +34,7 @@ interface RouteManagerProps {
   systemSettings?: SystemSettings;
   onAddRoute: (route: BusRoute) => void;
   onUpdateRoute: (route: BusRoute) => void;
+  onBatchUpdateRoutes?: (routes: BusRoute[]) => Promise<boolean>;
   onDeleteRoute: (id: string) => void;
   addToast: (message: string, type?: 'success' | 'error' | 'warning') => void;
 }
@@ -84,6 +88,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   systemSettings,
   onAddRoute, 
   onUpdateRoute, 
+  onBatchUpdateRoutes,
   onDeleteRoute, 
   addToast 
 }) => {
@@ -95,6 +100,10 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedAutuanteFilter, setSelectedAutuanteFilter] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
+  const [isBatchObsOpen, setIsBatchObsOpen] = useState(false);
+  const [batchObsInitialText, setBatchObsInitialText] = useState('');
+  const [batchObsInitialIds, setBatchObsInitialIds] = useState<string[]>([]);
   const [panelLedColor, setPanelLedColor] = useState<string>(() => {
     try {
       return localStorage.getItem('vialivre_letreiro_custom_color') || '#ffaa00';
@@ -958,6 +967,67 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     }
   };
 
+  const getResolvedRouteObservation = useCallback((route: BusRoute): string => {
+    const direct = typeof route.schedule_observations === 'string' ? route.schedule_observations.trim() : '';
+    if (direct) return direct;
+    try {
+      const saved = localStorage.getItem(`consimp_route_observations_${route.id}`);
+      if (saved && saved.trim()) return saved.trim();
+    } catch {}
+    return '';
+  }, []);
+
+  const handleApplyBatchObservations = async (
+    routeIds: string[],
+    observationText: string,
+    mode: 'replace' | 'append'
+  ) => {
+    const idSet = new Set(routeIds);
+    const trimmedNew = observationText.trim();
+    const updatedList: BusRoute[] = [];
+
+    routes.forEach(r => {
+      if (!idSet.has(r.id)) return;
+      const currentObs = getResolvedRouteObservation(r);
+      let nextObs = trimmedNew;
+      if (mode === 'append') {
+        if (currentObs && trimmedNew) {
+          nextObs = currentObs.includes(trimmedNew) ? currentObs : `${currentObs}\n${trimmedNew}`;
+        } else {
+          nextObs = currentObs || trimmedNew;
+        }
+      }
+      try {
+        localStorage.setItem(`consimp_route_observations_${r.id}`, nextObs);
+      } catch {}
+      if (formData.id === r.id) {
+        setFormData(prev => ({ ...prev, schedule_observations: nextObs }));
+      }
+      updatedList.push({
+        ...r,
+        schedule_observations: nextObs,
+      });
+    });
+
+    if (updatedList.length === 0) return;
+
+    if (onBatchUpdateRoutes) {
+      const ok = await onBatchUpdateRoutes(updatedList);
+      if (ok) {
+        addToast(
+          trimmedNew
+            ? `Observação aplicada em ${updatedList.length} rota(s) com sucesso!`
+            : `Observações removidas em ${updatedList.length} rota(s).`,
+          'success'
+        );
+      }
+    } else {
+      for (const updated of updatedList) {
+        onUpdateRoute(updated);
+      }
+    }
+  };
+
   const resolveRouteAutuanteName = useCallback(
     (route: BusRoute): string => {
       const linkedCompany =
@@ -1017,9 +1087,22 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [companies, routes, resolveRouteAutuanteName]);
 
+  const routeStatusCounts = useMemo(() => {
+    const active = routes.filter(isRouteActive).length;
+    return {
+      all: routes.length,
+      active,
+      inactive: routes.length - active,
+    };
+  }, [routes]);
+
   const filteredRoutes = useMemo(() => {
     const search = searchTerm.toLowerCase().trim();
     return routes.filter(r => {
+      if (!matchesQuickStatus(isRouteActive(r), statusFilter)) {
+        return false;
+      }
+
       const resolvedAutuanteName = resolveRouteAutuanteName(r);
 
       // 1. Filtro por Empresa Atuante Selecionada
@@ -1049,11 +1132,12 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         }
       }
 
-      // 3. Busca por termo (linha, destino, origem, empresa atuante ou legenda)
+      // 3. Busca por termo (linha, destino, origem, empresa atuante, observação ou legenda)
       if (search) {
         const matchesPrefix = (r.prefixo_linha || '').toLowerCase().includes(search);
         const matchesDest = (r.destination || '').toLowerCase().includes(search);
         const matchesOrigin = (r.origin || '').toLowerCase().includes(search);
+        const matchesObs = getResolvedRouteObservation(r).toLowerCase().includes(search);
         const matchesAutuante =
           resolvedAutuanteName.toLowerCase().includes(search) ||
           (r.empresa_autuante || '').toLowerCase().includes(search);
@@ -1068,7 +1152,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           legendMatchesQuery(leg, search)
         );
 
-        if (!matchesPrefix && !matchesDest && !matchesOrigin && !matchesAutuante && !matchesComp && !matchesRouteLegend) {
+        if (!matchesPrefix && !matchesDest && !matchesOrigin && !matchesAutuante && !matchesComp && !matchesRouteLegend && !matchesObs) {
           return false;
         }
       }
@@ -1079,12 +1163,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     routes,
     searchTerm,
     selectedAutuanteFilter,
+    statusFilter,
     companies,
     isLegendAuditActive,
     legendSearchQuery,
     selectedLegendSymbolFilter,
     getRouteLegendEntriesForAudit,
     resolveRouteAutuanteName,
+    getResolvedRouteObservation,
   ]);
 
   const allServiceClasses = useMemo(() => {
@@ -1959,10 +2045,32 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               </div>
             </div>
 
+            <div className="mt-3">
+              <QuickStatusFilterBar
+                value={statusFilter}
+                onChange={setStatusFilter}
+                counts={routeStatusCounts}
+                compact
+              />
+            </div>
+
             {/* Badges de Filtros Ativos */}
-            {(selectedAutuanteFilter || searchTerm || isLegendAuditActive) && (
+            {(selectedAutuanteFilter || searchTerm || isLegendAuditActive || statusFilter !== 'ALL') && (
               <div className="flex flex-wrap items-center gap-2 mt-3 pt-2">
                 <span className="text-[10px] font-black uppercase text-slate-400">Filtrando:</span>
+                {statusFilter !== 'ALL' && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 rounded-full font-black text-[10px] uppercase">
+                    Status: {statusFilter === 'ACTIVE' ? 'Ativos' : 'Inativos'}
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter('ALL')}
+                      className="hover:text-red-500 ml-1"
+                      title="Remover filtro de status"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
                 {selectedAutuanteFilter && (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30 rounded-full font-black text-[10px] uppercase">
                     <Building2 size={12} />
@@ -2007,7 +2115,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); clearLegendAudit(); }}
+                  onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); setStatusFilter('ALL'); clearLegendAudit(); }}
                   className="text-[10px] text-slate-400 hover:text-red-500 underline ml-2 cursor-pointer font-bold uppercase"
                 >
                   Limpar filtros
@@ -2018,26 +2126,41 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               </div>
             )}
         </div>
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <button 
-            onClick={() => setIsBatchExportOpen(true)} 
-            className="flex-1 sm:flex-none justify-center bg-slate-900 text-yellow-400 hover:bg-black px-5 sm:px-6 py-3.5 sm:py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-800 active:scale-95 transition-all flex items-center gap-2 shrink-0"
-            title="Exportar várias rotas em arquivo compactado (ZIP)"
-          >
-            <FolderArchive size={18}/> Exportação em Lote (ZIP)
-          </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-start gap-3 w-full md:w-auto shrink-0">
           <button 
             onClick={() => handleOpenModal()} 
-            className="flex-1 sm:flex-none justify-center bg-yellow-400 text-slate-900 px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-900 active:scale-95 transition-all flex items-center gap-2 shrink-0"
+            className="w-full sm:w-auto justify-center bg-yellow-400 text-slate-900 px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-900 active:scale-95 transition-all flex items-center gap-2 shrink-0"
           >
             <Plus size={18}/> Novo Itinerário
           </button>
+          <div className="flex flex-col gap-2.5 w-full sm:w-auto">
+            <button 
+              onClick={() => setIsBatchExportOpen(true)} 
+              className="w-full justify-center bg-slate-900 text-yellow-400 hover:bg-black px-5 sm:px-6 py-3.5 sm:py-4 rounded-2xl font-black uppercase text-[10px] shadow-xl border-2 border-slate-800 active:scale-95 transition-all flex items-center gap-2 shrink-0"
+              title="Exportar várias rotas em arquivo compactado (ZIP)"
+            >
+              <FolderArchive size={18}/> Exportação em Lote (ZIP)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBatchObsInitialText('');
+                setBatchObsInitialIds([]);
+                setIsBatchObsOpen(true);
+              }}
+              className="w-full justify-center bg-blue-50 dark:bg-blue-950/50 text-[#08456c] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 px-5 sm:px-6 py-3.5 sm:py-4 rounded-2xl font-black uppercase text-[10px] shadow-sm border-2 border-blue-200 dark:border-blue-800 active:scale-95 transition-all flex items-center gap-2 shrink-0 cursor-pointer"
+              title="Adicionar ou atualizar observações em várias rotas ao mesmo tempo"
+            >
+              <FileText size={18} /> Observações em Lote
+            </button>
+          </div>
         </div>
       </div>
 
       {focusedRouteId ? (() => {
         const route = routes.find(r => r.id === focusedRouteId);
         if (!route) return null;
+        const focusedObs = getResolvedRouteObservation(route);
         return (
           <motion.div 
             initial={{ opacity: 0, scale: 0.98 }}
@@ -2048,7 +2171,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               <div className="flex items-center gap-4">
                 <div className="h-16 px-6 bg-slate-900 text-yellow-400 rounded-2xl flex items-center justify-center font-black text-2xl border-2 border-slate-800 shadow-lg">{route.prefixo_linha}</div>
                 <div>
-                  <span className="text-[10px] font-black bg-yellow-400 text-slate-900 px-3 py-1 rounded-full uppercase">Modo de Foco Ativo</span>
+                  <div className="flex items-center flex-wrap gap-2">
+                    <span className="text-[10px] font-black bg-yellow-400 text-slate-900 px-3 py-1 rounded-full uppercase">Modo de Foco Ativo</span>
+                    {Boolean(focusedObs) && (
+                      <span
+                        title={focusedObs}
+                        className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-[#08456c] dark:text-blue-300 border border-blue-200 dark:border-blue-800"
+                      >
+                        Obs
+                      </span>
+                    )}
+                  </div>
                   <h3 className="text-2xl font-black text-slate-900 dark:text-zinc-100 uppercase italic mt-2">{route.origin} x {route.destination}</h3>
                   <p className="text-xs font-bold text-slate-400 uppercase mt-1">Tipo: {route.route_type} • Status: {route.status}</p>
                 </div>
@@ -2179,10 +2312,10 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                 ? `Não há itinerários cadastrados para a empresa atuante selecionada.` 
                 : `Nenhum itinerário corresponde aos termos pesquisados.`}
           </p>
-          {(selectedAutuanteFilter || searchTerm || isLegendAuditActive) && (
+          {(selectedAutuanteFilter || searchTerm || isLegendAuditActive || statusFilter !== 'ALL') && (
             <button
               type="button"
-              onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); clearLegendAudit(); }}
+              onClick={() => { setSelectedAutuanteFilter(''); setSearchTerm(''); setStatusFilter('ALL'); clearLegendAudit(); }}
               className="px-6 py-3 bg-yellow-400 text-slate-900 rounded-2xl font-black text-xs uppercase shadow-md hover:bg-yellow-300 transition-all cursor-pointer"
             >
               Limpar Filtros e Ver Todos ({routes.length})
@@ -2198,17 +2331,32 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                 )
               : [];
             const autuanteDisplayName = resolveRouteAutuanteName(route);
+            const routeObs = getResolvedRouteObservation(route);
+            const routeActive = isRouteActive(route);
             return (
             <div key={route.id} className="bg-white dark:bg-zinc-900 p-6 rounded-[2.5rem] border-2 border-yellow-400 shadow-sm hover:shadow-xl transition-all h-full flex flex-col">
               <div className="flex items-center gap-3 mb-6">
                   <div className="h-12 min-w-fit px-4 bg-slate-900 text-yellow-400 rounded-2xl flex items-center justify-center font-black text-xl border-2 border-slate-800 shrink-0">{route.prefixo_linha}</div>
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-black dark:text-white uppercase italic leading-tight break-words">{route.origin} x {route.destination}</h3>
-                    <p className="text-[8px] font-black text-slate-400 uppercase flex items-center flex-wrap gap-1 mt-0.5">
+                    <div className="text-[8px] font-black text-slate-400 uppercase flex items-center flex-wrap gap-1 mt-0.5">
                       <span>{route.route_type}</span>
+                      {!routeActive && (
+                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                          {route.status || 'Inativa'}
+                        </span>
+                      )}
                       {route.simultaneous_departures && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 font-black border border-amber-500/60">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-300 text-[#020617] font-black border border-amber-500/60">
                           • Paradas Simultâneas
+                        </span>
+                      )}
+                      {Boolean(routeObs) && (
+                        <span
+                          title={routeObs}
+                          className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-[#08456c] dark:text-blue-300 border border-blue-200 dark:border-blue-800"
+                        >
+                          Obs
                         </span>
                       )}
                       {autuanteDisplayName && (
@@ -2221,7 +2369,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                           • Autuante: {autuanteDisplayName}
                         </button>
                       )}
-                    </p>
+                    </div>
                     {route.origin_station_platform && route.destination_station_platform && (
                       <p className="text-[9px] font-bold text-yellow-600 dark:text-yellow-400 mt-1 uppercase">
                         Plat: {route.origin_station_platform} ➔ {route.destination_station_platform}
@@ -2443,8 +2591,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             </div>
                         </div>
 
-                        {/* segunda linha: Cód. Linha, Tipo de Estrada/Serviço e Tempo de Viagem */}
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        {/* segunda linha: Cód. Linha, Tipo de Estrada/Serviço, Tempo de Viagem e Status */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Cód. Linha *</label>
                                 <input className={fieldClass('prefixo_linha')} value={formData.prefixo_linha || ''} onChange={e => setFormData({...formData, prefixo_linha: e.target.value})} placeholder="501" />
@@ -2476,6 +2624,19 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     onChange={e => setFormData({...formData, estimated_travel_time_text: e.target.value})} 
                                     placeholder="Ex: 1h 30m ou 45 min" 
                                 />
+                            </div>
+                            <div>
+                                <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Status da Linha *</label>
+                                <select
+                                    className={fieldClass('status')}
+                                    value={formData.status || RouteStatus.ACTIVE}
+                                    onChange={e => setFormData({ ...formData, status: e.target.value as RouteStatus })}
+                                >
+                                    <option value={RouteStatus.ACTIVE}>Ativa</option>
+                                    <option value={RouteStatus.INACTIVE}>Inativa</option>
+                                    <option value={RouteStatus.PLANNING}>Planejamento</option>
+                                    <option value={RouteStatus.MAINTENANCE}>Manutenção</option>
+                                </select>
                             </div>
                         </div>
 
@@ -2627,7 +2788,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 <label
                                   className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl border-2 cursor-pointer select-none transition-all shadow-sm ${
                                     formData.simultaneous_departures
-                                      ? 'bg-amber-400 border-slate-950 text-slate-950 font-black'
+                                      ? 'bg-amber-400 border-slate-950 text-[#020617] font-black'
                                       : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-amber-400 font-bold'
                                   }`}
                                   title="Ative caso as partidas da Origem e do Destino ocorram nos mesmos horários (será replicado automaticamente na exportação da grade horária)"
@@ -3213,15 +3374,29 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         </p>
                                     </div>
                                 </div>
-                                {(formData.schedule_observations || '').trim().length > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setFormData(prev => ({ ...prev, schedule_observations: '' }))}
-                                        className="px-3.5 py-2 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white dark:bg-red-950/40 dark:hover:bg-red-600 dark:text-red-400 dark:hover:text-white border border-red-200 dark:border-red-800/70 rounded-xl text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-                                    >
-                                        <Trash2 size={13} /> Limpar Observações
-                                    </button>
-                                )}
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                  <button
+                                      type="button"
+                                      onClick={() => {
+                                        setBatchObsInitialText(formData.schedule_observations || '');
+                                        setBatchObsInitialIds(editingId ? [editingId] : []);
+                                        setIsBatchObsOpen(true);
+                                      }}
+                                      className="px-3.5 py-2 bg-blue-50 hover:bg-blue-600 text-[#08456c] hover:text-white dark:bg-blue-950/40 dark:hover:bg-blue-600 dark:text-blue-300 dark:hover:text-white border border-blue-200 dark:border-blue-800/70 rounded-xl text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                                      title="Aplicar esta observação também em outras rotas"
+                                  >
+                                      <FileText size={13} /> Aplicar em outras rotas...
+                                  </button>
+                                  {(formData.schedule_observations || '').trim().length > 0 && (
+                                      <button
+                                          type="button"
+                                          onClick={() => setFormData(prev => ({ ...prev, schedule_observations: '' }))}
+                                          className="px-3.5 py-2 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white dark:bg-red-950/40 dark:hover:bg-red-600 dark:text-red-400 dark:hover:text-white border border-red-200 dark:border-red-800/70 rounded-xl text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                                      >
+                                          <Trash2 size={13} /> Limpar Observações
+                                      </button>
+                                  )}
+                                </div>
                             </div>
 
                             <textarea
@@ -3681,9 +3856,23 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           initialSearchTerm={searchTerm || undefined}
           systemSettings={systemSettings}
           trips={trips}
+          onApplyObservationsToRoutes={handleApplyBatchObservations}
           addToast={addToast}
         />
       )}
+
+      {/* Modal de Observações Compartilhadas em Lote */}
+      <BatchObservationsModal
+        isOpen={isBatchObsOpen}
+        onClose={() => setIsBatchObsOpen(false)}
+        routes={routes}
+        companies={companies}
+        initialObservation={batchObsInitialText}
+        initialSelectedRouteIds={batchObsInitialIds}
+        initialAutuanteFilter={selectedAutuanteFilter}
+        onApplyObservations={handleApplyBatchObservations}
+        addToast={addToast}
+      />
 
       {/* Seletor Visual de Legendas para Cadastro de Horários */}
       {legendModalOpen && activeLegendTimeContext && (

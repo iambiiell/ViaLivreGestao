@@ -1,24 +1,27 @@
 
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { Trip, BusRoute, Company, User, PassengerDetails, TicketSale, IssueReport, DriverLog } from '../types';
+import { Trip, BusRoute, Company, User, PassengerDetails, TicketSale, IssueReport, DriverLog, Vehicle, SystemSettings } from '../types';
 import { FileText, Search, Building2, UserCircle, Download, Printer, TrendingUp, DollarSign, X, Clock, MapPin, Bus, ShieldAlert, CheckCircle2, AlertTriangle, ArrowRight, Wallet, History, Users, Loader2, Calendar, ClipboardList, Wrench, BarChart as BarChartIcon, LayoutGrid, PieChart as PieChartIcon, BarChart3, Layers, Award, Route as RouteIcon, Briefcase } from 'lucide-react';
 import { db } from '../services/database';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from 'recharts';
 import SchedulePoster from './SchedulePoster';
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
 import { formatDate, formatDateTime } from '../utils/dateFormatter';
 import { toNum, formatFixed } from '../utils/number';
-
-declare const html2pdf: any;
+import { exportElementWithCorporateHeaderToPDF } from '../utils/corporatePdfExport';
+import { CorporatePdfExportModal } from './CorporatePdfExportModal';
+import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { QuickStatusFilter, getQuickStatusLabel, isTripActiveForStatusFilter, matchesQuickStatus } from '../utils/statusFilter';
 
 interface ReportManagerProps {
   trips: Trip[];
   routes: BusRoute[];
   companies: Company[];
   users: User[];
+  vehicles?: Vehicle[];
+  systemSettings?: Partial<SystemSettings> | null;
   currentUser: User | null;
   onDeleteTrip: (id: string) => void;
+  addToast?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 const COLORS = ['#FACC15', '#10B981', '#3B82F6', '#8B5CF6', '#EC4899', '#F43F5E', '#14B8A6'];
@@ -27,10 +30,22 @@ const CHART_PALETTE = ['#EAB308', '#10B981', '#3B82F6', '#8B5CF6', '#EC4899', '#
 const formatDateBr = (dateStr: string) => formatDate(dateStr);
 const formatDateTimeBr = (dateStr: string) => formatDateTime(dateStr);
 
-const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], companies = [], users = [], currentUser, onDeleteTrip }) => {
+const ReportManager: React.FC<ReportManagerProps> = ({
+  trips = [],
+  routes = [],
+  companies = [],
+  users = [],
+  vehicles = [],
+  systemSettings,
+  currentUser,
+  onDeleteTrip,
+  addToast,
+}) => {
   const [activeTab, setActiveTab] = useState<'revenue' | 'daily-logs' | 'maintenance' | 'schedules'>('revenue');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDate, setFilterDate] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
+  const [isCorporatePdfModalOpen, setIsCorporatePdfModalOpen] = useState(false);
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string>('');
   const [tripSales, setTripSales] = useState<TicketSale[]>([]);
@@ -71,66 +86,45 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
   const handleExportTabToPDF = async () => {
     const activeRef = getActiveRef();
     if (!activeRef || !activeRef.current) {
-        alert("Nenhum conteúdo para exportar nessa aba.");
-        return;
+      addToast?.('Nenhum conteúdo para exportar nessa aba.', 'warning');
+      return;
     }
-    
+
     setIsExportingPDF(true);
     try {
-        const element = activeRef.current;
-        const isDark = document.documentElement.classList.contains('dark');
-        
-        const canvas = await html2canvas(element, {
-            scale: 2, // High resolution crisp output
-            useCORS: true,
-            logging: false,
-            backgroundColor: isDark ? '#18181b' : '#ffffff' // zinc-900 or white
-        });
-        
-        const imgData = canvas.toDataURL('image/png');
-        
-        // Define orientations: landscape for schedules (usually wide), portrait for tables (tall lists)
-        const landscape = canvas.width > canvas.height;
-        const pdf = new jsPDF({
-            orientation: landscape ? 'landscape' : 'portrait',
-            unit: 'mm',
-            format: 'a4'
-        });
-        
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = pdf.internal.pageSize.getHeight();
-        
-        const margin = 10; // 10mm margins
-        const contentWidth = pdfWidth - (margin * 2);
-        const contentHeight = (canvas.height * contentWidth) / canvas.width;
-        
-        let heightLeft = contentHeight;
-        let position = margin;
-        
-        pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight);
-        heightLeft -= (pdfHeight - margin * 2);
-        
-        while (heightLeft > 0) {
-            position = heightLeft - contentHeight + margin;
-            pdf.addPage();
-            pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight);
-            heightLeft -= (pdfHeight - margin * 2);
-        }
-        
-        const tabLabels: Record<string, string> = {
-            'revenue': 'Receita_e_Faturamento',
-            'daily-logs': 'Diario_de_Bordo',
-            'maintenance': 'Ocorrencias_e_Manutencao',
-            'schedules': 'Quadro_de_Horarios'
-        };
-        const activeLabel = tabLabels[activeTab] || activeTab;
-        
-        pdf.save(`relatorio_${activeLabel}_${new Date().toISOString().split('T')[0]}.pdf`);
+      const tabTitles: Record<string, string> = {
+        revenue: 'Relatório de Receita e Faturamento',
+        'daily-logs': 'Diário de Bordo Operacional',
+        maintenance: 'Ocorrências e Manutenção',
+        schedules: 'Quadro Oficial de Horários',
+      };
+      const tabLabels: Record<string, string> = {
+        revenue: 'Receita_e_Faturamento',
+        'daily-logs': 'Diario_de_Bordo',
+        maintenance: 'Ocorrencias_e_Manutencao',
+        schedules: 'Quadro_de_Horarios',
+      };
+      const activeLabel = tabLabels[activeTab] || activeTab;
+      const filterParts = [
+        `Status: ${getQuickStatusLabel(statusFilter)}`,
+        filterDate ? `Data: ${formatDateBr(filterDate)}` : null,
+        searchTerm.trim() ? `Busca: "${searchTerm.trim()}"` : null,
+      ].filter(Boolean);
+
+      await exportElementWithCorporateHeaderToPDF(activeRef.current, {
+        fileName: `relatorio_${activeLabel}_${new Date().toISOString().split('T')[0]}.pdf`,
+        title: tabTitles[activeTab] || 'Relatório Operacional',
+        filterSummary: filterParts.join(' • '),
+        companies,
+        systemSettings,
+        currentUser,
+      });
+      addToast?.('Relatório PDF com cabeçalho corporativo exportado!', 'success');
     } catch (e) {
-        console.error("Erro ao exportar PDF:", e);
-        alert("Houve um erro técnico ao gerar o arquivo PDF.");
+      console.error('Erro ao exportar PDF:', e);
+      addToast?.('Houve um erro técnico ao gerar o arquivo PDF.', 'error');
     } finally {
-        setIsExportingPDF(false);
+      setIsExportingPDF(false);
     }
   };
 
@@ -226,9 +220,20 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
     return { total };
   };
 
+  const tripStatusCounts = useMemo(() => {
+    const active = trips.filter(t => (!isFiscal || t.fiscal_id === currentUser?.id) && isTripActiveForStatusFilter(t)).length;
+    const total = trips.filter(t => !isFiscal || t.fiscal_id === currentUser?.id).length;
+    return {
+      all: total,
+      active,
+      inactive: total - active,
+    };
+  }, [trips, isFiscal, currentUser]);
+
   const filteredData = useMemo(() => {
       return trips.filter(t => {
           if (isFiscal && t.fiscal_id !== currentUser?.id) return false;
+          if (!matchesQuickStatus(isTripActiveForStatusFilter(t), statusFilter)) return false;
           const route = routes.find(r => r.id === t.route_id);
           const matchesDate = !filterDate || t.trip_date === filterDate;
           const matchesSearch = !searchTerm || 
@@ -238,7 +243,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
           
           return matchesDate && matchesSearch;
       }).sort((a,b) => a.trip_date.localeCompare(b.trip_date)); 
-  }, [trips, routes, isFiscal, currentUser, searchTerm, filterDate]);
+  }, [trips, routes, isFiscal, currentUser, searchTerm, filterDate, statusFilter]);
 
   const filteredLogs = useMemo(() => {
       return dailyLogs.filter(log => {
@@ -382,26 +387,20 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
   const handleDownloadDossier = async () => {
     if (!selectedTrip || !dossierRef.current) return;
     setIsDownloading(true);
-    
-    const element = dossierRef.current;
-    const fileName = `auditoria_viagem_${selectedTrip.id.slice(-6).toUpperCase()}.pdf`;
-
-    const opt = {
-      margin: 10,
-      filename: fileName,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, logging: false, useCORS: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-    };
-
     try {
-      if (typeof html2pdf !== 'undefined') {
-        await html2pdf().set(opt).from(element).save();
-      } else {
-        alert("Biblioteca PDF não carregada.");
-      }
+      await exportElementWithCorporateHeaderToPDF(dossierRef.current, {
+        fileName: `auditoria_viagem_${selectedTrip.id.slice(-6).toUpperCase()}.pdf`,
+        title: `Dossiê de Viagem #${selectedTrip.id.slice(-6).toUpperCase()}`,
+        filterSummary: `Data: ${formatDateBr(selectedTrip.trip_date)} • VTR #${selectedTrip.bus_number}`,
+        orientation: 'portrait',
+        companies,
+        systemSettings,
+        currentUser,
+      });
+      addToast?.('Dossiê de viagem exportado em PDF!', 'success');
     } catch (e) {
       console.error(e);
+      addToast?.('Erro ao gerar o PDF do dossiê.', 'error');
     } finally {
       setIsDownloading(false);
     }
@@ -410,24 +409,21 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
   const handleDetailedDownload = async () => {
     if (!downloadPeriod.start || !downloadPeriod.end || !detailedReportRef.current) return;
     setIsDownloading(true);
-    
-    const opt = {
-      margin: 5,
-      filename: `relatorio_consolidado_${downloadPeriod.start}_a_${downloadPeriod.end}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, logging: false, useCORS: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
-    };
-
     try {
-      if (typeof html2pdf !== 'undefined') {
-        await html2pdf().set(opt).from(detailedReportRef.current).save();
-        setIsDownloadModalOpen(false);
-      } else {
-        alert("Biblioteca PDF não carregada.");
-      }
+      await exportElementWithCorporateHeaderToPDF(detailedReportRef.current, {
+        fileName: `relatorio_consolidado_${downloadPeriod.start}_a_${downloadPeriod.end}.pdf`,
+        title: 'Relatório de Desempenho Operacional',
+        filterSummary: `Período: ${formatDateBr(downloadPeriod.start)} a ${formatDateBr(downloadPeriod.end)}`,
+        orientation: 'landscape',
+        companies,
+        systemSettings,
+        currentUser,
+      });
+      setIsDownloadModalOpen(false);
+      addToast?.('Relatório consolidado exportado em PDF!', 'success');
     } catch (e) {
       console.error(e);
+      addToast?.('Erro ao gerar o PDF consolidado.', 'error');
     } finally {
       setIsDownloading(false);
     }
@@ -528,18 +524,28 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
         <div className="flex-1 w-full min-w-0">
             <div className="flex flex-wrap justify-between items-center w-full gap-3">
                 <h2 className="text-2xl sm:text-3xl font-black text-slate-800 dark:text-zinc-100 uppercase italic leading-none">{isFiscal ? 'Meus Resultados' : 'Relatórios e Auditoria'}</h2>
-                {!isFiscal && (
-                    <button 
-                        onClick={() => setIsDownloadModalOpen(true)}
-                        className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center gap-2 shadow-xl hover:bg-black active:scale-95 transition-all"
-                    >
-                        <Download size={16} className="shrink-0"/> Baixar Relatório Consolidado
-                    </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsCorporatePdfModalOpen(true)}
+                    className="px-4 sm:px-5 py-3 sm:py-4 bg-slate-900 dark:bg-yellow-400 text-yellow-400 dark:text-slate-950 border-2 border-yellow-400 dark:border-slate-900 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center gap-2 shadow-xl hover:opacity-95 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileText size={16} className="shrink-0" /> PDF Corporativo Detalhado
+                  </button>
+                  {!isFiscal && (
+                      <button 
+                          onClick={() => setIsDownloadModalOpen(true)}
+                          className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-800 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center gap-2 shadow-xl hover:bg-black active:scale-95 transition-all whitespace-nowrap shrink-0"
+                      >
+                          <Download size={16} className="shrink-0"/> Baixar Relatório Consolidado
+                      </button>
+                  )}
+                </div>
             </div>
 
             
-            <div className="flex flex-wrap gap-2 mt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mt-4">
+              <div className="flex flex-wrap gap-2">
                 <button onClick={() => setActiveTab('revenue')} className={`px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl text-[10px] font-black uppercase transition-all flex items-center gap-2 ${activeTab === 'revenue' ? 'bg-yellow-400 text-slate-900 shadow-md' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400'}`}>
                     <DollarSign size={14}/> Receita
                 </button>
@@ -552,6 +558,13 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
                 <button onClick={() => setActiveTab('schedules')} className={`px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl text-[10px] font-black uppercase transition-all flex items-center gap-2 ${activeTab === 'schedules' ? 'bg-yellow-400 text-slate-900 shadow-md' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400'}`}>
                     <LayoutGrid size={14}/> Quadro de Horários
                 </button>
+              </div>
+              <QuickStatusFilterBar
+                value={statusFilter}
+                onChange={setStatusFilter}
+                counts={tripStatusCounts}
+                compact
+              />
             </div>
 
             <div className="mt-6 flex flex-wrap flex-col sm:flex-row gap-3">
@@ -1364,6 +1377,20 @@ const ReportManager: React.FC<ReportManagerProps> = ({ trips = [], routes = [], 
             </div>
         </div>
       )}
+
+      <CorporatePdfExportModal
+        isOpen={isCorporatePdfModalOpen}
+        onClose={() => setIsCorporatePdfModalOpen(false)}
+        trips={trips}
+        routes={routes}
+        vehicles={vehicles}
+        users={users}
+        companies={companies}
+        systemSettings={systemSettings}
+        currentUser={currentUser}
+        initialStatusFilter={statusFilter}
+        addToast={addToast}
+      />
     </div>
   );
 };

@@ -8,6 +8,8 @@ import { VIEW_LABELS } from '../constants';
 import { generateUUID, db } from '../services/database';
 import { formatFixed } from '../utils/number';
 import { collectMissingFields, isBlank, isValidEmail } from '../utils/validation';
+import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { QuickStatusFilter, isUserActive, matchesQuickStatus } from '../utils/statusFilter';
 
 interface DriverManagerProps {
   drivers: User[];
@@ -157,6 +159,7 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoadingCep, setIsLoadingCep] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -243,7 +246,9 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
     blood_type: '', photo_url: '', birth_date: '', admission_date: '',
     cep: '', address_street: '', address_number: '', address_neighborhood: '', address_city: '', address_state: '',
     license_type: '', license_validity: '',
-    permissions: []
+    permissions: [],
+    active: true,
+    status: 'ACTIVE'
   };
 
   const [formData, setFormData] = useState<Partial<User>>(initialForm);
@@ -276,16 +281,24 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
 
   const cleanCPF = (val: string) => val.replace(/\D/g, '');
 
+  const driverStatusCounts = useMemo(() => {
+    const list = drivers || [];
+    const active = list.filter(isUserActive).length;
+    return { all: list.length, active, inactive: list.length - active };
+  }, [drivers]);
+
   const filteredDrivers = useMemo(() => {
     return (drivers || [])
       .filter(d => 
-        (d.full_name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-        (d.registration_id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        cleanCPF(d.cpf || '').includes(cleanCPF(searchTerm)) ||
-        (d.license_type || '').toLowerCase().includes(searchTerm.toLowerCase())
+        matchesQuickStatus(isUserActive(d), statusFilter) && (
+          (d.full_name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
+          (d.registration_id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+          cleanCPF(d.cpf || '').includes(cleanCPF(searchTerm)) ||
+          (d.license_type || '').toLowerCase().includes(searchTerm.toLowerCase())
+        )
       )
       .sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
-  }, [drivers, searchTerm]);
+  }, [drivers, searchTerm, statusFilter]);
 
   const handleFile = (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -452,15 +465,18 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white dark:bg-zinc-900 p-6 sm:p-8 rounded-[2.5rem] shadow-sm border border-slate-100 dark:border-zinc-800 gap-4 transition-colors">
         <div className="flex-1 w-full">
             <h2 className="text-2xl sm:text-3xl font-black text-slate-800 dark:text-zinc-100 uppercase italic leading-none">Colaboradores</h2>
-            <div className="mt-6 relative max-w-md">
-                <Search className="absolute left-4 top-4 text-slate-400" size={18} />
-                <input 
-                    type="text" 
-                    placeholder="Pesquisar por nome, CPF ou habilitação..." 
-                    className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black outline-none shadow-inner dark:text-zinc-300 transition-all"
-                    value={searchTerm}
-                    onChange={e => setSearchTerm(e.target.value)}
-                />
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[220px] max-w-md">
+                    <Search className="absolute left-4 top-4 text-slate-400" size={18} />
+                    <input 
+                        type="text" 
+                        placeholder="Pesquisar por nome, CPF ou habilitação..." 
+                        className="w-full pl-12 pr-4 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[10px] font-black outline-none shadow-inner dark:text-zinc-300 transition-all"
+                        value={searchTerm}
+                        onChange={e => setSearchTerm(e.target.value)}
+                    />
+                </div>
+                <QuickStatusFilterBar value={statusFilter} onChange={setStatusFilter} counts={driverStatusCounts} compact />
             </div>
         </div>
         <button onClick={handleOpenNew} className="bg-yellow-400 text-slate-900 px-8 py-4 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl hover:bg-yellow-500 active:scale-95 transition-all border-2 border-slate-900"><Plus size={18} /> Novo Cadastro</button>
@@ -486,7 +502,12 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                       )}
                   </div>
                   <div className="flex-1 overflow-hidden">
-                      <h3 className="font-black text-slate-800 dark:text-zinc-100 uppercase text-xs truncate leading-tight transition-colors">{driver.full_name}</h3>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-black text-slate-800 dark:text-zinc-100 uppercase text-xs truncate leading-tight transition-colors">{driver.full_name}</h3>
+                        {!isUserActive(driver) && (
+                          <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">Inativo</span>
+                        )}
+                      </div>
                       <p className="text-[10px] text-blue-600 font-black uppercase tracking-widest mt-1">{driver.job_title}</p>
                       <div className="flex flex-wrap gap-2 mt-2">
                           <div className="flex items-center gap-2 bg-slate-50 dark:bg-zinc-800 px-3 py-1 rounded-lg">
@@ -770,6 +791,26 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                             <Phone className="absolute left-4 top-4 text-slate-400" size={18} />
                             <input className={`${inputClass('phone')} pl-12`} value={formData.phone || ''} onChange={e => setFormData({...formData, phone: phoneMask(e.target.value)})} placeholder="(00) 0 0000-0000" />
                           </div>
+                      </div>
+
+                      <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-zinc-900 px-5 py-4 rounded-2xl border border-slate-100 dark:border-zinc-800">
+                        <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400">Status do Cadastro</span>
+                        <div className="inline-flex rounded-xl bg-white dark:bg-zinc-950 p-1 border border-slate-200 dark:border-zinc-800">
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, active: true, status: 'ACTIVE' })}
+                            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${isUserActive(formData as User) ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                          >
+                            Ativo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, active: false, status: 'INACTIVE' })}
+                            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all ${!isUserActive(formData as User) ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500 dark:text-zinc-400'}`}
+                          >
+                            Inativo
+                          </button>
+                        </div>
                       </div>
 
                       {formData.permissions && formData.permissions.length > 0 && (
