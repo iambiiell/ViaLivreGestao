@@ -1,26 +1,30 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Database, 
-  Cloud, 
-  Download, 
-  Calendar, 
-  Clock, 
-  CheckCircle2, 
-  AlertCircle, 
-  Save, 
-  RefreshCw, 
-  ShieldCheck, 
-  Loader2, 
-  HardDrive, 
-  FileJson, 
-  Sparkles,
-  ArrowRight,
-  History
+import {
+  Database,
+  Cloud,
+  Download,
+  Calendar,
+  Clock,
+  CheckCircle2,
+  AlertCircle,
+  Save,
+  RefreshCw,
+  ShieldCheck,
+  Loader2,
+  HardDrive,
+  FileJson,
+  History,
+  Mail,
+  Send
 } from 'lucide-react';
-import { db, TableName, ALL_BACKUP_TABLES } from '../services/database';
+import { db } from '../services/database';
 import { User } from '../types';
 import { MockNotificationService } from '../services/MockNotificationService';
 import { EmailService } from '../services/emailService';
+import { safeLocalStorage } from '../utils/storage';
+import { generateFullBackupBundle, downloadBackupNow } from '../utils/backupExport';
+import { triggerSafeFileDownload } from '../utils/backgroundExport';
+import { apiUrl } from '../utils/api';
 
 export type BackupFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY';
 export type BackupDestination = 'DOWNLOAD' | 'CLOUD';
@@ -30,6 +34,7 @@ export interface BackupScheduleConfig {
   destination: BackupDestination;
   preferredHour: string;
   autoEnabled: boolean;
+  backupEmail?: string;
   updatedAt?: string;
   lastBackupTimestamp?: number;
   lastBackupDestination?: BackupDestination;
@@ -67,24 +72,34 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
 }) => {
   const [config, setConfig] = useState<BackupScheduleConfig>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_CONFIG_KEY);
+      const saved = safeLocalStorage.getItem(STORAGE_CONFIG_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        return {
+          frequency: 'WEEKLY',
+          destination: 'CLOUD',
+          preferredHour: '03:00',
+          autoEnabled: true,
+          backupEmail: currentUser?.email || '',
+          ...parsed
+        };
       }
     } catch {}
     return {
       frequency: 'WEEKLY',
       destination: 'CLOUD',
       preferredHour: '03:00',
-      autoEnabled: true
+      autoEnabled: true,
+      backupEmail: currentUser?.email || ''
     };
   });
 
   const [history, setHistory] = useState<BackupHistoryItem[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_HISTORY_KEY);
+      const saved = safeLocalStorage.getItem(STORAGE_HISTORY_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
       }
     } catch {}
     return [];
@@ -92,21 +107,31 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
 
   const [isSaving, setIsSaving] = useState(false);
   const [isRunningBackup, setIsRunningBackup] = useState(false);
+  const [isDownloadingDirect, setIsDownloadingDirect] = useState(false);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
   const [lastBackupTime, setLastBackupTime] = useState<number | null>(() => {
-    const raw = localStorage.getItem(STORAGE_TIMESTAMP_KEY);
+    const raw = safeLocalStorage.getItem(STORAGE_TIMESTAMP_KEY);
     return raw ? parseInt(raw, 10) : null;
   });
 
-  // Carregar configurações existentes de system_settings do Supabase
   useEffect(() => {
     let isMounted = true;
     const loadRemoteConfig = async () => {
       try {
-        const settings = await db.getSystemSettings();
+        const [settings, healthRes] = await Promise.all([
+          db.getSystemSettings().catch(() => []),
+          fetch(apiUrl('/api/health')).then(r => r.ok ? r.json() : null).catch(() => null)
+        ]);
+
+        if (isMounted && healthRes?.smtp) {
+          setSmtpConfigured(Boolean(healthRes.smtp.configured));
+        }
+
         if (settings && settings.length > 0) {
           const s = settings[0];
           let remoteBackupConfig: Partial<BackupScheduleConfig> | null = null;
-          
+
           if ((s as any).backup_schedule_config) {
             remoteBackupConfig = (s as any).backup_schedule_config;
           } else if (s.description && s.description.startsWith('{')) {
@@ -119,7 +144,8 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
           if (remoteBackupConfig && isMounted) {
             setConfig(prev => ({
               ...prev,
-              ...remoteBackupConfig
+              ...remoteBackupConfig,
+              backupEmail: remoteBackupConfig?.backupEmail || prev.backupEmail || currentUser?.email || ''
             }));
           }
         }
@@ -130,9 +156,8 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
 
     loadRemoteConfig();
     return () => { isMounted = false; };
-  }, []);
+  }, [currentUser?.email]);
 
-  // Calcular a data prevista do próximo backup
   const nextBackupInfo = useMemo(() => {
     const baseTime = lastBackupTime || Date.now();
     let intervalDays = 7;
@@ -156,19 +181,17 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
     };
   }, [lastBackupTime, config.frequency, config.preferredHour]);
 
-  // Salvar configurações
   const handleSaveConfig = async () => {
     setIsSaving(true);
     try {
       const payload: BackupScheduleConfig = {
         ...config,
+        backupEmail: (config.backupEmail || currentUser?.email || '').trim(),
         updatedAt: new Date().toISOString()
       };
 
-      // 1. Salvar no localStorage
-      localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(payload));
+      safeLocalStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(payload));
 
-      // 2. Tentar persistir na tabela system_settings no Supabase
       try {
         const settings = await db.getSystemSettings();
         if (settings && settings.length > 0) {
@@ -192,7 +215,7 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
       }
 
       window.dispatchEvent(new CustomEvent('vialivre-backup-config-updated', { detail: payload }));
-      addToast('Configurações de agendamento de backup salvas com sucesso!', 'success');
+      addToast('Configurações de backup salvas com sucesso!', 'success');
     } catch (err: any) {
       addToast(err?.message || 'Erro ao salvar configurações de backup.', 'error');
     } finally {
@@ -200,108 +223,95 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
     }
   };
 
-  // Disparar backup imediato
-  const handleRunImmediateBackup = async () => {
-    setIsRunningBackup(true);
+  const recordBackupHistory = (bundle: Awaited<ReturnType<typeof generateFullBackupBundle>>, destination: BackupDestination) => {
+    const nowTs = Date.now();
+    safeLocalStorage.setItem(STORAGE_TIMESTAMP_KEY, nowTs.toString());
+    setLastBackupTime(nowTs);
+
+    const historyItem: BackupHistoryItem = {
+      id: bundle.snapshotId,
+      timestamp: nowTs,
+      dateStr: new Date().toLocaleString('pt-BR'),
+      frequency: 'MANUAL',
+      destination,
+      status: 'SUCCESS',
+      fileName: bundle.fileName,
+      tablesCount: bundle.tablesCount,
+      recordsCount: bundle.recordsCount,
+      approxSize: bundle.approxSize
+    };
+
+    const newHistory = [historyItem, ...history.slice(0, 9)];
+    setHistory(newHistory);
+    safeLocalStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(newHistory));
+  };
+
+  const handleRunImmediateBackup = async (forceDownload = false) => {
+    if (forceDownload) setIsDownloadingDirect(true);
+    else setIsRunningBackup(true);
+
+    const targetDest: BackupDestination = forceDownload ? 'DOWNLOAD' : config.destination;
+
     addToast(
-      config.destination === 'CLOUD' 
-        ? 'Iniciando captura e envio do snapshot para a Nuvem Supabase...' 
-        : 'Iniciando exportação e download do backup completo...', 
+      targetDest === 'CLOUD'
+        ? 'Gerando cópia de segurança e registrando snapshot...'
+        : 'Gerando arquivo .JSON de backup completo para download...',
       'info'
     );
 
     try {
-      const tables: TableName[] = ALL_BACKUP_TABLES;
+      const bundle = await generateFullBackupBundle(targetDest);
 
-      const backupData: Record<string, any[]> = {};
-      let totalRecords = 0;
+      if (targetDest === 'DOWNLOAD') {
+        triggerSafeFileDownload(bundle.blob, bundle.fileName);
+      }
 
-      for (const table of tables) {
+      const targetEmail = (config.backupEmail || currentUser?.email || '').trim();
+      let emailStatusNote = '';
+
+      if (targetEmail) {
         try {
-          const tableData = await db.fetchAll(table);
-          backupData[table] = tableData || [];
-          totalRecords += (tableData || []).length;
-        } catch {
-          backupData[table] = [];
+          const mailRes = await EmailService.sendAdminBackupFileEmail(
+            targetEmail,
+            bundle.fileName,
+            bundle.jsonStr,
+            bundle.approxSize,
+            currentUser?.system_id || db.getSystemId() || undefined,
+            bundle.snapshotId
+          );
+          if (mailRes.delivered) {
+            emailStatusNote = ` Enviado também para ${targetEmail}.`;
+          } else if (mailRes.errorMessage) {
+            addToast(`Backup salvo, mas o envio por e-mail falhou: ${mailRes.errorMessage}`, 'warning');
+          } else if (mailRes.reason) {
+            emailStatusNote = ' (E-mail não enviado: SMTP não configurado no servidor.)';
+          }
+        } catch (mailErr) {
+          console.warn('Erro ao disparar e-mail de backup:', mailErr);
         }
       }
 
-      const jsonStr = JSON.stringify(backupData, null, 2);
-      const blob = new Blob([jsonStr], { type: 'application/json' });
-      const sizeKb = (blob.size / 1024).toFixed(1);
-      const approxSize = blob.size > 1024 * 1024 ? `${(blob.size / (1024 * 1024)).toFixed(2)} MB` : `${sizeKb} KB`;
-
-      const todayStr = new Date().toISOString().split('T')[0];
-      const nowTs = Date.now();
-      const backupFileName = `vialivre_backup_${config.destination.toLowerCase()}_${todayStr}_${nowTs.toString().slice(-4)}.json`;
-      
-      const fileUrl = URL.createObjectURL(blob);
-
-      // Destino: Download Direto
-      if (config.destination === 'DOWNLOAD') {
-        const link = document.createElement('a');
-        link.href = fileUrl;
-        link.download = backupFileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      }
-
-      // Envio de Backup por E-mail para o Administrador Raiz
-      const adminEmail = currentUser?.email || 'via.nicolau.sa@gmail.com';
-      try {
-        await EmailService.sendAdminBackupFileEmail(
-          adminEmail,
-          backupFileName,
-          jsonStr,
-          fileUrl,
-          currentUser?.system_id || 'root-system'
-        );
-      } catch (mailErr) {
-        console.warn('Erro ao disparar e-mail de backup:', mailErr);
-      }
-
-      // Destino: Nuvem (Registrar evento / notificação no Supabase)
       if (currentUser) {
         try {
           await MockNotificationService.notifyAdminAboutBackup(
             currentUser.id,
-            adminEmail,
-            backupFileName,
-            fileUrl,
-            currentUser.system_id
+            targetEmail || currentUser.email || 'admin@vialivre.com',
+            bundle.fileName,
+            undefined,
+            currentUser.system_id,
+            bundle.snapshotId
           );
         } catch (e) {
-          console.warn('Erro ao notificar no Supabase:', e);
+          console.warn('Erro ao notificar backup:', e);
         }
       }
 
-      // Salvar timestamp e histórico
-      localStorage.setItem(STORAGE_TIMESTAMP_KEY, nowTs.toString());
-      setLastBackupTime(nowTs);
-
-      const historyItem: BackupHistoryItem = {
-        id: `snap_${nowTs}`,
-        timestamp: nowTs,
-        dateStr: new Date().toLocaleString('pt-BR'),
-        frequency: 'MANUAL',
-        destination: config.destination,
-        status: 'SUCCESS',
-        fileName: backupFileName,
-        tablesCount: tables.length,
-        recordsCount: totalRecords,
-        approxSize,
-        downloadUrl: fileUrl
-      };
-
-      const newHistory = [historyItem, ...history.slice(0, 9)];
-      setHistory(newHistory);
-      localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(newHistory));
+      recordBackupHistory(bundle, targetDest);
 
       addToast(
-        config.destination === 'CLOUD'
-          ? `Backup na Nuvem concluído com sucesso! (${approxSize}, ${totalRecords} registros em ${tables.length} tabelas)`
-          : `Backup baixado com sucesso! Arquivo: ${backupFileName} (${approxSize})`,
+        targetDest === 'DOWNLOAD'
+          ? `Backup baixado (${bundle.fileName}, ${bundle.approxSize}).${emailStatusNote}`
+          : `Snapshot concluído (${bundle.approxSize}, ${bundle.recordsCount} registros em ${bundle.tablesCount} tabelas).${emailStatusNote}`,
         'success'
       );
 
@@ -312,21 +322,57 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
       addToast(err?.message || 'Falha ao processar cópia de segurança.', 'error');
     } finally {
       setIsRunningBackup(false);
+      setIsDownloadingDirect(false);
     }
   };
 
-  const handleDownloadSnapshot = (item: BackupHistoryItem) => {
-    if (item.downloadUrl) {
-      const link = document.createElement('a');
-      link.href = item.downloadUrl;
-      link.download = item.fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      addToast(`Download de ${item.fileName} iniciado!`, 'info');
-    } else {
-      // Se a URL do blob expirou, executa um export rápido
-      handleRunImmediateBackup();
+  const handleSendBackupByEmail = async () => {
+    const targetEmail = (config.backupEmail || currentUser?.email || '').trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      addToast('Informe um e-mail de destino válido antes de enviar.', 'warning');
+      return;
+    }
+
+    setIsSendingEmail(true);
+    addToast(`Gerando e enviando backup para ${targetEmail}...`, 'info');
+    try {
+      const bundle = await generateFullBackupBundle('CLOUD');
+      const mailRes = await EmailService.sendAdminBackupFileEmail(
+        targetEmail,
+        bundle.fileName,
+        bundle.jsonStr,
+        bundle.approxSize,
+        currentUser?.system_id || db.getSystemId() || undefined,
+        bundle.snapshotId
+      );
+
+      recordBackupHistory(bundle, 'CLOUD');
+
+      if (mailRes.delivered) {
+        addToast(`Backup enviado com sucesso para ${targetEmail} (${bundle.approxSize})!`, 'success');
+      } else if (mailRes.errorMessage) {
+        addToast(`Erro SMTP ao enviar backup: ${mailRes.errorMessage}`, 'error');
+      } else {
+        addToast(
+          mailRes.reason || 'Servidor SMTP não configurado no backend. Use "Baixar Backup (.JSON)" para salvar localmente.',
+          'warning'
+        );
+      }
+      window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
+    } catch (err: any) {
+      addToast(err?.message || 'Erro ao enviar backup por e-mail.', 'error');
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
+  const handleDownloadSnapshot = async (item: BackupHistoryItem) => {
+    try {
+      addToast(`Preparando download de ${item.fileName}...`, 'info');
+      const bundle = await downloadBackupNow(item.fileName, item.id, item.destination);
+      addToast(`Download de ${bundle.fileName} (${bundle.approxSize}) iniciado!`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Erro ao baixar arquivo de backup.', 'error');
     }
   };
 
@@ -349,21 +395,38 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
                 </span>
               </div>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-2 border-l-2 border-yellow-400 pl-3">
-                Defina a frequência de exportação e o destino do armazenamento dos dados da empresa
+                Defina a frequência de exportação, download e envio por e-mail dos dados da empresa
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
             <button
-              onClick={handleRunImmediateBackup}
-              disabled={isRunningBackup}
-              className="px-5 py-3 bg-slate-950 dark:bg-zinc-800 hover:bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-md border-2 border-slate-800 transition-all disabled:opacity-50"
-              title="Dispara a criação e exportação do snapshot imediatamente"
+              onClick={() => handleRunImmediateBackup(true)}
+              disabled={isRunningBackup || isDownloadingDirect || isSendingEmail}
+              className="px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-md transition-all disabled:opacity-50"
+              title="Gera e baixa o arquivo .JSON completo imediatamente"
+            >
+              {isDownloadingDirect ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" /> Baixando...
+                </>
+              ) : (
+                <>
+                  <Download size={14} /> Baixar Backup (.JSON)
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={() => handleRunImmediateBackup(false)}
+              disabled={isRunningBackup || isDownloadingDirect || isSendingEmail}
+              className="px-4 py-3 bg-slate-950 dark:bg-zinc-800 hover:bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-md border-2 border-slate-800 transition-all disabled:opacity-50"
+              title="Dispara a criação e exportação do snapshot conforme o destino configurado"
             >
               {isRunningBackup ? (
                 <>
-                  <Loader2 size={14} className="animate-spin text-yellow-400" /> Processando Backup...
+                  <Loader2 size={14} className="animate-spin text-yellow-400" /> Processando...
                 </>
               ) : (
                 <>
@@ -375,7 +438,7 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
             <button
               onClick={handleSaveConfig}
               disabled={isSaving}
-              className="px-6 py-3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-lg border-2 border-slate-900 transition-all active:scale-95 disabled:opacity-50"
+              className="px-5 py-3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-lg border-2 border-slate-900 transition-all active:scale-95 disabled:opacity-50"
             >
               {isSaving ? (
                 <>
@@ -390,9 +453,8 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
           </div>
         </div>
 
-        {/* Status em Tempo Real: Último e Próximo Backup */}
+        {/* Status em Tempo Real */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          {/* Card: Frequência Vigente */}
           <div className="p-5 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-100 dark:border-zinc-800 flex items-center gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-yellow-100 dark:bg-yellow-950/30 text-yellow-600 flex items-center justify-center shrink-0">
               <Calendar size={18} />
@@ -406,11 +468,10 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
             </div>
           </div>
 
-          {/* Card: Destino de Armazenamento */}
           <div className="p-5 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-100 dark:border-zinc-800 flex items-center gap-3.5">
             <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-              config.destination === 'CLOUD' 
-                ? 'bg-blue-100 dark:bg-blue-950/30 text-blue-600' 
+              config.destination === 'CLOUD'
+                ? 'bg-blue-100 dark:bg-blue-950/30 text-blue-600'
                 : 'bg-emerald-100 dark:bg-emerald-950/30 text-emerald-600'
             }`}>
               {config.destination === 'CLOUD' ? <Cloud size={18} /> : <HardDrive size={18} />}
@@ -418,15 +479,14 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
             <div>
               <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Destino de Salvamento</p>
               <h4 className="text-base font-black text-slate-800 dark:text-zinc-100 uppercase">
-                {config.destination === 'CLOUD' ? 'Nuvem (Supabase Cloud)' : 'Download Direto (JSON)'}
+                {config.destination === 'CLOUD' ? 'Nuvem & Notificações' : 'Download Direto (JSON)'}
               </h4>
               <span className="text-[8px] font-bold text-slate-500">
-                {config.destination === 'CLOUD' ? 'Snapshot e Notificação' : 'Arquivo local'}
+                {config.destination === 'CLOUD' ? 'Snapshot e envio por e-mail' : 'Arquivo local imediato'}
               </span>
             </div>
           </div>
 
-          {/* Card: Próximo Backup Previsto */}
           <div className="p-5 rounded-2xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-100 dark:border-zinc-800 flex items-center gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-950/30 text-purple-600 flex items-center justify-center shrink-0">
               <Clock size={18} />
@@ -443,7 +503,7 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
           </div>
         </div>
 
-        {/* Seleção 1: Frequência dos Backups Automáticos */}
+        {/* Seleção 1: Frequência */}
         <div className="space-y-4 mb-8">
           <div>
             <label className="block text-xs font-black uppercase text-slate-800 dark:text-zinc-100 mb-1">
@@ -455,7 +515,6 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Opção: Diário */}
             <div
               onClick={() => setConfig(prev => ({ ...prev, frequency: 'DAILY' }))}
               className={`p-6 rounded-3xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${
@@ -482,7 +541,6 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
               </div>
             </div>
 
-            {/* Opção: Semanal */}
             <div
               onClick={() => setConfig(prev => ({ ...prev, frequency: 'WEEKLY' }))}
               className={`p-6 rounded-3xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${
@@ -509,12 +567,11 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
                   </span>
                 </div>
                 <p className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 leading-normal">
-                  Cópia a cada 7 dias. Perfeito equilíbrio entre integridade histórica, segurança e consumo de rede.
+                  Cópia a cada 7 dias. Equilíbrio ideal entre integridade histórica, segurança e consumo de rede.
                 </p>
               </div>
             </div>
 
-            {/* Opção: Mensal */}
             <div
               onClick={() => setConfig(prev => ({ ...prev, frequency: 'MONTHLY' }))}
               className={`p-6 rounded-3xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${
@@ -547,15 +604,14 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
         <div className="space-y-4 mb-8">
           <div>
             <label className="block text-xs font-black uppercase text-slate-800 dark:text-zinc-100 mb-1">
-              2. Escolha o Destino de Salvamento
+              2. Escolha o Destino Padrão de Salvamento
             </label>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-              Defina para onde o arquivo de cópia de segurança será enviado
+              Defina para onde o arquivo de cópia de segurança será direcionado no agendamento automático
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Opção: Download Direto */}
             <div
               onClick={() => setConfig(prev => ({ ...prev, destination: 'DOWNLOAD' }))}
               className={`p-6 rounded-3xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${
@@ -579,12 +635,11 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
                   Download Direto (JSON)
                 </h4>
                 <p className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 leading-normal">
-                  O sistema compila todas as 31 tabelas operacionais em um arquivo estruturado e aciona o download imediatamente no computador/dispositivo do administrador.
+                  Compila todas as tabelas operacionais em um arquivo .JSON e aciona o download no dispositivo do administrador.
                 </p>
               </div>
             </div>
 
-            {/* Opção: Nuvem Supabase */}
             <div
               onClick={() => setConfig(prev => ({ ...prev, destination: 'CLOUD' }))}
               className={`p-6 rounded-3xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${
@@ -605,43 +660,106 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
               </div>
               <div>
                 <h4 className="text-sm font-black text-slate-800 dark:text-zinc-100 uppercase mb-1">
-                  Nuvem (Supabase Cloud Storage & Database)
+                  Nuvem & Central de Notificações
                 </h4>
                 <p className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 leading-normal">
-                  O snapshot fica resguardado no banco de dados e nuvem Supabase, registrando histórico com link de download disponível na Central de Notificações a qualquer momento.
+                  Registra o snapshot no histórico e na Central de Notificações com download sob demanda e envio por e-mail configurado.
                 </p>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Seleção 3: Horário de Execução */}
-        <div className="bg-slate-50 dark:bg-zinc-950 p-6 rounded-3xl border border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div className="flex items-center gap-3">
-            <Clock size={20} className="text-yellow-500 shrink-0" />
-            <div>
-              <p className="text-xs font-black uppercase text-slate-800 dark:text-zinc-100">
-                Horário Preferencial de Execução
-              </p>
-              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
-                Recomendamos horários de baixa atividade na frota para garantir velocidade máxima
-              </p>
+        {/* Seleção 3: E-mail de Destino para Backups + Horário */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-slate-50 dark:bg-zinc-950 p-6 rounded-3xl border border-slate-100 dark:border-zinc-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Mail size={18} className="text-yellow-500 shrink-0" />
+                <div>
+                  <p className="text-xs font-black uppercase text-slate-800 dark:text-zinc-100">
+                    3. E-mail de Destino para Backups
+                  </p>
+                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+                    Recebe o arquivo .JSON em anexo automaticamente
+                  </p>
+                </div>
+              </div>
+              {smtpConfigured === false && (
+                <span className="px-2.5 py-1 rounded-full text-[9px] font-black uppercase bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  SMTP pendente no servidor
+                </span>
+              )}
+              {smtpConfigured === true && (
+                <span className="px-2.5 py-1 rounded-full text-[9px] font-black uppercase bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  SMTP ativo
+                </span>
+              )}
             </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="email"
+                value={config.backupEmail || ''}
+                onChange={(e) => setConfig(prev => ({ ...prev, backupEmail: e.target.value }))}
+                placeholder="administrador@empresa.com.br"
+                className="flex-1 px-4 py-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-yellow-400"
+              />
+              <button
+                type="button"
+                onClick={handleSendBackupByEmail}
+                disabled={isSendingEmail || isRunningBackup}
+                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-50 shrink-0"
+              >
+                {isSendingEmail ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" /> Enviando...
+                  </>
+                ) : (
+                  <>
+                    <Send size={13} /> Enviar Agora
+                  </>
+                )}
+              </button>
+            </div>
+
+            {smtpConfigured === false && (
+              <div className="flex items-start gap-2 text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/20 p-3 rounded-xl border border-amber-200 dark:border-amber-900/50">
+                <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                <span>
+                  O envio real por e-mail depende das variáveis de ambiente SMTP (SMTP_HOST, SMTP_USER e SMTP_PASS) configuradas no servidor de hospedagem.
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <select
-              value={config.preferredHour}
-              onChange={(e) => setConfig(prev => ({ ...prev, preferredHour: e.target.value }))}
-              className="px-4 py-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-black uppercase outline-none focus:border-yellow-400"
-            >
-              <option value="00:00">00:00 (Meia-noite)</option>
-              <option value="02:00">02:00 (Madrugada)</option>
-              <option value="03:00">03:00 (Recomendado)</option>
-              <option value="05:00">05:00 (Início Turno)</option>
-              <option value="12:00">12:00 (Almoço)</option>
-              <option value="22:00">22:00 (Fim de Turno)</option>
-            </select>
+          <div className="bg-slate-50 dark:bg-zinc-950 p-6 rounded-3xl border border-slate-100 dark:border-zinc-800 flex flex-col justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Clock size={20} className="text-yellow-500 shrink-0" />
+              <div>
+                <p className="text-xs font-black uppercase text-slate-800 dark:text-zinc-100">
+                  4. Horário Preferencial de Execução
+                </p>
+                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+                  Recomendamos horários de baixa atividade na frota para garantir velocidade máxima
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={config.preferredHour}
+                onChange={(e) => setConfig(prev => ({ ...prev, preferredHour: e.target.value }))}
+                className="w-full px-4 py-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-black uppercase outline-none focus:border-yellow-400 dark:text-zinc-100"
+              >
+                <option value="00:00">00:00 (Meia-noite)</option>
+                <option value="02:00">02:00 (Madrugada)</option>
+                <option value="03:00">03:00 (Recomendado)</option>
+                <option value="05:00">05:00 (Início Turno)</option>
+                <option value="12:00">12:00 (Almoço)</option>
+                <option value="22:00">22:00 (Fim de Turno)</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
@@ -666,7 +784,7 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
           <button
             onClick={() => {
               try {
-                localStorage.removeItem(STORAGE_HISTORY_KEY);
+                safeLocalStorage.removeItem(STORAGE_HISTORY_KEY);
                 setHistory([]);
                 addToast('Histórico local limpo.', 'info');
               } catch {}
@@ -684,7 +802,7 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
               Nenhum backup recente registrado ainda.
             </p>
             <p className="text-[9px] font-bold mt-1">
-              Clique em "Fazer Backup Agora" acima para gerar o primeiro snapshot de segurança.
+              Clique em "Baixar Backup (.JSON)" ou "Fazer Backup Agora" acima para gerar o primeiro snapshot.
             </p>
           </div>
         ) : (
@@ -727,6 +845,7 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
                     </td>
                     <td className="py-3.5 text-right">
                       <button
+                        type="button"
                         onClick={() => handleDownloadSnapshot(item)}
                         className="px-3 py-1.5 bg-yellow-400 hover:bg-yellow-500 text-slate-900 rounded-lg text-[9px] font-black uppercase tracking-wider inline-flex items-center gap-1 shadow-sm transition-all"
                         title="Baixar este arquivo JSON de backup"

@@ -58,6 +58,8 @@ import { EmailService } from './services/emailService';
 import { resolveThemeColors, applyThemeVariables, applyThemeMode } from './utils/themeHelper';
 import { safeLocalStorage } from './utils/storage';
 import { runCascadeSyncForUpdate } from './utils/cascadeSync';
+import { generateFullBackupBundle } from './utils/backupExport';
+import { triggerSafeFileDownload } from './utils/backgroundExport';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -1599,115 +1601,100 @@ const App: React.FC = () => {
   // Automated Backup Trigger & Export Function respecting configured frequency & destination
   const runBackupExport = async (isManual = false, overrideDestination?: 'DOWNLOAD' | 'CLOUD') => {
     try {
-      let scheduleConfig = { frequency: 'WEEKLY', destination: 'CLOUD' };
+      let scheduleConfig: { frequency?: string; destination?: string; backupEmail?: string } = {
+        frequency: 'WEEKLY',
+        destination: 'CLOUD'
+      };
       try {
         const raw = safeLocalStorage.getItem('vialivre_backup_schedule_config');
         if (raw) scheduleConfig = { ...scheduleConfig, ...JSON.parse(raw) };
       } catch {}
 
-      const destination = overrideDestination || (isManual ? 'DOWNLOAD' : scheduleConfig.destination) || 'CLOUD';
+      const destination =
+        (overrideDestination || (isManual ? 'DOWNLOAD' : scheduleConfig.destination) || 'CLOUD') as 'DOWNLOAD' | 'CLOUD';
       const destLabel = destination === 'CLOUD' ? 'na Nuvem' : 'para Download';
 
       addToast(
-        isManual 
-          ? `Iniciando exportação de segurança (${destLabel})...` 
-          : `Iniciando cópia de segurança automática (${destLabel})...`, 
-        "info"
+        isManual
+          ? `Gerando cópia de segurança (${destLabel})...`
+          : `Iniciando cópia de segurança automática (${destLabel})...`,
+        'info'
       );
-      
-      const tables: TableName[] = ALL_BACKUP_TABLES;
 
-      const backupData: Record<string, any[]> = {};
-      let totalRecords = 0;
+      const bundle = await generateFullBackupBundle(destination);
 
-      for (const table of tables) {
-        try {
-          const tableData = await db.fetchAll(table);
-          backupData[table] = tableData || [];
-          totalRecords += (tableData || []).length;
-        } catch (tableErr) {
-          console.warn(`Erro ao exportar tabela ${table}:`, tableErr);
-          backupData[table] = [];
-        }
-      }
-
-      const jsonStr = JSON.stringify(backupData, null, 2);
-      const blob = new Blob([jsonStr], { type: 'application/json' });
-      const sizeKb = (blob.size / 1024).toFixed(1);
-      const approxSize = blob.size > 1024 * 1024 ? `${(blob.size / (1024 * 1024)).toFixed(2)} MB` : `${sizeKb} KB`;
-
-      const todayStr = new Date().toISOString().split('T')[0];
-      const nowTs = Date.now();
-      const backupFileName = `vialivre_backup_${destination.toLowerCase()}_${todayStr}_${nowTs.toString().slice(-4)}.json`;
-      const url = URL.createObjectURL(blob);
-      
-      // Se for download direto ou solicitado manualmente
       if (destination === 'DOWNLOAD' || isManual) {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = backupFileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        triggerSafeFileDownload(bundle.blob, bundle.fileName);
       }
-      
+
+      const nowTs = Date.now();
       safeLocalStorage.setItem('vialivre_last_weekly_backup_timestamp', nowTs.toString());
-      
-      // Registrar no histórico de snapshots locais
+
       try {
         const historyRaw = safeLocalStorage.getItem('vialivre_backup_snapshots_history');
         const historyArr = historyRaw ? JSON.parse(historyRaw) : [];
+        const safeArr = Array.isArray(historyArr) ? historyArr : [];
         const newHistory = [
           {
-            id: `snap_${nowTs}`,
+            id: bundle.snapshotId,
             timestamp: nowTs,
             dateStr: new Date().toLocaleString('pt-BR'),
-            frequency: isManual ? 'MANUAL' : scheduleConfig.frequency,
+            frequency: isManual ? 'MANUAL' : (scheduleConfig.frequency || 'WEEKLY'),
             destination,
             status: 'SUCCESS',
-            fileName: backupFileName,
-            tablesCount: tables.length,
-            recordsCount: totalRecords,
-            approxSize,
-            downloadUrl: url
+            fileName: bundle.fileName,
+            tablesCount: bundle.tablesCount,
+            recordsCount: bundle.recordsCount,
+            approxSize: bundle.approxSize
           },
-          ...historyArr.slice(0, 9)
+          ...safeArr.slice(0, 9)
         ];
         safeLocalStorage.setItem('vialivre_backup_snapshots_history', JSON.stringify(newHistory));
       } catch {}
 
       addToast(
         destination === 'CLOUD'
-          ? `Backup na Nuvem concluído com sucesso! (${approxSize}, ${tables.length} tabelas sincronizadas)`
-          : `Cópia de segurança criada e baixada com sucesso! (${approxSize})`, 
-        "success"
+          ? `Backup concluído! (${bundle.approxSize}, ${bundle.recordsCount} registros em ${bundle.tablesCount} tabelas)`
+          : `Backup gerado e download iniciado! (${bundle.approxSize})`,
+        'success'
       );
 
       if (currentUser) {
+        const targetBackupEmail = (scheduleConfig.backupEmail || currentUser.email || '').trim();
         try {
           await MockNotificationService.notifyAdminAboutBackup(
             currentUser.id,
-            currentUser.email || 'admin@vialivre.com',
-            backupFileName,
-            url,
-            currentUser.system_id
+            targetBackupEmail || currentUser.email || 'admin@vialivre.com',
+            bundle.fileName,
+            undefined,
+            currentUser.system_id,
+            bundle.snapshotId
           );
-          // Disparo automático do arquivo de backup por e-mail para o Administrador Raiz
-          await EmailService.sendAdminBackupFileEmail(
-            currentUser.email || 'via.nicolau.sa@gmail.com',
-            backupFileName,
-            jsonStr,
-            url,
-            currentUser.system_id || 'root-system'
-          );
-          loadInitialData(); // Reload definitions so system notification instantly renders
+
+          if (targetBackupEmail) {
+            const emailRes = await EmailService.sendAdminBackupFileEmail(
+              targetBackupEmail,
+              bundle.fileName,
+              bundle.jsonStr,
+              bundle.approxSize,
+              currentUser.system_id || db.getSystemId() || undefined,
+              bundle.snapshotId
+            );
+
+            if (emailRes?.delivered) {
+              addToast(`Cópia de backup enviada por e-mail para ${targetBackupEmail}.`, 'success');
+            } else if (emailRes?.errorMessage) {
+              addToast(`Falha ao enviar backup para ${targetBackupEmail}: ${emailRes.errorMessage}`, 'warning');
+            }
+          }
+          loadInitialData();
         } catch (notifErr) {
-          console.error("Erro ao registrar notificações do backup automático:", notifErr);
+          console.error('Erro ao registrar notificações do backup:', notifErr);
         }
       }
     } catch (err: any) {
-      console.error("Erro ao gerar backup de dados:", err);
-      addToast("Erro ao processar cópia de segurança de dados.", "error");
+      console.error('Erro ao gerar backup de dados:', err);
+      addToast(err?.message || 'Erro ao processar cópia de segurança de dados.', 'error');
     }
   };
 

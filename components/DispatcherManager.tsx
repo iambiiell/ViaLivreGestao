@@ -86,16 +86,25 @@ const DispatcherManager: React.FC<DispatcherManagerProps> = ({ currentUser, addT
       const now = new Date();
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
+      const parseMinutes = (timeStr?: string): number | null => {
+        if (!timeStr || typeof timeStr !== 'string' || !timeStr.includes(':')) return null;
+        const [h, m] = timeStr.split(':').map(Number);
+        if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+        return h * 60 + m;
+      };
+
       const alerts = upcoming
         .filter((t: any) => {
-          const [h, m] = (t.departure_time || '00:00').split(':').map(Number);
-          const depMinutes = h * 60 + m;
-          return currentMinutes > depMinutes;
+          const depMinutes = parseMinutes(t.departure_time);
+          return depMinutes !== null && currentMinutes > depMinutes;
         })
-        .map((t: any) => ({
-          ...t,
-          delay_minutes: currentMinutes - (Number((t.departure_time || '00:00').split(':')[0]) * 60 + Number((t.departure_time || '00:00').split(':')[1]))
-        }));
+        .map((t: any) => {
+          const depMinutes = parseMinutes(t.departure_time) ?? currentMinutes;
+          return {
+            ...t,
+            delay_minutes: Math.max(0, currentMinutes - depMinutes)
+          };
+        });
 
       setDelayAlerts(alerts);
 

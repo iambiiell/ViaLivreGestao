@@ -7,6 +7,7 @@ import { WebPushConfig } from './WebPushConfig';
 import { NotificationService } from '../services/NotificationService';
 import { EmailService } from '../services/emailService';
 import { isBlank } from '../utils/validation';
+import { downloadBackupNow } from '../utils/backupExport';
 
 interface NotificationManagerProps {
   notifications: AppNotification[];
@@ -934,18 +935,25 @@ const NotificationManager: React.FC<NotificationManagerProps> = ({ notifications
                     </div>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">{n.message}</p>
-                  {n.metadata?.download_url && (
+                  {(n.metadata?.file_name || n.metadata?.snapshot_id || n.metadata?.download_url) && (
                     <div className="mt-4 flex">
-                      <a 
-                        href={n.metadata.download_url} 
-                        download={n.metadata.file_name || "vialivre_backup_completo.json"}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
+                      <button
+                        type="button"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          try {
+                            const fName = n.metadata?.file_name || 'vialivre_backup_completo.json';
+                            addToast(`Baixando ${fName}...`, 'info');
+                            await downloadBackupNow(fName, n.metadata?.snapshot_id);
+                            addToast(`Download de ${fName} iniciado!`, 'success');
+                          } catch (err: any) {
+                            addToast(err?.message || 'Erro ao baixar cópia de segurança.', 'error');
+                          }
+                        }}
                         className="inline-flex items-center gap-2 px-4 py-2.5 bg-yellow-400 hover:bg-yellow-500 active:scale-95 text-slate-900 text-[10px] font-black uppercase rounded-xl shadow-lg transition-all border-2 border-slate-900 tracking-wider"
                       >
-                        <Download size={14} className="animate-pulse" /> Baixar Cópia (.JSON)
-                      </a>
+                        <Download size={14} /> Baixar Cópia (.JSON)
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1133,6 +1141,7 @@ const NotificationManager: React.FC<NotificationManagerProps> = ({ notifications
                     <div className="grid grid-cols-2 gap-2 text-[10px] font-bold">
                       {Object.entries(selectedDetailAlert.metadata).map(([mKey, mVal]) => {
                         if (typeof mVal === 'object' || mVal === null) return null;
+                        if (mKey === 'download_url' && String(mVal).startsWith('blob:')) return null;
                         return (
                           <div key={mKey} className="flex justify-between border-b dark:border-zinc-800 pb-1">
                             <span className="text-slate-400 uppercase text-[9px]">{mKey.replace(/_/g, ' ')}:</span>
@@ -1145,17 +1154,24 @@ const NotificationManager: React.FC<NotificationManagerProps> = ({ notifications
                 )}
               </div>
 
-              {selectedDetailAlert.metadata?.download_url && (
+              {(selectedDetailAlert.metadata?.file_name || selectedDetailAlert.metadata?.snapshot_id || selectedDetailAlert.metadata?.download_url) && (
                 <div className="mt-4 flex">
-                  <a 
-                    href={selectedDetailAlert.metadata.download_url} 
-                    download={selectedDetailAlert.metadata.file_name || "vialivre_backup_completo.json"}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const fName = selectedDetailAlert.metadata?.file_name || 'vialivre_backup_completo.json';
+                        addToast(`Baixando ${fName}...`, 'info');
+                        await downloadBackupNow(fName, selectedDetailAlert.metadata?.snapshot_id);
+                        addToast(`Download de ${fName} iniciado!`, 'success');
+                      } catch (err: any) {
+                        addToast(err?.message || 'Erro ao baixar cópia de segurança.', 'error');
+                      }
+                    }}
                     className="inline-flex items-center gap-2 px-6 py-3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 text-[11px] font-black uppercase rounded-2xl shadow-xl transition-all border-2 border-slate-900 tracking-wider"
                   >
                     <Download size={16} /> Baixar Cópia Completa (.JSON)
-                  </a>
+                  </button>
                 </div>
               )}
             </div>

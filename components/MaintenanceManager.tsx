@@ -81,8 +81,9 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
     setIsLoading(true);
     try {
         const maintenanceLogs = await db.fetchAll<MaintenanceRecord>('maintenance' as any);
-        // Ordenar por data decrescente
-        const sortedLogs = (maintenanceLogs || []).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        const sortedLogs = (maintenanceLogs || []).sort(
+          (a, b) => (b.date ? new Date(b.date).getTime() : 0) - (a.date ? new Date(a.date).getTime() : 0)
+        );
         setLogs(sortedLogs);
     } catch (e) {
         console.error(e);
@@ -105,12 +106,13 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
   const recentMaintenanceVehicles = useMemo(() => {
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    
-    const recent = logs.filter(log => new Date(log.date) >= thirtyDaysAgo);
+
+    const recent = logs.filter(log => log.date && new Date(log.date) >= thirtyDaysAgo);
     const vehicleMap = new Map<string, MaintenanceRecord>();
-    
+
     recent.forEach(log => {
-      if (!vehicleMap.has(log.vehicle_id) || new Date(log.date) > new Date(vehicleMap.get(log.vehicle_id)!.date)) {
+      const existing = vehicleMap.get(log.vehicle_id);
+      if (!existing || new Date(log.date || 0) > new Date(existing.date || 0)) {
         vehicleMap.set(log.vehicle_id, log);
       }
     });
@@ -118,10 +120,10 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
     return Array.from(vehicleMap.values())
       .map(log => ({
         vehicle: vehicles.find(v => v.id === log.vehicle_id),
-        lastDate: log.date,
-        description: log.description
+        lastDate: log.date || '',
+        description: log.description || ''
       }))
-      .sort((a, b) => new Date(b.lastDate).getTime() - new Date(a.lastDate).getTime());
+      .sort((a, b) => (b.lastDate ? new Date(b.lastDate).getTime() : 0) - (a.lastDate ? new Date(a.lastDate).getTime() : 0));
   }, [logs, vehicles]);
 
   // Alertas de manutenção preventiva (próximos 15 dias)
@@ -130,42 +132,44 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
     vehicles.forEach(v => {
       const lastPreventive = logs.find(l => l.vehicle_id === v.id && l.service_type === 'PREVENTIVA');
       const intervalMonths = systemSettings?.maintenance_intervals?.[v.vehicle_type] || 6;
-      
-      if (lastPreventive) {
+
+      if (lastPreventive && lastPreventive.date) {
         const nextDate = new Date(lastPreventive.date);
-        nextDate.setMonth(nextDate.getMonth() + intervalMonths);
-        
-        const today = new Date();
-        const diffTime = nextDate.getTime() - today.getTime();
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        
-        if (diffDays <= 15 && diffDays >= 0) {
-          alerts.push({ vehicle: v, daysLeft: diffDays, nextDate: nextDate.toISOString().split('T')[0] });
+        if (!isNaN(nextDate.getTime())) {
+          nextDate.setMonth(nextDate.getMonth() + intervalMonths);
+
+          const today = new Date();
+          const diffTime = nextDate.getTime() - today.getTime();
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+          if (diffDays <= 15 && diffDays >= 0) {
+            alerts.push({ vehicle: v, daysLeft: diffDays, nextDate: nextDate.toISOString().split('T')[0] });
+          }
+          return;
         }
-      } else {
-        // Se nunca teve preventiva, alerta
-        alerts.push({ vehicle: v, daysLeft: 0, nextDate: 'IMEDIATO', missing: true });
       }
+      alerts.push({ vehicle: v, daysLeft: 0, nextDate: 'IMEDIATO', missing: true });
     });
     return alerts;
-  }, [logs, vehicles]);
+  }, [logs, vehicles, systemSettings?.maintenance_intervals]);
 
   // Dados para o gráfico de gastos (últimos 6 meses)
   const chartData = useMemo(() => {
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-    
+
     const monthlyData: { [key: string]: number } = {};
     const typeData: { [key: string]: number } = {};
 
     logs.forEach(log => {
+      if (!log.date) return;
       const logDate = new Date(log.date);
-      if (logDate >= sixMonthsAgo) {
+      if (!isNaN(logDate.getTime()) && logDate >= sixMonthsAgo) {
         const monthYear = logDate.toLocaleString('pt-BR', { month: 'short', year: '2-digit' }).toUpperCase();
-        monthlyData[monthYear] = (monthlyData[monthYear] || 0) + Number(log.cost);
-        
+        monthlyData[monthYear] = (monthlyData[monthYear] || 0) + Number(log.cost || 0);
+
         const type = log.service_type || 'OUTROS';
-        typeData[type] = (typeData[type] || 0) + Number(log.cost);
+        typeData[type] = (typeData[type] || 0) + Number(log.cost || 0);
       }
     });
 
@@ -346,7 +350,9 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
                   <div className="w-8 h-8 bg-slate-900 text-white rounded-lg flex items-center justify-center font-black text-[10px]">#{item.vehicle?.prefix}</div>
                   <div>
                     <p className="text-[10px] font-black uppercase text-slate-700 dark:text-zinc-200">{item.description}</p>
-                    <p className="text-[8px] font-bold text-slate-400 uppercase">{item.lastDate.split('-').reverse().join('/')}</p>
+                      <p className="text-[8px] font-bold text-slate-400 uppercase">
+                        {item.lastDate ? String(item.lastDate).slice(0, 10).split('-').reverse().join('/') : '—'}
+                      </p>
                   </div>
                 </div>
               </div>
@@ -443,7 +449,9 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
                       const v = vehicles.find(veh => veh.id === log.vehicle_id);
                       return (
                           <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors">
-                              <td className="px-6 py-4 font-bold dark:text-zinc-300">{log.date.split('-').reverse().join('/')}</td>
+                              <td className="px-6 py-4 font-bold dark:text-zinc-300">
+                                {log.date ? String(log.date).slice(0, 10).split('-').reverse().join('/') : '—'}
+                              </td>
                               <td className="px-6 py-4 dark:text-zinc-300 font-black uppercase">#{v?.prefix || 'N/A'}</td>
                               <td className="px-6 py-4 dark:text-zinc-300 italic">"{log.description}"</td>
                               <td className="px-6 py-4 text-emerald-600 font-black">R$ {formatFixed(log.cost)}</td>

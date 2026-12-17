@@ -711,43 +711,63 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
     }
   };
 
+  const scheduledTripsCount = useMemo(
+    () => displayItems.filter(item => item.type === 'trip').length,
+    [displayItems]
+  );
+  const openSlotsCount = useMemo(
+    () => displayItems.filter(item => item.type === 'slot').length,
+    [displayItems]
+  );
+
   return (
     <div className="space-y-6 animate-in fade-in duration-500 pb-32 transition-colors">
-      <div id="tour-trips-header" className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 bg-white dark:bg-zinc-900 p-8 rounded-[2.5rem] shadow-sm border border-slate-100 dark:border-zinc-800 transition-colors">
+      <div id="tour-trips-header" className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 bg-white dark:bg-zinc-900 p-6 sm:p-8 rounded-[2.5rem] shadow-sm border border-slate-200 dark:border-zinc-700/80 transition-colors">
           <div className="flex-1 w-full">
-              <h2 className="text-3xl font-black text-slate-900 dark:text-zinc-100 uppercase italic tracking-tighter transition-colors">Escala Diária</h2>
-              <div id="tour-trips-filters" className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 transition-colors">
-                  <div className="col-span-full bg-slate-50 dark:bg-zinc-800/50 p-4 rounded-3xl border border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row gap-4 items-center">
+              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <h2 className="text-3xl font-black text-slate-900 dark:text-white uppercase italic tracking-tighter transition-colors">Escala Diária</h2>
+                <p className="text-xs font-semibold text-slate-500 dark:text-zinc-300 tabular-nums">
+                  <span>{scheduledTripsCount} {scheduledTripsCount === 1 ? 'viagem escalada' : 'viagens escaladas'}</span>
+                  {openSlotsCount > 0 && (
+                    <>
+                      <span aria-hidden="true" className="mx-2 text-slate-400 dark:text-zinc-500">·</span>
+                      <span className="text-amber-700 dark:text-amber-300">{openSlotsCount} {openSlotsCount === 1 ? 'horário livre' : 'horários livres'}</span>
+                    </>
+                  )}
+                </p>
+              </div>
+              <div id="tour-trips-filters" className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 transition-colors">
+                  <div className="col-span-full bg-slate-50 dark:bg-zinc-800/70 p-4 rounded-3xl border border-slate-200 dark:border-zinc-700/80 flex flex-col sm:flex-row gap-4 items-center">
                     <div className="flex-1 w-full">
-                      <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Filtrar por Empresa</label>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider mb-1.5 ml-1">Filtrar por Empresa</label>
                       <select 
                         value={filterCompanyId || ''} 
                         onChange={e => setFilterCompanyId(e.target.value)}
-                        className="w-full pl-4 pr-8 py-3 bg-white dark:bg-zinc-900 rounded-2xl text-xs font-black dark:text-zinc-100 border-none shadow-sm outline-none"
+                        className="w-full pl-4 pr-8 py-3 bg-white dark:bg-zinc-900 rounded-2xl text-xs font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-sm outline-none"
                       >
                         <option value="">Todas as Empresas</option>
                         {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>)}
                       </select>
                     </div>
-                    <div className="flex items-center gap-3 px-4 py-3 bg-white dark:bg-zinc-900 rounded-2xl shadow-sm self-stretch sm:self-end">
+                    <div className="flex items-center gap-3 px-4 py-3 bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-700 shadow-sm self-stretch sm:self-end">
                       <input 
                         type="checkbox" 
                         id="ignore-company"
                         checked={ignoreCompanyFilter}
                         onChange={e => setIgnoreCompanyFilter(e.target.checked)}
-                        className="w-4 h-4 rounded border-slate-300 text-yellow-400 focus:ring-yellow-400"
+                        className="w-4 h-4 rounded border-slate-300 dark:border-zinc-600 text-yellow-400 focus:ring-yellow-400"
                       />
-                      <label htmlFor="ignore-company" className="text-[9px] font-black uppercase text-slate-500 cursor-pointer">Liberar Filtros (Ignorar Empresa)</label>
+                      <label htmlFor="ignore-company" className="text-xs font-bold uppercase text-slate-700 dark:text-zinc-200 cursor-pointer whitespace-nowrap">Liberar Filtros (Ignorar Empresa)</label>
                     </div>
                   </div>
                   <div className="relative">
-                      <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                      <input type="text" placeholder="Buscar motorista..." value={searchTerm || ''} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold outline-none dark:text-zinc-100 border-none shadow-inner" />
+                      <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-400" size={18} />
+                      <input type="text" placeholder="Buscar motorista..." value={searchTerm || ''} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold outline-none text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner" />
                   </div>
                   <select 
                     value={filterRouteId || ''} 
                     onChange={e => setFilterRouteId(e.target.value)}
-                    className="pl-4 pr-8 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold dark:text-zinc-100 border-none shadow-inner outline-none"
+                    className="pl-4 pr-8 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner outline-none"
                   >
                     <option value="">Todas as Rotas</option>
                     {(filterCompanyId && !ignoreCompanyFilter ? routes.filter(r => r.company_id === filterCompanyId) : routes).map(r => <option key={r.id} value={r.id}>{r.prefixo_linha} - {r.origin} x {r.destination}</option>)}
@@ -755,42 +775,78 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                   <select 
                     value={filterDirection || ''} 
                     onChange={e => setFilterDirection(e.target.value as any)}
-                    className="pl-4 pr-8 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold dark:text-zinc-100 border-none shadow-inner outline-none"
+                    className="pl-4 pr-8 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner outline-none"
                   >
                     <option value="">Todos Sentidos</option>
                     <option value="IDA">IDA</option>
                     <option value="VOLTA">VOLTA</option>
                   </select>
-                  <input id="tour-trips-date-picker" type="date" className="pl-6 pr-4 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl text-sm font-bold dark:text-zinc-100 border-none shadow-inner" value={filterDate || ''} onChange={(e) => setFilterDate(e.target.value)} />
+                  <input id="tour-trips-date-picker" type="date" className="pl-6 pr-4 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner" value={filterDate || ''} onChange={(e) => setFilterDate(e.target.value)} />
               </div>
           </div>
-          <div className="flex flex-col sm:flex-row gap-4 w-full md:w-auto shrink-0">
+          <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto shrink-0">
             <button 
               onClick={handleExportPDF} 
               disabled={isExporting}
-              className="px-8 py-5 bg-indigo-600 hover:bg-slate-800 disabled:opacity-50 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl flex items-center justify-center gap-2 active:scale-95 transition-all border-2 border-indigo-900"
+              className="px-6 py-4 bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 disabled:opacity-50 text-white dark:text-slate-950 rounded-2xl font-black uppercase text-xs tracking-wider shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-all border border-indigo-700 dark:border-indigo-400 whitespace-nowrap shrink-0"
             >
-              {isExporting ? <Loader2 className="animate-spin" size={20} /> : <FileText size={20} />} 
+              {isExporting ? <Loader2 className="animate-spin" size={18} /> : <FileText size={18} />} 
               Exportar Escala
             </button>
             {canManageTrips && (
-              <button id="tour-trips-add-btn" onClick={() => { setEditingId(null); setFormData({ trip_date: filterDate, status: 'Agendada', departure_time: '', company_id: filterCompanyId, ignore_company_filter: ignoreCompanyFilter, passengers: { default: { pagantes: 0, vale_transporte: 0, imp_card: 0, gratuitos: 0 } } }); setIsModalOpen(true); }} className="px-8 py-5 bg-yellow-400 text-slate-900 rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl flex items-center justify-center gap-2 active:scale-95 transition-all border-2 border-slate-900"><Plus size={20} /> Adicionar Programação</button>
+              <button id="tour-trips-add-btn" onClick={() => { setEditingId(null); setFormData({ trip_date: filterDate, status: 'Agendada', departure_time: '', company_id: filterCompanyId, ignore_company_filter: ignoreCompanyFilter, passengers: { default: { pagantes: 0, vale_transporte: 0, imp_card: 0, gratuitos: 0 } } }); setIsModalOpen(true); }} className="px-6 py-4 bg-yellow-400 hover:bg-yellow-300 text-slate-950 rounded-2xl font-black uppercase text-xs tracking-wider shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-all border-2 border-slate-900 whitespace-nowrap shrink-0"><Plus size={18} /> Adicionar Programação</button>
             )}
           </div>
       </div>
 
-      <div id="tour-trips-list" className="flex overflow-x-auto pb-6 gap-6 snap-x snap-mandatory md:grid md:grid-cols-1 xl:grid-cols-2 md:overflow-x-visible md:pb-0 md:snap-none custom-scrollbar">
+      <div id="tour-trips-list" className="flex overflow-x-auto pb-6 gap-5 snap-x snap-mandatory md:grid md:grid-cols-1 xl:grid-cols-2 md:overflow-x-visible md:pb-0 md:snap-none custom-scrollbar">
+          {displayItems.length === 0 && (
+            <div className="col-span-full w-full bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-700/80 p-10 text-center flex flex-col items-center justify-center gap-4">
+              <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 flex items-center justify-center text-slate-500 dark:text-zinc-300">
+                <Calendar size={26} />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Nenhuma viagem escalada para este filtro</h3>
+                <p className="text-xs font-medium text-slate-500 dark:text-zinc-300 mt-1">
+                  Ajuste a data, rota ou motorista, ou adicione uma nova programação para {filterDate.split('-').reverse().join('/')}.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 mt-1">
+                {(searchTerm || filterRouteId || filterDirection) && (
+                  <button
+                    onClick={() => { setSearchTerm(''); setFilterRouteId(''); setFilterDirection(''); }}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-100 border border-slate-200 dark:border-zinc-700 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors"
+                  >
+                    Limpar filtros
+                  </button>
+                )}
+                {canManageTrips && (
+                  <button
+                    onClick={() => { setEditingId(null); setFormData({ trip_date: filterDate, status: 'Agendada', departure_time: '', company_id: filterCompanyId, ignore_company_filter: ignoreCompanyFilter, passengers: { default: { pagantes: 0, vale_transporte: 0, imp_card: 0, gratuitos: 0 } } }); setIsModalOpen(true); }}
+                    className="px-4 py-2.5 rounded-xl text-xs font-extrabold bg-yellow-400 hover:bg-yellow-300 text-slate-950 border border-slate-900/20 flex items-center gap-2 transition-colors"
+                  >
+                    <Plus size={16} /> Nova Programação
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {displayItems.map((item, idx) => {
             if (item.type === 'slot') {
                 const slot = item.data;
                 return (
-                    <div key={`slot-${idx}`} className="min-w-[280px] sm:min-w-[320px] md:min-w-0 snap-center flex-1">
-                        <div className="bg-slate-50 dark:bg-zinc-900/50 rounded-[2.5rem] border-2 border-dashed border-slate-200 dark:border-zinc-800 p-6 flex items-center justify-between opacity-70 hover:opacity-100 transition-all h-full">
-                            <div className="flex items-center gap-4">
-                                <span className="bg-slate-200 dark:bg-zinc-800 text-slate-400 font-mono font-black text-xl px-5 py-3 rounded-2xl">{slot.time}</span>
-                                <div>
-                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">Horário Disponível</span>
-                                    <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded ${slot.direction === 'IDA' ? 'bg-emerald-100 text-emerald-600' : 'bg-blue-100 text-blue-600'}`}>{slot.direction}</span>
+                    <div key={`slot-${idx}`} className="min-w-[290px] sm:min-w-[330px] md:min-w-0 snap-center flex-1">
+                        <div className="bg-slate-50/90 dark:bg-zinc-900/90 rounded-3xl border-2 border-dashed border-slate-300 dark:border-zinc-600/90 p-5 sm:p-6 flex items-center justify-between gap-4 hover:border-yellow-500 dark:hover:border-yellow-400/80 transition-all h-full">
+                            <div className="flex items-center gap-4 min-w-0">
+                                <span className="no-glass bg-slate-200/80 dark:bg-zinc-800 text-slate-800 dark:text-yellow-300 border border-slate-300 dark:border-zinc-600 font-mono tabular-nums font-black text-xl px-4 py-3 rounded-2xl shrink-0">{slot.time}</span>
+                                <div className="min-w-0">
+                                    <span className="text-xs font-extrabold text-slate-700 dark:text-zinc-100 uppercase tracking-wider block mb-1.5">Horário Disponível</span>
+                                    <span className={`no-glass inline-flex items-center text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-md border ${
+                                      slot.direction === 'IDA'
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/80'
+                                        : 'bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-700/80'
+                                    }`}>{slot.direction}</span>
                                 </div>
                             </div>
                             {canManageTrips && (
@@ -827,7 +883,9 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                         }); 
                                         setIsModalOpen(true); 
                                     }} 
-                                    className="p-3 bg-yellow-400 text-slate-900 rounded-xl shadow-lg active:scale-95 transition-all"
+                                    title="Escalar neste horário"
+                                    aria-label={`Escalar viagem às ${slot.time}`}
+                                    className="min-w-[44px] min-h-[44px] p-3 bg-yellow-400 hover:bg-yellow-300 text-slate-950 rounded-xl shadow-md border border-slate-900/20 active:scale-95 transition-all flex items-center justify-center shrink-0"
                                 >
                                     <Plus size={20}/>
                                 </button>
@@ -839,40 +897,56 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
 
             const trip = item.data;
             const route = routes.find(r => r.id === trip.route_id);
-            return (
-              <div key={trip.id} className="min-w-[280px] sm:min-w-[320px] md:min-w-0 snap-center flex-1">
-                <div className="bg-white dark:bg-zinc-900 rounded-[2.5rem] border border-slate-100 dark:border-zinc-800 shadow-sm overflow-hidden hover:shadow-lg transition-all group h-full flex flex-col">
-                  <div className="p-6 transition-colors flex-1 flex flex-col">
-                    <div className="flex justify-between items-center mb-6">
-                      <div className="flex items-center gap-4">
-                        <span className="bg-slate-900 dark:bg-zinc-950 text-yellow-400 font-mono font-black text-2xl px-5 py-3 rounded-2xl border-2 border-slate-800 transition-colors shrink-0">{trip.departure_time}</span>
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-black text-slate-400 dark:text-zinc-500 uppercase tracking-widest block mb-1 break-words whitespace-normal">Linha {route?.prefixo_linha} - {route?.origin} x {route?.destination}</span>
-                          <div className="relative group/tripstatus inline-block cursor-help">
-                            <div className={`status-indicator-badge text-[10px] font-black uppercase px-3 py-1 rounded-full inline-block transition-colors ${
-                              trip.status === 'Agendada' ? 'bg-slate-50 dark:bg-zinc-800 text-slate-500' :
-                              trip.status === 'Atrasada' ? 'bg-red-500 text-white animate-pulse border-2 border-red-300 shadow-md font-extrabold' :
-                              'bg-yellow-50 text-yellow-600 animate-pulse'
-                            }`}>{trip.status}</div>
+            const hasConductor = Boolean(trip.conductor_name && trip.conductor_name !== 'Não atribuído');
 
-                            <div className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-slate-950 dark:bg-zinc-800 text-slate-100 dark:text-zinc-100 text-[8px] font-black uppercase tracking-wider p-2.5 rounded-xl border-2 border-yellow-400 opacity-0 group-hover/tripstatus:opacity-100 transition-all duration-300 shadow-2xl z-50 text-center scale-95 group-hover/tripstatus:scale-100 leading-normal">
-                              {trip.status === 'Atrasada' ? '⚠️ Atraso Crítico: Mais de 15 minutos do horário agendado de partida sem início de viagem.' :
-                               trip.status === 'Agendada' ? '📅 Agendado: Aguardando despacho e horário de partida oficial.' :
-                               trip.status === 'Concluída' || trip.status === 'Finalizada' ? '✅ Concluída: Viagem encerrada e dados catalogados.' :
-                               '🚀 Em Rota: Viagem ativa no trajeto de destino.'}
-                              <div className="absolute top-full left-1/2 -translate-x-1/2 border-x-4 border-x-transparent border-t-4 border-t-yellow-400 w-0 h-0"></div>
-                            </div>
+            const statusBadgeClass =
+              trip.status === 'Agendada'
+                ? 'no-glass bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-100 border border-slate-300 dark:border-zinc-600'
+                : trip.status === 'Atrasada'
+                  ? 'no-glass bg-red-600 dark:bg-red-900/90 text-white dark:text-red-100 border border-red-400 dark:border-red-500 animate-pulse shadow-sm font-extrabold'
+                  : (trip.status === 'Concluída' || trip.status === 'Finalizada')
+                    ? 'no-glass bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/80'
+                    : 'no-glass bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-600/80';
+
+            const directionLabelClass =
+              trip.direction === 'VOLTA'
+                ? 'no-glass bg-sky-50 dark:bg-sky-950/80 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-700/80'
+                : 'no-glass bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/80';
+
+            return (
+              <div key={trip.id} className="min-w-[290px] sm:min-w-[330px] md:min-w-0 snap-center flex-1">
+                <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200 dark:border-zinc-700/85 shadow-sm hover:shadow-md hover:border-slate-300 dark:hover:border-zinc-500 transition-all group h-full flex flex-col">
+                  <div className="p-5 sm:p-6 transition-colors flex-1 flex flex-col gap-4">
+                    {/* Cabeçalho do Card: Horário + Linha + Ações */}
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                        <span className="no-glass bg-slate-900 dark:bg-black text-yellow-400 dark:text-yellow-300 font-mono tabular-nums font-black text-2xl px-4 py-2.5 rounded-2xl border border-slate-800 dark:border-yellow-400/50 shadow-sm transition-colors shrink-0">
+                          {trip.departure_time}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-bold text-slate-600 dark:text-zinc-300 mb-1">
+                            <span className="uppercase tracking-wider text-slate-700 dark:text-yellow-300 font-extrabold">
+                              Linha {route?.prefixo_linha || 'S/N'}
+                            </span>
+                            <span aria-hidden="true" className="text-slate-400 dark:text-zinc-500">·</span>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider ${directionLabelClass}`}>
+                              {trip.direction || 'IDA'}
+                            </span>
                           </div>
+                          <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-snug tracking-tight break-words">
+                            {route ? `${route.origin} → ${route.destination}` : 'Itinerário não identificado'}
+                          </h3>
                         </div>
                       </div>
-                      <div className="flex gap-2 items-center">
+
+                      <div className="flex flex-wrap gap-1.5 items-center shrink-0">
                            {isOperationalRole && (
                              <>
                                {trip.status === 'Agendada' && (
                                  <button 
                                    onClick={() => {
-                                     const route = routes.find(r => r.id === trip.route_id);
-                                     if (route?.route_type === 'URBANO') {
+                                     const r = routes.find(rt => rt.id === trip.route_id);
+                                     if (r?.route_type === 'URBANO') {
                                        setTurnstileModal({ trip, mode: 'start' });
                                        setTurnstileValue(trip.initial_turnstile || '');
                                      } else {
@@ -880,9 +954,9 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                        addToast("Viagem iniciada!");
                                      }
                                    }}
-                                   className="px-4 py-2 bg-emerald-500 text-white text-[9px] font-black uppercase rounded-xl shadow-lg active:scale-95 flex items-center gap-2"
+                                   className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold uppercase rounded-xl shadow-sm active:scale-95 flex items-center gap-1.5 whitespace-nowrap shrink-0"
                                  >
-                                   <PlayCircle size={14}/> Iniciar
+                                   <PlayCircle size={15}/> Iniciar
                                  </button>
                                )}
 
@@ -890,8 +964,8 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                  <>
                                    <button 
                                      onClick={() => {
-                                       const route = routes.find(r => r.id === trip.route_id);
-                                       if (route?.route_type === 'URBANO') {
+                                       const r = routes.find(rt => rt.id === trip.route_id);
+                                       if (r?.route_type === 'URBANO') {
                                          setTurnstileModal({ trip, mode: 'end' });
                                          setTurnstileValue(trip.final_turnstile || '');
                                        } else {
@@ -899,9 +973,9 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                          addToast("Viagem concluída!");
                                        }
                                      }}
-                                     className="px-4 py-2 bg-indigo-600 text-white text-[9px] font-black uppercase rounded-xl shadow-lg active:scale-95 flex items-center gap-2"
+                                     className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-extrabold uppercase rounded-xl shadow-sm active:scale-95 flex items-center gap-1.5 whitespace-nowrap shrink-0"
                                    >
-                                     <CheckCircle2 size={14}/> Finalizar
+                                     <CheckCircle2 size={15}/> Finalizar
                                    </button>
                                    <button 
                                       onClick={() => {
@@ -909,9 +983,9 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                           ev.metadata = { trip_id: trip.id };
                                           window.dispatchEvent(ev);
                                       }}
-                                      className="px-4 py-2 bg-yellow-400 text-slate-900 text-[9px] font-black uppercase rounded-xl shadow-lg active:scale-95 flex items-center gap-2 border border-slate-900"
+                                      className="px-3.5 py-2 bg-yellow-400 hover:bg-yellow-300 text-slate-950 text-[11px] font-extrabold uppercase rounded-xl shadow-sm active:scale-95 flex items-center gap-1.5 border border-slate-900 whitespace-nowrap shrink-0"
                                    >
-                                      <Ticket size={14}/> Vender
+                                      <Ticket size={15}/> Vender
                                    </button>
                                  </>
                                )}
@@ -927,15 +1001,30 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                    setSmsModal(trip);
                                  }} 
                                  title="Enviar Alerta SMS" 
-                                 className="p-3 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/10 rounded-xl transition-all"
+                                 aria-label="Enviar Alerta SMS"
+                                 className="no-glass min-w-[40px] min-h-[40px] p-2.5 bg-slate-50 dark:bg-zinc-800/90 border border-slate-200 dark:border-zinc-700 text-amber-600 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/60 rounded-xl transition-all flex items-center justify-center"
                                >
-                                 <ShieldAlert size={20}/>
+                                 <ShieldAlert size={18}/>
                                </button>
-                               <button onClick={() => setDuplicateModal(trip)} title="Duplicar Programação" className="p-3 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/10 rounded-xl transition-all"><Copy size={20}/></button>
-                               <button onClick={() => { setEditingId(trip.id); setFormData({ ...trip, selectedTimes: [{ time: trip.departure_time, direction: trip.direction || 'IDA' }] }); setIsModalOpen(true); }} className="p-3 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/10 rounded-xl transition-all"><Pencil size={20}/></button>
+                               <button
+                                 onClick={() => setDuplicateModal(trip)}
+                                 title="Duplicar Programação"
+                                 aria-label="Duplicar Programação"
+                                 className="no-glass min-w-[40px] min-h-[40px] p-2.5 bg-slate-50 dark:bg-zinc-800/90 border border-slate-200 dark:border-zinc-700 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 rounded-xl transition-all flex items-center justify-center"
+                               >
+                                 <Copy size={18}/>
+                               </button>
+                               <button
+                                 onClick={() => { setEditingId(trip.id); setFormData({ ...trip, selectedTimes: [{ time: trip.departure_time, direction: trip.direction || 'IDA' }] }); setIsModalOpen(true); }}
+                                 title="Editar Programação"
+                                 aria-label="Editar Programação"
+                                 className="no-glass min-w-[40px] min-h-[40px] p-2.5 bg-slate-50 dark:bg-zinc-800/90 border border-slate-200 dark:border-zinc-700 text-blue-600 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/60 rounded-xl transition-all flex items-center justify-center"
+                               >
+                                 <Pencil size={18}/>
+                               </button>
                                
                                {deletingId === trip.id ? (
-                                 <div className="flex gap-1 animate-in fade-in slide-in-from-right-2">
+                                 <div className="flex gap-1.5 animate-in fade-in slide-in-from-right-2">
                                    <button 
                                      onClick={async () => { 
                                        await onDeleteTrip(trip.id); 
@@ -943,13 +1032,13 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                        addToast("Viagem excluída com sucesso!", "success");
                                        window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
                                      }} 
-                                     className="px-2 py-2 bg-red-600 text-white text-[8px] font-black uppercase rounded-lg shadow-lg active:scale-95 transition-all"
+                                     className="px-3 py-2 bg-red-600 hover:bg-red-500 text-white text-[11px] font-black uppercase rounded-lg shadow-sm active:scale-95 transition-all"
                                    >
                                      Sim
                                    </button>
                                    <button 
                                      onClick={() => setDeletingId(null)} 
-                                     className="px-2 py-2 bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 text-[8px] font-black uppercase rounded-lg hover:bg-slate-200 transition-all"
+                                     className="no-glass px-3 py-2 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-300 dark:border-zinc-600 text-[11px] font-black uppercase rounded-lg hover:bg-slate-200 dark:hover:bg-zinc-700 transition-all"
                                    >
                                      Não
                                    </button>
@@ -957,28 +1046,72 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                ) : (
                                  <button 
                                    onClick={() => setDeletingId(trip.id)} 
-                                   className="p-3 text-red-600 hover:bg-red-50 dark:hover:bg-red-900/10 rounded-xl transition-all"
+                                   className="no-glass min-w-[40px] min-h-[40px] p-2.5 bg-slate-50 dark:bg-zinc-800/90 border border-slate-200 dark:border-zinc-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 rounded-xl transition-all flex items-center justify-center"
                                    title="Excluir Programação"
+                                   aria-label="Excluir Programação"
                                  >
-                                   <Trash2 size={20}/>
+                                   <Trash2 size={18}/>
                                  </button>
                                )}
                              </>
                            )}
                       </div>
                     </div>
-                    <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 text-[10px] font-black text-slate-400 border-t dark:border-zinc-800 pt-4 transition-colors mt-auto">
-                        <div className="flex items-center gap-2 font-bold dark:text-zinc-300">
-                          <span className={`px-2 py-0.5 rounded text-[8px] ${trip.direction === 'IDA' ? 'bg-emerald-100 text-emerald-600' : 'bg-blue-100 text-blue-600'}`}>
-                            {trip.direction || 'IDA'}
-                          </span>
+
+                    {/* Faixa de Status e Veículo */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="relative group/tripstatus inline-block cursor-help">
+                        <div className={`status-indicator-badge text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-lg inline-flex items-center gap-1.5 transition-colors ${statusBadgeClass}`}>
+                          <span>{trip.status}</span>
                         </div>
-                        <div className="flex items-center gap-2 font-bold dark:text-zinc-300"><UserIcon size={14} className="text-indigo-500"/> <span className="text-slate-400 uppercase mr-1">Motorista:</span> {trip.driver_name}</div>
-                        {trip.conductor_name && trip.conductor_name !== 'Não atribuído' && (
-                          <div className="flex items-center gap-2 font-bold dark:text-zinc-300"><Users size={14} className="text-amber-500"/> <span className="text-slate-400 uppercase mr-1">Cobrador:</span> {trip.conductor_name}</div>
+
+                        <div className="pointer-events-none absolute bottom-full left-0 mb-2 w-56 bg-slate-900 dark:bg-zinc-950 text-white text-[11px] font-medium p-3 rounded-xl border border-yellow-400/80 opacity-0 group-hover/tripstatus:opacity-100 transition-all duration-200 shadow-2xl z-50 leading-relaxed">
+                          {trip.status === 'Atrasada' ? 'Atraso Crítico: Mais de 15 minutos do horário agendado sem início de viagem.' :
+                           trip.status === 'Agendada' ? 'Agendado: Aguardando despacho e horário oficial de partida.' :
+                           trip.status === 'Concluída' || trip.status === 'Finalizada' ? 'Concluída: Viagem encerrada e dados registrados.' :
+                           'Em Rota: Viagem ativa em operação no trajeto.'}
+                        </div>
+                      </div>
+
+                      <div className="no-glass inline-flex items-center gap-1.5 text-xs font-extrabold font-mono tabular-nums text-indigo-700 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/75 border border-indigo-200 dark:border-indigo-700/80 px-3 py-1 rounded-lg">
+                        <Bus size={14} className="text-indigo-600 dark:text-indigo-300 shrink-0" />
+                        <span>Veículo #{trip.bus_number || '---'}</span>
+                      </div>
+                    </div>
+
+                    {/* Tripulação (Layout estruturado e legível) */}
+                    <div className={`grid grid-cols-1 ${hasConductor ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 border-t border-slate-200/80 dark:border-zinc-800 pt-4 mt-auto transition-colors`}>
+                        <div className="min-w-0">
+                          <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-0.5">
+                            <UserIcon size={13} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                            Motorista
+                          </span>
+                          <p className="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white truncate" title={trip.driver_name || 'Não atribuído'}>
+                            {trip.driver_name || 'Não atribuído'}
+                          </p>
+                        </div>
+
+                        {hasConductor && (
+                          <div className="min-w-0">
+                            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-0.5">
+                              <Users size={13} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                              Cobrador
+                            </span>
+                            <p className="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white truncate" title={trip.conductor_name}>
+                              {trip.conductor_name}
+                            </p>
+                          </div>
                         )}
-                        <div className="flex items-center gap-2 font-bold dark:text-zinc-300"><UserCheck size={14} className="text-emerald-500"/> <span className="text-slate-400 uppercase mr-1">Fiscal:</span> {trip.fiscal_name}</div>
-                        <div className="text-indigo-500 font-black bg-indigo-50 dark:bg-indigo-900/20 px-3 py-1 rounded-lg">Veículo {trip.bus_number}</div>
+
+                        <div className="min-w-0">
+                          <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-0.5">
+                            <UserCheck size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            Fiscal
+                          </span>
+                          <p className="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white truncate" title={trip.fiscal_name || 'Não atribuído'}>
+                            {trip.fiscal_name || 'Não atribuído'}
+                          </p>
+                        </div>
                     </div>
                   </div>
                 </div>
@@ -1011,11 +1144,11 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                           }
                           setSmsModal(null);
                         }} 
-                        className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl active:scale-95 transition-all"
+                        className="w-full py-4 bg-slate-900 dark:bg-zinc-800 hover:bg-slate-800 dark:hover:bg-zinc-700 text-white border border-slate-700 dark:border-zinc-600 rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl active:scale-95 transition-all"
                       >
                         Enviar Agora
                       </button>
-                      <button onClick={() => setSmsModal(null)} className="w-full py-2 text-slate-400 font-black uppercase text-[10px]">Cancelar</button>
+                      <button onClick={() => setSmsModal(null)} className="w-full py-2 text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white font-black uppercase text-[11px]">Cancelar</button>
                   </div>
               </div>
           </div>
@@ -1028,12 +1161,12 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                       <Copy size={32} className="text-slate-900" />
                   </div>
                   <h3 className="text-xl font-black uppercase italic dark:text-white mb-2">Duplicar Escala</h3>
-                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-8">Deseja manter os mesmos dados ou realizar alterações?</p>
+                  <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-300 uppercase tracking-widest mb-8">Deseja manter os mesmos dados ou realizar alterações?</p>
                   <div className="flex flex-col gap-3">
-                      <button onClick={() => handleDuplicateConfirm(duplicateModal, 'auto')} className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl active:scale-95 transition-all">Manter Todos os Dados</button>
-                      <button onClick={() => handleDuplicateConfirm(duplicateModal, 'manual')} className="w-full py-4 bg-yellow-400 text-slate-900 rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl border-2 border-slate-900 active:scale-95 transition-all">Alterar Dados Manuais</button>
-                      <button onClick={() => handleDuplicateConfirm(duplicateModal, 'week')} className="w-full py-4 bg-emerald-500 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl active:scale-95 transition-all flex items-center justify-center gap-2"><Calendar size={16}/> Replicar para Próximos 7 Dias</button>
-                      <button onClick={() => setDuplicateModal(null)} className="w-full py-2 text-slate-400 font-black uppercase text-[10px]">Cancelar</button>
+                      <button onClick={() => handleDuplicateConfirm(duplicateModal, 'auto')} className="w-full py-4 bg-slate-900 dark:bg-zinc-800 hover:bg-slate-800 dark:hover:bg-zinc-700 text-white border border-slate-700 dark:border-zinc-600 rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl active:scale-95 transition-all">Manter Todos os Dados</button>
+                      <button onClick={() => handleDuplicateConfirm(duplicateModal, 'manual')} className="w-full py-4 bg-yellow-400 hover:bg-yellow-300 text-slate-950 rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl border-2 border-slate-900 active:scale-95 transition-all">Alterar Dados Manuais</button>
+                      <button onClick={() => handleDuplicateConfirm(duplicateModal, 'week')} className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl active:scale-95 transition-all flex items-center justify-center gap-2"><Calendar size={16}/> Replicar para Próximos 7 Dias</button>
+                      <button onClick={() => setDuplicateModal(null)} className="w-full py-2 text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white font-black uppercase text-[11px]">Cancelar</button>
                   </div>
               </div>
           </div>
@@ -1046,13 +1179,13 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                       <Hash size={32} />
                   </div>
                   <h3 className="text-xl font-black uppercase italic dark:text-white mb-2">Controle de Catraca</h3>
-                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-8">
+                  <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-300 uppercase tracking-widest mb-8">
                     {turnstileModal.mode === 'start' ? 'Informe a contagem inicial da catraca' : 'Informe a contagem final da catraca'}
                   </p>
                   
                   <input 
                     type="number" 
-                    className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl border-2 border-slate-100 dark:border-zinc-700 font-black text-center text-2xl mb-6 dark:text-white"
+                    className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl border-2 border-slate-200 dark:border-zinc-700 font-black text-center text-2xl mb-6 text-slate-900 dark:text-white"
                     placeholder="000000"
                     value={turnstileValue}
                     onChange={e => setTurnstileValue(e.target.value === '' ? '' : Number(e.target.value))}
@@ -1062,11 +1195,11 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                       <button 
                         onClick={handleTurnstileConfirm} 
                         disabled={turnstileValue === ''}
-                        className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl active:scale-95 transition-all disabled:opacity-50"
+                        className="w-full py-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl active:scale-95 transition-all disabled:opacity-50"
                       >
                         {turnstileModal.mode === 'start' ? 'Confirmar Início' : 'Confirmar Encerramento'}
                       </button>
-                      <button onClick={() => setTurnstileModal(null)} className="w-full py-2 text-slate-400 font-black uppercase text-[10px]">Cancelar</button>
+                      <button onClick={() => setTurnstileModal(null)} className="w-full py-2 text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white font-black uppercase text-[11px]">Cancelar</button>
                   </div>
               </div>
           </div>
@@ -1079,31 +1212,31 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                       <DollarSign size={40} />
                   </div>
                   <h3 className="text-2xl font-black uppercase italic dark:text-white mb-2">Fechamento de Viagem</h3>
-                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-10">Resumo operacional da jornada</p>
+                  <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-300 uppercase tracking-widest mb-10">Resumo operacional da jornada</p>
                   
                   <div className="grid grid-cols-2 gap-4 mb-10">
-                      <div className="bg-slate-50 dark:bg-zinc-800 p-6 rounded-3xl border-2 border-slate-100 dark:border-zinc-700">
-                          <p className="text-[9px] font-black text-slate-400 uppercase mb-2">Passageiros</p>
-                          <p className="text-2xl font-black dark:text-white">{closureModal.paxCount}</p>
+                      <div className="bg-slate-50 dark:bg-zinc-800 p-6 rounded-3xl border-2 border-slate-200 dark:border-zinc-700">
+                          <p className="text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase mb-2">Passageiros</p>
+                          <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">{closureModal.paxCount}</p>
                       </div>
-                      <div className="bg-slate-50 dark:bg-zinc-800 p-6 rounded-3xl border-2 border-slate-100 dark:border-zinc-700">
-                          <p className="text-[9px] font-black text-slate-400 uppercase mb-2">Receita Est.</p>
-                          <p className="text-2xl font-black dark:text-white">R$ {formatFixed(closureModal.revenue)}</p>
+                      <div className="bg-slate-50 dark:bg-zinc-800 p-6 rounded-3xl border-2 border-slate-200 dark:border-zinc-700">
+                          <p className="text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase mb-2">Receita Est.</p>
+                          <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums">R$ {formatFixed(closureModal.revenue)}</p>
                       </div>
-                      <div className="col-span-full bg-slate-900 dark:bg-zinc-950 p-6 rounded-3xl text-emerald-400 border-2 border-slate-800">
-                          <p className="text-[9px] font-black uppercase mb-2 opacity-50">Diferença de Catraca</p>
-                          <p className="text-sm font-black">{closureModal.trip.initial_turnstile} <ArrowRight size={14} className="inline mx-2"/> {closureModal.trip.final_turnstile}</p>
+                      <div className="col-span-full bg-slate-900 dark:bg-zinc-950 p-6 rounded-3xl text-emerald-400 border-2 border-slate-800 dark:border-emerald-700/60">
+                          <p className="text-[10px] font-black uppercase mb-2 text-emerald-300/80">Diferença de Catraca</p>
+                          <p className="text-sm font-black tabular-nums">{closureModal.trip.initial_turnstile} <ArrowRight size={14} className="inline mx-2"/> {closureModal.trip.final_turnstile}</p>
                       </div>
                   </div>
 
                   <div className="flex flex-col gap-3">
                       <button 
                         onClick={() => setClosureModal(null)} 
-                        className="w-full py-5 bg-slate-900 text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl active:scale-95 transition-all"
+                        className="w-full py-5 bg-slate-900 dark:bg-zinc-800 hover:bg-slate-800 dark:hover:bg-zinc-700 text-white border border-slate-700 dark:border-zinc-600 rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl active:scale-95 transition-all"
                       >
                         Confirmar e Sincronizar
                       </button>
-                      <button onClick={() => window.print()} className="w-full py-2 text-slate-400 font-black uppercase text-[10px] flex items-center justify-center gap-2">
+                      <button onClick={() => window.print()} className="w-full py-2 text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white font-black uppercase text-[11px] flex items-center justify-center gap-2">
                           <Printer size={16}/> Imprimir Comprovante
                       </button>
                   </div>
@@ -1193,7 +1326,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                       }}
                                   />
                                   {activeDropdown === 'route' && modalRoutes && formData.route_search && !formData.route_id && (
-                                      <div className="absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
+                                      <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
                                           {modalRoutes.filter(r => 
                                               !formData.route_search.trim() ||
                                               (r.prefixo_linha || '').includes(formData.route_search.trim()) || 
@@ -1226,11 +1359,11 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                                           }); 
                                                           setActiveDropdown(null); 
                                                       }} 
-                                                      className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-yellow-900/10 border-b dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between gap-2"
+                                                      className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-zinc-800 border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between gap-2"
                                                   >
-                                                      <p className="text-xs font-black dark:text-white uppercase">{r.prefixo_linha} - {r.origin} x {r.destination}</p>
+                                                      <p className="text-xs font-black text-slate-900 dark:text-white uppercase">{r.prefixo_linha} - {r.origin} x {r.destination}</p>
                                                       {associatedVehicle && (
-                                                          <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800 shrink-0">
+                                                          <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-700 shrink-0">
                                                               Ônibus #{associatedVehicle.prefix}
                                                           </span>
                                                       )}
@@ -1245,21 +1378,21 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                   <button 
                                       type="button" 
                                       onClick={() => setFormData({...formData, direction: ''})}
-                                      className={`py-3 rounded-2xl font-black text-[10px] uppercase border-2 transition-all ${!formData.direction ? 'bg-slate-900 border-slate-950 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 border-slate-100 dark:border-zinc-700 text-slate-400'}`}
+                                      className={`py-3 rounded-2xl font-black text-[10px] uppercase border-2 transition-all ${!formData.direction ? 'bg-slate-900 dark:bg-zinc-700 border-slate-950 dark:border-yellow-400 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-200 hover:border-slate-300 dark:hover:border-zinc-500'}`}
                                   >
                                       TODOS
                                   </button>
                                   <button 
                                       type="button" 
                                       onClick={() => setFormData({...formData, direction: 'IDA'})}
-                                      className={`py-3 rounded-2xl font-black text-[10px] uppercase border-2 transition-all ${formData.direction === 'IDA' ? 'bg-emerald-500 border-emerald-600 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 border-slate-100 dark:border-zinc-700 text-slate-400'}`}
+                                      className={`py-3 rounded-2xl font-black text-[10px] uppercase border-2 transition-all ${formData.direction === 'IDA' ? 'bg-emerald-600 border-emerald-700 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-200 hover:border-slate-300 dark:hover:border-zinc-500'}`}
                                   >
                                       IDA ({selectedRoute?.origin ? `Saída: ${selectedRoute.origin}` : 'Saída Origem'})
                                   </button>
                                   <button 
                                       type="button" 
                                       onClick={() => setFormData({...formData, direction: 'VOLTA'})}
-                                      className={`py-3 rounded-2xl font-black text-[10px] uppercase border-2 transition-all ${formData.direction === 'VOLTA' ? 'bg-blue-500 border-blue-600 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 border-slate-100 dark:border-zinc-700 text-slate-400'}`}
+                                      className={`py-3 rounded-2xl font-black text-[10px] uppercase border-2 transition-all ${formData.direction === 'VOLTA' ? 'bg-blue-600 border-blue-700 text-white shadow-lg' : 'bg-white dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-200 hover:border-slate-300 dark:hover:border-zinc-500'}`}
                                   >
                                       VOLTA ({selectedRoute?.destination ? `Saída: ${selectedRoute.destination}` : 'Saída Destino'})
                                   </button>
@@ -1267,7 +1400,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                           </div>
                           
                           <div className="col-span-full transition-colors">
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2 transition-colors">Horário da Partida (Selecione um ou mais) *</label>
+                              <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Horário da Partida (Selecione um ou mais) *</label>
                               <div className="flex flex-wrap gap-2 mb-4">
                                   {availableScheduledTimes.map(item => {
                                       const isSelected = (formData.selectedTimes || []).some((t: any) => t.time === item.time && t.direction === item.direction);
@@ -1277,12 +1410,12 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                               key={`${item.time}-${item.direction}`} 
                                               type="button" 
                                               onClick={() => handleToggleTime(item.time, item.direction)} 
-                                              className={`px-4 py-2 rounded-xl font-mono font-black text-xs border-2 transition-all relative flex flex-col items-center ${
-                                                  isSelected ? 'bg-yellow-400 border-slate-900 text-slate-900 shadow-md scale-105' : 'bg-slate-50 dark:bg-zinc-800 border-slate-100 dark:border-zinc-700 dark:text-zinc-100 hover:bg-yellow-50'
+                                              className={`px-4 py-2 rounded-xl font-mono tabular-nums font-black text-xs border-2 transition-all relative flex flex-col items-center ${
+                                                  isSelected ? 'bg-yellow-400 border-slate-900 dark:border-yellow-300 text-slate-950 shadow-md scale-105' : 'bg-slate-50 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-900 dark:text-zinc-100 hover:bg-yellow-50 dark:hover:bg-zinc-700'
                                               }`}
                                           >
                                               <span>{item.time}</span>
-                                              <span className={`text-[7px] font-black uppercase ${isSelected ? 'text-slate-900/60' : (item.direction === 'IDA' ? 'text-emerald-500' : 'text-blue-500')}`}>{item.direction}</span>
+                                              <span className={`text-[8px] font-black uppercase ${isSelected ? 'text-slate-900/70' : (item.direction === 'IDA' ? 'text-emerald-600 dark:text-emerald-400' : 'text-sky-600 dark:text-sky-400')}`}>{item.direction}</span>
                                           </button>
                                       );
                                   })}
@@ -1343,7 +1476,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                       }}
                                   />
                                   {activeDropdown === 'bus' && modalVehicles && formData.bus_search && !formData.bus_number && (
-                                      <div className="absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
+                                      <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
                                           {[...modalVehicles].sort((a, b) => {
                                               const aLinked = formData.route_id && (a.route_id === formData.route_id || (a as any).default_route_id === formData.route_id) ? 1 : 0;
                                               const bLinked = formData.route_id && (b.route_id === formData.route_id || (b as any).default_route_id === formData.route_id) ? 1 : 0;
@@ -1365,10 +1498,10 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                                       conductor_search: ''
                                                   }); 
                                                   setActiveDropdown(null); 
-                                              }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-yellow-900/10 border-b dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between">
-                                                  <p className="text-xs font-black dark:text-white uppercase">#{v.prefix} - {v.plate}</p>
+                                              }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-zinc-800 border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between">
+                                                  <p className="text-xs font-black text-slate-900 dark:text-white uppercase">#{v.prefix} - {v.plate}</p>
                                                   {formData.route_id && (v.route_id === formData.route_id || (v as any).default_route_id === formData.route_id) && (
-                                                      <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800">
+                                                      <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-700">
                                                           Rota Vinculada
                                                       </span>
                                                   )}
@@ -1380,7 +1513,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                           </div>
 
                           <div className="transition-colors">
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2 transition-colors">Fiscal Responsável *</label>
+                              <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Fiscal Responsável *</label>
                               <div ref={fiscalRef} className="relative">
                                   <input 
                                       type="text"
@@ -1398,13 +1531,13 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                       }}
                                   />
                                   {activeDropdown === 'fiscal' && modalFiscals && formData.fiscal_search && !formData.fiscal_id && (
-                                      <div className="absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
+                                      <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
                                           {modalFiscals.filter(f => 
                                               !formData.fiscal_search.trim() ||
                                               (f.full_name || f.name || '').toUpperCase().includes(formData.fiscal_search.trim())
                                           ).map(f => (
-                                              <button key={f.id} onClick={() => { setFormData({...formData, fiscal_id: f.id, fiscal_search: ''}); setActiveDropdown(null); }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-yellow-900/10 border-b dark:border-zinc-800 last:border-0 transition-colors">
-                                                  <p className="text-xs font-black dark:text-white uppercase">{f.full_name || f.name}</p>
+                                              <button key={f.id} onClick={() => { setFormData({...formData, fiscal_id: f.id, fiscal_search: ''}); setActiveDropdown(null); }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-zinc-800 border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors">
+                                                  <p className="text-xs font-black text-slate-900 dark:text-white uppercase">{f.full_name || f.name}</p>
                                               </button>
                                           ))}
                                       </div>
@@ -1413,7 +1546,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                           </div>
 
                           <div className="col-span-full transition-colors">
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2 transition-colors">Motorista *</label>
+                              <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Motorista *</label>
                               <div ref={driverRef} className="relative">
                                   <input 
                                       type="text"
@@ -1431,7 +1564,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                       }}
                                   />
                                   {activeDropdown === 'driver' && modalDrivers && formData.driver_search && !formData.driver_id && (
-                                      <div className="absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
+                                      <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
                                           {modalDrivers.filter(d => 
                                               !formData.driver_search.trim() ||
                                               (d.full_name || d.name || '').toUpperCase().includes(formData.driver_search.trim())
@@ -1451,16 +1584,16 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                                           setFormData({...formData, driver_id: d.id, driver_search: ''});
                                                           setActiveDropdown(null);
                                                       }} 
-                                                      className={`w-full px-6 py-4 text-left border-b dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between ${isBlocked ? 'bg-red-50 hover:bg-red-100' : 'hover:bg-yellow-50 dark:hover:bg-yellow-900/10'}`}
+                                                      className={`w-full px-6 py-4 text-left border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between ${isBlocked ? 'bg-red-50 hover:bg-red-100 dark:bg-red-950/60 dark:hover:bg-red-900/70' : 'hover:bg-yellow-50 dark:hover:bg-zinc-800'}`}
                                                   >
                                                       <div className="flex items-center gap-3">
-                                                          {isBlocked && <Ban size={14} className="text-red-500" />}
-                                                          <p className={`text-xs font-black uppercase ${isBlocked ? 'text-red-600' : 'dark:text-white'}`}>{d.full_name || d.name}</p>
+                                                          {isBlocked && <Ban size={14} className="text-red-500 dark:text-red-300" />}
+                                                          <p className={`text-xs font-black uppercase ${isBlocked ? 'text-red-600 dark:text-red-200' : 'text-slate-900 dark:text-white'}`}>{d.full_name || d.name}</p>
                                                       </div>
                                                       {isBlocked ? (
                                                           <span className="text-[8px] font-black bg-red-600 text-white px-2 py-0.5 rounded uppercase tracking-tighter shadow-sm animate-pulse">Bloqueado ({points} pts)</span>
                                                       ) : points > 0 ? (
-                                                          <span className="text-[8px] font-black text-slate-400 uppercase tracking-tighter">{points} PTS</span>
+                                                          <span className="text-[8px] font-black text-slate-500 dark:text-zinc-300 uppercase tracking-tighter">{points} PTS</span>
                                                       ) : null}
                                                   </button>
                                               );
@@ -1471,7 +1604,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                           </div>
 
                           <div className="col-span-full transition-colors">
-                              <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2 transition-colors">Cobrador (Opcional)</label>
+                              <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Cobrador (Opcional)</label>
                               <div ref={conductorRef} className="relative">
                                   <input 
                                       type="text"
@@ -1489,13 +1622,13 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                       }}
                                   />
                                   {activeDropdown === 'conductor' && modalConductors && formData.conductor_search && !formData.conductor_id && (
-                                      <div className="absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
+                                      <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
                                           {modalConductors.filter(c => 
                                               !formData.conductor_search.trim() ||
                                               (c.full_name || c.name || '').toUpperCase().includes(formData.conductor_search.trim())
                                           ).map(c => (
-                                              <button key={c.id} onClick={() => { setFormData({...formData, conductor_id: c.id, conductor_search: ''}); setActiveDropdown(null); }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-yellow-900/10 border-b dark:border-zinc-800 last:border-0 transition-colors">
-                                                  <p className="text-xs font-black dark:text-white uppercase">{c.full_name || c.name}</p>
+                                              <button key={c.id} onClick={() => { setFormData({...formData, conductor_id: c.id, conductor_search: ''}); setActiveDropdown(null); }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-zinc-800 border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors">
+                                                  <p className="text-xs font-black text-slate-900 dark:text-white uppercase">{c.full_name || c.name}</p>
                                               </button>
                                           ))}
                                       </div>

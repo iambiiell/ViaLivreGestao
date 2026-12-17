@@ -31,11 +31,11 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
 
   const filteredCities = useMemo(() => {
     return (cities || [])
-      .filter(c => 
+      .filter(c =>
         (c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (c.state || '').toLowerCase().includes(searchTerm.toLowerCase())
       )
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [cities, searchTerm]);
 
   useEffect(() => {
@@ -56,12 +56,12 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
   const handleOpenModal = (city?: City) => {
       setErrors(new Set());
       setFormError(null);
-      if (city) { 
-          setEditingId(city.id); 
-          setNewState(city.state); 
-          setNewCityName(city.name);
-          setIsIntermunicipal(city.name.includes('INTERMUNICIPAL'));
-          setManualCode(city.code.toString());
+      if (city) {
+          setEditingId(city.id);
+          setNewState(city.state || '');
+          setNewCityName(city.name || '');
+          setIsIntermunicipal((city.name || '').includes('INTERMUNICIPAL'));
+          setManualCode(city.code !== undefined && city.code !== null ? String(city.code) : '');
       } 
       else { 
           setEditingId(null); 

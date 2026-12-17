@@ -67,7 +67,7 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
   const filteredInspections = useMemo(() => {
     return inspections.filter(i => {
         const v = vehicles.find(veh => veh.id === i.vehicle_id);
-        return v?.prefix.toLowerCase().includes(searchTerm.toLowerCase());
+        return (v?.prefix || '').toLowerCase().includes(searchTerm.toLowerCase());
     }).sort((a, b) => {
         const vA = vehicles.find(v => v.id === a.vehicle_id)?.prefix || '';
         const vB = vehicles.find(v => v.id === b.vehicle_id)?.prefix || '';
@@ -226,7 +226,7 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
                             <span className={`px-3 py-1 rounded-lg text-[8px] font-black uppercase ${insp.status === 'APROVADO' ? 'bg-emerald-50 text-emerald-600' : 'bg-red-50 text-red-600'}`}>{insp.status}</span>
                         </div>
                         <div className="grid grid-cols-2 gap-2 mb-4">
-                            {Object.entries(insp.checklist).map(([key, val]) => (
+                            {Object.entries(insp.checklist && typeof insp.checklist === 'object' ? insp.checklist : {}).map(([key, val]) => (
                                 <div key={key} className="flex items-center gap-2 text-[9px] font-bold uppercase text-slate-500">
                                     {val ? <CheckCircle size={10} className="text-emerald-500"/> : <AlertTriangle size={10} className="text-red-500"/>}
                                     {key.replace('_', ' ')}

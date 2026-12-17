@@ -1916,6 +1916,18 @@ function parseOrCondition(
   return sqlParts.length > 0 ? `(${sqlParts.join(' OR ')})` : null;
 }
 
+const LEGACY_DEFAULT_SYSTEM_IDS = [
+  DEFAULT_SYSTEM_UUID,
+  'sys-vialivre-default',
+  'default-sys',
+  '43e370b2-2c60-cf5f-7886-e111e8213ffb'
+];
+
+export function isDefaultSystemId(val?: string | null): boolean {
+  if (!val) return true;
+  return LEGACY_DEFAULT_SYSTEM_IDS.includes(String(val).trim());
+}
+
 export async function fetchAllRows(
   tableName: string,
   queryFilters?: Record<string, any>,
@@ -1945,10 +1957,14 @@ export async function fetchAllRows(
     queryFilters?.bypassSystemId === 'true';
 
   if (!bypassSystemId && activeSystemId && colMap.has('system_id')) {
-    params.push(String(activeSystemId));
     if (options?.strictSystemId) {
+      params.push(String(activeSystemId));
       whereClauses.push(`"system_id" = $${params.length}`);
+    } else if (isDefaultSystemId(String(activeSystemId))) {
+      params.push(LEGACY_DEFAULT_SYSTEM_IDS);
+      whereClauses.push(`("system_id" = ANY($${params.length}::text[]) OR "system_id" IS NULL)`);
     } else {
+      params.push(String(activeSystemId));
       whereClauses.push(`("system_id" = $${params.length} OR "system_id" IS NULL)`);
     }
   }
@@ -1992,6 +2008,8 @@ export async function fetchAllRows(
 
   if (colMap.has('created_at')) {
     sql += ` ORDER BY "created_at" DESC NULLS LAST`;
+  } else if (colMap.has('updated_at')) {
+    sql += ` ORDER BY "updated_at" DESC NULLS LAST`;
   }
 
   if (queryFilters?.limit && !isNaN(Number(queryFilters.limit))) {
@@ -2012,8 +2030,8 @@ function prepareUsersSecurityPayload(payload: Record<string, any>, isUpdate: boo
 
   if (typeof rawPassword === 'string' && rawPassword.trim() !== '') {
     copy.password_hash = hashPassword(rawPassword.trim());
-  } else if (isUpdate) {
-    // Em atualização sem alteração de senha, não apaga o hash existente
+  } else if (isUpdate || !copy.password_hash || String(copy.password_hash).trim() === '') {
+    // Em atualização ou restauração sem alteração de senha, não apaga o hash existente
     delete copy.password_hash;
   }
 
@@ -2141,20 +2159,42 @@ export async function upsertRow(
       }
     }
 
-    // Fallback para conflito de chave única secundária (ex: activation_keys.key_code UNIQUE)
-    if (err?.code === '23505' && normTable === 'activation_keys' && payload.key_code) {
-      const updateCols: string[] = [];
-      const updateVals: any[] = [];
-      for (let i = 0; i < cols.length; i++) {
-        if (cols[i] === '"id"' || cols[i] === '"key_code"') continue;
-        updateVals.push(values[i]);
-        updateCols.push(`${cols[i]} = $${updateVals.length}`);
+    // Fallback para conflito de chave única secundária (código 23505)
+    if (err?.code === '23505') {
+      const candidateCols: string[] = [];
+      const detailMatch = String(err?.detail || '').match(/Key \(([^)]+)\)=/i);
+      if (detailMatch && detailMatch[1]) {
+        const extractedCol = detailMatch[1].replace(/["']/g, '').trim();
+        if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(extractedCol) && colMap.has(extractedCol)) {
+          candidateCols.push(extractedCol);
+        }
       }
-      if (updateCols.length > 0) {
-        updateVals.push(String(payload.key_code));
-        const byKeySql = `UPDATE public."activation_keys" SET ${updateCols.join(', ')} WHERE "key_code" = $${updateVals.length} RETURNING *`;
-        const upRes = await runQuery(byKeySql, updateVals);
-        if (upRes.rows.length > 0) return upRes.rows[0];
+      for (const fallbackCol of ['key_code', 'email', 'login_acesso', 'cnpj', 'plate', 'cpf']) {
+        if (!candidateCols.includes(fallbackCol) && colMap.has(fallbackCol) && payload[fallbackCol]) {
+          candidateCols.push(fallbackCol);
+        }
+      }
+
+      for (const conflictCol of candidateCols) {
+        if (payload[conflictCol] === undefined || payload[conflictCol] === null || payload[conflictCol] === '') continue;
+        const updateCols: string[] = [];
+        const updateVals: any[] = [];
+        for (let i = 0; i < cols.length; i++) {
+          if (cols[i] === '"id"' || cols[i] === `"${conflictCol}"`) continue;
+          updateVals.push(values[i]);
+          updateCols.push(`${cols[i]} = $${updateVals.length}`);
+        }
+        if (updateCols.length > 0) {
+          try {
+            updateVals.push(String(payload[conflictCol]));
+            const byKeySql = `UPDATE public."${normTable}" SET ${updateCols.join(', ')} WHERE "${conflictCol}"::text = $${updateVals.length} RETURNING *`;
+            const upRes = await runQuery(byKeySql, updateVals);
+            if (upRes.rows.length > 0) {
+              const saved = upRes.rows[0];
+              return normTable === 'users' ? sanitizeUserOutput(saved) : saved;
+            }
+          } catch {}
+        }
       }
     }
 
@@ -2612,19 +2652,61 @@ function prepareRestoredRecord(
   item.system_id = targetSystemId;
 
   if (table === 'companies') {
-    if (item.city && !item.cidade) item.cidade = item.city;
-    if (item.city && !item.address_city) item.address_city = item.city;
-    if (item.state && !item.uf) item.uf = item.state;
-    if (item.state && !item.address_state) item.address_state = item.state;
-    if (item.trade_name && !item.nome_fantasia) item.nome_fantasia = item.trade_name;
-    if (item.corporate_name && !item.razao_social) item.razao_social = item.corporate_name;
-    if (item.street && !item.logradouro) item.logradouro = item.street;
-    if (item.neighborhood && !item.bairro) item.bairro = item.neighborhood;
-    if ((item.zip || item.zip_code) && !item.cep) item.cep = item.zip || item.zip_code;
-    if (item.number && !item.numero) item.numero = item.number;
-    if (item.phone && !item.telefone) item.telefone = item.phone;
+    const compCity = item.address_city || item.cidade || item.city || '';
+    const compState = item.address_state || item.uf || item.state || '';
+    const compStreet = item.address_street || item.logradouro || item.street || '';
+    const compNumber = item.address_number || item.numero || item.number || '';
+    const compComp = item.address_complement || item.complemento || item.complement || '';
+    const compNeighborhood = item.address_neighborhood || item.bairro || item.neighborhood || '';
+    const compCep = item.cep || item.address_zip_code || item.zip_code || item.zip || '';
+    const compPhone = item.contact_phone || item.contactPhone || item.telefone || item.phone || '';
+    const compEmail = item.contact_email || item.email || '';
+    const compFantasy = item.nome_fantasia || item.trade_name || item.name || '';
+    const compRazao = item.razao_social || item.corporate_name || compFantasy || '';
+
+    if (compCity) {
+      item.city = compCity;
+      item.cidade = compCity;
+      item.address_city = compCity;
+    }
+    if (compState) {
+      item.state = compState;
+      item.uf = compState;
+      item.address_state = compState;
+    }
+    if (compStreet) {
+      item.logradouro = compStreet;
+      item.address_street = compStreet;
+    }
+    if (compNumber) {
+      item.numero = compNumber;
+      item.address_number = compNumber;
+    }
+    if (compComp) {
+      item.complemento = compComp;
+    }
+    if (compNeighborhood) {
+      item.bairro = compNeighborhood;
+      item.address_neighborhood = compNeighborhood;
+    }
+    if (compCep) {
+      item.cep = compCep;
+      item.address_zip_code = compCep;
+    }
+    if (compPhone) {
+      item.telefone = compPhone;
+      item.phone = compPhone;
+      item.contact_phone = compPhone;
+      item.contactPhone = compPhone;
+    }
+    if (compEmail) {
+      item.email = compEmail;
+      item.contact_email = compEmail;
+    }
+    if (compFantasy) item.nome_fantasia = compFantasy;
+    if (compRazao) item.razao_social = compRazao;
     if (!item.name || String(item.name).trim() === '') {
-      item.name = item.nome_fantasia || item.razao_social || 'Empresa Restaurada';
+      item.name = compFantasy || compRazao || 'Empresa Restaurada';
     }
     if (item.active === undefined) item.active = true;
   } else if (table === 'routes') {
@@ -2642,6 +2724,9 @@ function prepareRestoredRecord(
     if (!item.price && item.tarifa_integral) item.price = Number(item.tarifa_integral);
     if (!item.tarifa_integral && item.price) item.tarifa_integral = Number(item.price);
     if (item.active === undefined) item.active = true;
+    if (item.is_active === undefined) item.is_active = item.active !== false;
+    if (!item.status) item.status = item.active === false ? 'INATIVO' : 'ATIVO';
+
     const chosenColor = item.letreiro_cor || item.display_main_color || item.letreiro_principal_cor || '#ffaa00';
     item.letreiro_cor = chosenColor;
     item.display_main_color = chosenColor;
@@ -2649,11 +2734,56 @@ function prepareRestoredRecord(
     item.via1_cor = item.via1_cor || chosenColor;
     item.via2_cor = item.via2_cor || chosenColor;
     item.via3_cor = item.via3_cor || chosenColor;
+
+    // Reempacota __route_meta__ em sections para preservar legendas, observações, saídas simultâneas e autuante
+    const parseIfString = (v: any, fallback: any) => {
+      if (typeof v === 'string') {
+        try { return JSON.parse(v); } catch { return fallback; }
+      }
+      return v ?? fallback;
+    };
+
+    const parsedSchedule = parseIfString(item.schedule, { weekdays: [], saturday: [], sunday: [] });
+    item.schedule = parsedSchedule && typeof parsedSchedule === 'object' ? parsedSchedule : { weekdays: [], saturday: [], sunday: [] };
+    item.stops = Array.isArray(parseIfString(item.stops, [])) ? parseIfString(item.stops, []) : [];
+    item.payment_methods_accepted = Array.isArray(parseIfString(item.payment_methods_accepted, [])) ? parseIfString(item.payment_methods_accepted, []) : [];
+
+    const rawSections = parseIfString(item.sections, []);
+    const sectionsArr = Array.isArray(rawSections) ? rawSections : [];
+    const existingMeta = sectionsArr.find((s: any) => s && s.__route_meta__);
+    const cleanSections = sectionsArr.filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination));
+
+    const parsedLegends = parseIfString(item.route_legends, undefined);
+    const finalRouteLegends = Array.isArray(parsedLegends)
+      ? parsedLegends
+      : (Array.isArray(existingMeta?.route_legends) ? existingMeta.route_legends : undefined);
+    const finalScheduleObs = typeof item.schedule_observations === 'string'
+      ? item.schedule_observations
+      : (typeof existingMeta?.schedule_observations === 'string' ? existingMeta.schedule_observations : undefined);
+    const finalAutuante = item.empresa_autuante || existingMeta?.empresa_autuante || '';
+    const finalAutuanteId = item.empresa_autuante_id || existingMeta?.empresa_autuante_id || '';
+    const finalSimultaneous = Boolean(item.simultaneous_departures ?? existingMeta?.simultaneous_departures);
+
+    delete item.simultaneous_departures;
+    delete item.route_legends;
+    delete item.schedule_observations;
+
+    cleanSections.push({
+      __route_meta__: true,
+      letreiro_cor: chosenColor,
+      empresa_autuante: finalAutuante,
+      empresa_autuante_id: finalAutuanteId,
+      simultaneous_departures: finalSimultaneous,
+      ...(finalRouteLegends !== undefined ? { route_legends: finalRouteLegends } : {}),
+      ...(finalScheduleObs !== undefined ? { schedule_observations: finalScheduleObs } : {})
+    });
+    item.sections = cleanSections;
   } else if (table === 'vehicles') {
     if (!item.prefix || String(item.prefix).trim() === '') item.prefix = item.plate || '0000';
     if (!item.plate || String(item.plate).trim() === '') item.plate = `V-${String(item.prefix).slice(0, 6)}`;
     if (!item.model || String(item.model).trim() === '') item.model = 'Ônibus Executivo';
     if (!item.chassis && item.chassi) item.chassis = item.chassi;
+    if (!item.status) item.status = 'ATIVO';
     if (item.active === undefined) item.active = true;
     if (item.is_operational === undefined) item.is_operational = true;
   } else if (table === 'drivers') {
@@ -2677,19 +2807,46 @@ function prepareRestoredRecord(
   } else if (table === 'users') {
     if (item.login_acesso && !item.login) item.login = item.login_acesso;
     if (item.login_acesso && !item.username) item.username = item.login_acesso;
+    if (!item.login_acesso && (item.login || item.username)) item.login_acesso = item.login || item.username;
     if (item.full_name && !item.name) item.name = String(item.full_name).split(' ')[0];
     if (item.name && !item.full_name) item.full_name = item.name;
+    if (typeof item.permissions === 'string') {
+      try { item.permissions = JSON.parse(item.permissions); } catch { item.permissions = []; }
+    }
+    if (!Array.isArray(item.permissions)) item.permissions = [];
     if (item.active === undefined) item.active = true;
-    if (item.is_active === undefined) item.is_active = true;
-    if (!item.status) item.status = 'active';
+    if (item.is_active === undefined) item.is_active = item.active !== false;
+    if (!item.status) item.status = item.active === false ? 'INACTIVE' : 'active';
   } else if (table === 'cities') {
     if (!item.name || String(item.name).trim() === '') item.name = 'Município';
     if (!item.state || String(item.state).trim() === '') item.state = 'SP';
+    if (item.code === undefined || item.code === null || String(item.code).trim() === '') {
+      item.code = '1';
+    } else {
+      item.code = String(item.code);
+    }
     if (item.active === undefined) item.active = true;
     if (item.is_active === undefined) item.is_active = true;
+    if (!item.status) item.status = 'ATIVO';
   } else if (table === 'bus_stations' || table === 'bus_terminals' || table === 'ticket_booths' || table === 'role_configs') {
     if (!item.name || String(item.name).trim() === '') {
       item.name = table === 'bus_stations' ? 'Terminal Rodoviário' : table === 'bus_terminals' ? 'Terminal Urbano' : table === 'ticket_booths' ? 'Guichê Principal' : 'Cargo';
+    }
+    if (table === 'bus_stations' || table === 'bus_terminals') {
+      if (item.active === undefined) item.active = true;
+      if (item.is_active === undefined) item.is_active = true;
+      if (table === 'bus_stations' && item.deleted === undefined) item.deleted = false;
+      if (!item.address) {
+        const street = item.street || item.logradouro || '';
+        const num = item.number || item.numero || '';
+        const bairro = item.neighborhood || item.bairro || '';
+        const city = item.city || item.cidade || '';
+        const state = item.state || item.uf || '';
+        const cep = item.postal_code || item.cep || '';
+        if (street || city) {
+          item.address = `${street}${num ? `, ${num}` : ''}${bairro ? ` - ${bairro}` : ''}${city ? `, ${city}` : ''}${state ? ` - ${state}` : ''}${cep ? `, CEP: ${cep}` : ''}`.replace(/^,\s*/, '');
+        }
+      }
     }
   } else if (table === 'notices') {
     if (!item.title || String(item.title).trim() === '') item.title = 'Comunicado';
@@ -2777,6 +2934,50 @@ export interface RestoreBackupResult {
   errors: Array<{ table: string; id?: string; message: string }>;
 }
 
+export async function exportBackupData(
+  systemIdOverride?: string | null
+): Promise<{
+  exportedAt: string;
+  systemId: string;
+  tablesCount: number;
+  recordsCount: number;
+  data: Record<string, any[]>;
+}> {
+  if (!pool) {
+    throw new Error('Banco de dados PostgreSQL (DATABASE_URL) não configurado.');
+  }
+  if (!dbInitialized) {
+    await initDatabase();
+  }
+
+  const resolvedSysId =
+    systemIdOverride && !isDefaultSystemId(systemIdOverride)
+      ? String(systemIdOverride)
+      : DEFAULT_SYSTEM_UUID;
+
+  const tablesToExport = RESTORE_PRIORITY_ORDER.filter((t) => ALLOWED_TABLES.has(t));
+  const data: Record<string, any[]> = {};
+  let recordsCount = 0;
+
+  for (const tbl of tablesToExport) {
+    try {
+      const rows = await fetchAllRows(tbl, undefined, { systemId: resolvedSysId });
+      data[tbl] = Array.isArray(rows) ? rows : [];
+      recordsCount += data[tbl].length;
+    } catch {
+      data[tbl] = [];
+    }
+  }
+
+  return {
+    exportedAt: new Date().toISOString(),
+    systemId: resolvedSysId,
+    tablesCount: tablesToExport.length,
+    recordsCount,
+    data
+  };
+}
+
 export async function restoreBackupData(
   rawBackup: any,
   targetSystemIdOverride?: string | null
@@ -2789,9 +2990,7 @@ export async function restoreBackupData(
   }
 
   const targetSystemId =
-    targetSystemIdOverride &&
-    targetSystemIdOverride !== 'sys-vialivre-default' &&
-    targetSystemIdOverride !== 'default-sys'
+    targetSystemIdOverride && !isDefaultSystemId(targetSystemIdOverride)
       ? String(targetSystemIdOverride)
       : DEFAULT_SYSTEM_UUID;
 
@@ -2821,7 +3020,7 @@ export async function restoreBackupData(
     if (table === 'system_settings') {
       try {
         const existingRes = await runQuery(
-          `SELECT id FROM public.system_settings WHERE system_id = $1 LIMIT 1`,
+          `SELECT id FROM public.system_settings WHERE system_id = $1 OR system_id IS NULL LIMIT 1`,
           [targetSystemId]
         );
         if (existingRes.rows[0]?.id) {

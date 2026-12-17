@@ -52,6 +52,7 @@ export const RestorePanel: React.FC<RestorePanelProps> = ({
     recordsRestored: number;
     tablesRestored: number;
     failedCount: number;
+    errors?: Array<{ table: string; id?: string; message: string }>;
   } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -155,7 +156,8 @@ export const RestorePanel: React.FC<RestorePanelProps> = ({
       setRestoreSummary({
         recordsRestored: result.recordsRestored,
         tablesRestored: result.tablesRestored,
-        failedCount: result.failedCount
+        failedCount: result.failedCount,
+        errors: result.errors || []
       });
 
       if (result.recordsRestored === 0) {
@@ -319,17 +321,29 @@ export const RestorePanel: React.FC<RestorePanelProps> = ({
           </div>
 
           {restoreSuccess && restoreSummary && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-between gap-3 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 size={16} className="shrink-0" />
-                <span>
-                  {restoreSummary.recordsRestored} registros restaurados em {restoreSummary.tablesRestored} tabelas e sincronizados com a organização.
-                </span>
+            <div className="space-y-2">
+              <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-between gap-3 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 size={16} className="shrink-0" />
+                  <span>
+                    {restoreSummary.recordsRestored} registros restaurados em {restoreSummary.tablesRestored} tabelas e sincronizados com a organização.
+                  </span>
+                </div>
+                {restoreSummary.failedCount > 0 && (
+                  <span className="text-amber-600 dark:text-amber-400 text-[11px]">
+                    {restoreSummary.failedCount} com falha
+                  </span>
+                )}
               </div>
-              {restoreSummary.failedCount > 0 && (
-                <span className="text-amber-600 dark:text-amber-400 text-[11px]">
-                  {restoreSummary.failedCount} ignorado(s)
-                </span>
+              {restoreSummary.failedCount > 0 && restoreSummary.errors && restoreSummary.errors.length > 0 && (
+                <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/20 border border-amber-300/60 dark:border-amber-800/50 text-[10px] font-bold text-amber-800 dark:text-amber-300 space-y-1">
+                  <p className="uppercase font-black">Avisos durante restauração:</p>
+                  {restoreSummary.errors.slice(0, 5).map((errItem, idx) => (
+                    <p key={idx} className="font-mono">
+                      [{errItem.table}] {errItem.message}
+                    </p>
+                  ))}
+                </div>
               )}
             </div>
           )}

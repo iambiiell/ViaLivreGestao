@@ -67,10 +67,31 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
     return [...(ticketBooths || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [ticketBooths]);
 
+  const formatPlatformsList = (raw: any): string => {
+    if (Array.isArray(raw)) {
+      return raw.map((p: any) => String(p ?? '').trim()).filter(Boolean).join(', ');
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            return parsed.map((p: any) => String(p ?? '').trim()).filter(Boolean).join(', ');
+          }
+        } catch {}
+      }
+      return trimmed;
+    }
+    return '';
+  };
+
   // Helper to parse stored address string
-  const parseStoredAddress = (addr: string) => {
-    if (!addr) return { cepVal: '', logVal: '', barVal: '', cidVal: '', estVal: '', numVal: '', compVal: '' };
-    
+  const parseStoredAddress = (addr?: string | null) => {
+    if (!addr || typeof addr !== 'string') {
+      return { cepVal: '', logVal: '', barVal: '', cidVal: '', estVal: '', numVal: '', compVal: '' };
+    }
+
     let cepVal = '';
     const cepMatch = addr.match(/CEP:\s*([0-9\-]+)/i);
     if (cepMatch) cepVal = cepMatch[1];
@@ -84,7 +105,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
 
     const parts = addr.split(',').map(p => p.trim());
     if (parts.length >= 1) logVal = parts[0];
-    
+
     if (parts.length >= 2) {
       const rest = parts[1];
       const dashSplit = rest.split('-').map(p => p.trim());
@@ -116,12 +137,15 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
   // Filtered Stations
   const filteredStations = useMemo(() => {
     return (busStations || [])
-      .filter(s => 
-        (s.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.address || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.platforms || '').toLowerCase().includes(searchTerm.toLowerCase())
-      )
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .filter(s => {
+        const platformsText = formatPlatformsList(s.platforms).toLowerCase();
+        return (
+          (s.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+          (s.address || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+          platformsText.includes(searchTerm.toLowerCase())
+        );
+      })
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [busStations, searchTerm]);
 
   // Station Handlers
@@ -129,22 +153,22 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
     setErrors(new Set());
     setFormError(null);
     setSelectedBoothIdToCopy('');
-    if (station) { 
-      setEditingStationId(station.id); 
-      setName(station.name); 
+    if (station) {
+      const raw = station as any;
+      setEditingStationId(station.id);
+      setName(station.name || '');
       const parsed = parseStoredAddress(station.address);
-      setCep(parsed.cepVal);
-      setLogradouro(parsed.logVal);
-      setBairro(parsed.barVal);
-      setCidade(parsed.cidVal);
-      setEstado(parsed.estVal);
-      setNumber(parsed.numVal);
-      setComplement(parsed.compVal);
-      setPlatforms(station.platforms);
-    } 
-    else { 
-      setEditingStationId(null); 
-      setName(''); 
+      setCep(raw.postal_code || raw.cep || parsed.cepVal);
+      setLogradouro(raw.street || raw.logradouro || parsed.logVal);
+      setBairro(raw.neighborhood || raw.bairro || parsed.barVal);
+      setCidade(raw.city || raw.cidade || parsed.cidVal);
+      setEstado(raw.state || raw.uf || parsed.estVal);
+      setNumber(raw.number || raw.numero || parsed.numVal);
+      setComplement(raw.complement || raw.complemento || parsed.compVal);
+      setPlatforms(formatPlatformsList(station.platforms));
+    } else {
+      setEditingStationId(null);
+      setName('');
       setCep('');
       setLogradouro('');
       setBairro('');
@@ -314,7 +338,7 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
       { key: 'number', label: 'Número', valid: !!number.trim() },
       { key: 'bairro', label: 'Bairro', valid: !!bairro.trim() },
       { key: 'cidade', label: 'Cidade', valid: !!cidade.trim() },
-      { key: 'platforms', label: 'Plataformas', valid: platforms.split(',').map(p => p.trim()).filter(Boolean).length > 0 },
+      { key: 'platforms', label: 'Plataformas', valid: formatPlatformsList(platforms).split(',').map(p => p.trim()).filter(Boolean).length > 0 },
     ]);
 
     if (!result.isValid) {
@@ -491,14 +515,18 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                 <div className="pt-2 border-t border-slate-50 dark:border-zinc-800/50">
                   <span className="text-[8px] font-black text-slate-400 uppercase tracking-wider block mb-2">Plataformas Disponíveis:</span>
                   <div className="flex flex-wrap gap-1.5">
-                    {station.platforms.split(',').map((p, idx) => (
-                      <span 
-                        key={idx} 
-                        className="px-2.5 py-1 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 text-[8px] font-black rounded-lg border border-slate-200 dark:border-zinc-700"
-                      >
-                        {p.trim()}
-                      </span>
-                    ))}
+                    {formatPlatformsList(station.platforms)
+                      .split(',')
+                      .map((p) => p.trim())
+                      .filter(Boolean)
+                      .map((p, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2.5 py-1 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 text-[8px] font-black rounded-lg border border-slate-200 dark:border-zinc-700"
+                        >
+                          {p}
+                        </span>
+                      ))}
                   </div>
                 </div>
               </div>

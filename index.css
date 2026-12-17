@@ -360,8 +360,8 @@
   }
 
   /* SYSTEM-WIDE TRANSLUCENT SURFACES (Cards, Menus, Cadastros, Tables, Forms) */
-  :root:not(.glass-disabled):not(.dark) .bg-white:not(button):not(input):not(select):not(.no-glass),
-  html.glass-enabled:not(.glass-disabled):not(.dark) .bg-white:not(button):not(input):not(select):not(.no-glass) {
+  :root:not(.glass-disabled):not(.dark) .bg-white:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.glass-enabled:not(.glass-disabled):not(.dark) .bg-white:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]) {
     background: rgba(255, 255, 255, 0.82) !important;
     border-color: rgba(226, 232, 240, 0.85) !important;
     box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.05) !important;
@@ -369,12 +369,12 @@
     -webkit-backdrop-filter: blur(16px) saturate(180%);
   }
 
-  :root.dark:not(.glass-disabled) .bg-zinc-900:not(button):not(input):not(select):not(.no-glass),
-  :root.dark:not(.glass-disabled) .bg-zinc-950:not(button):not(input):not(select):not(.no-glass),
-  html.dark:not(.glass-disabled) .bg-zinc-900:not(button):not(input):not(select):not(.no-glass),
-  html.dark:not(.glass-disabled) .bg-zinc-950:not(button):not(input):not(select):not(.no-glass),
-  html.glass-enabled.dark:not(.glass-disabled) .bg-zinc-900:not(button):not(input):not(select):not(.no-glass),
-  html.glass-enabled.dark:not(.glass-disabled) .bg-zinc-950:not(button):not(input):not(select):not(.no-glass) {
+  :root.dark:not(.glass-disabled) .bg-zinc-900:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  :root.dark:not(.glass-disabled) .bg-zinc-950:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.dark:not(.glass-disabled) .bg-zinc-900:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.dark:not(.glass-disabled) .bg-zinc-950:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.glass-enabled.dark:not(.glass-disabled) .bg-zinc-900:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.glass-enabled.dark:not(.glass-disabled) .bg-zinc-950:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]) {
     background: rgba(18, 18, 24, 0.84) !important;
     border-color: rgba(255, 255, 255, 0.12) !important;
     box-shadow: 0 14px 40px -8px rgba(0, 0, 0, 0.50) !important;
@@ -383,18 +383,18 @@
   }
 
   /* Inner sub-containers, table headers and stat boxes */
-  :root:not(.glass-disabled) .bg-slate-50:not(button):not(input),
-  :root:not(.glass-disabled) .bg-slate-50\/50:not(button):not(input),
-  html.glass-enabled .bg-slate-50:not(button):not(input),
-  html.glass-enabled .bg-slate-50\/50:not(button):not(input) {
+  :root:not(.glass-disabled) .bg-slate-50:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  :root:not(.glass-disabled) .bg-slate-50\/50:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.glass-enabled .bg-slate-50:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.glass-enabled .bg-slate-50\/50:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]) {
     background: rgba(241, 245, 249, 0.70) !important;
   }
 
-  :root.dark:not(.glass-disabled) .bg-zinc-800:not(button):not(input),
-  :root.dark:not(.glass-disabled) .bg-zinc-800\/50:not(button):not(input),
-  :root.dark:not(.glass-disabled) .bg-zinc-900\/30:not(button):not(input),
-  html.glass-enabled.dark .bg-zinc-800:not(button):not(input),
-  html.glass-enabled.dark .bg-zinc-800\/50:not(button):not(input) {
+  :root.dark:not(.glass-disabled) .bg-zinc-800:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  :root.dark:not(.glass-disabled) .bg-zinc-800\/50:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  :root.dark:not(.glass-disabled) .bg-zinc-900\/30:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.glass-enabled.dark .bg-zinc-800:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]),
+  html.glass-enabled.dark .bg-zinc-800\/50:not(button):not(input):not(select):not(option):not(.no-glass):not(.dropdown-menu):not([role="listbox"]):not([role="menu"]) {
     background: rgba(39, 39, 42, 0.65) !important;
   }
 
@@ -470,36 +470,80 @@
     -webkit-backdrop-filter: none !important;
   }
 
-  /* Inner Form, Body and Scroll Areas inside Modals MUST BE TRANSPARENT to preserve the Glass Window effect */
+  /* Inner Form, Body and Scroll Areas inside Modals MUST BE TRANSPARENT to preserve the Glass Window effect,
+     EXCEPT floating dropdowns / listboxes (.absolute, [role="listbox"], [role="menu"], .dropdown-menu) */
   :root:not(.glass-disabled) .fixed.inset-0 form,
   :root:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"] form,
-  :root:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"] .overflow-y-auto,
-  :root:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"] .custom-scrollbar,
-  :root:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"] > div.flex-1,
+  :root:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  :root:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"] .custom-scrollbar:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  :root:not(.glass-disabled) .fixed.inset-0 [class*="max-w-"] > div.flex-1:not(.absolute):not(.no-glass),
   :root:not(.glass-disabled) .fixed.inset-0 [class*="rounded-[3rem]"] form,
-  :root:not(.glass-disabled) .fixed.inset-0 [class*="rounded-[3rem]"] .overflow-y-auto,
+  :root:not(.glass-disabled) .fixed.inset-0 [class*="rounded-[3rem]"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
   :root:not(.glass-disabled) .fixed.inset-0 [class*="rounded-3xl"] form,
-  :root:not(.glass-disabled) .fixed.inset-0 [class*="rounded-3xl"] .overflow-y-auto,
+  :root:not(.glass-disabled) .fixed.inset-0 [class*="rounded-3xl"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
   :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] form,
   :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"] form,
-  :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .overflow-y-auto,
-  :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .custom-scrollbar,
-  :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"] > div.flex-1,
+  :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .custom-scrollbar:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  :root:not(.glass-disabled) div[class*="fixed"][class*="inset-0"] [class*="max-w-"] > div.flex-1:not(.absolute):not(.no-glass),
   html.glass-enabled .fixed.inset-0 form,
   html.glass-enabled .fixed.inset-0 [class*="max-w-"] form,
-  html.glass-enabled .fixed.inset-0 [class*="max-w-"] .overflow-y-auto,
-  html.glass-enabled .fixed.inset-0 [class*="max-w-"] .custom-scrollbar,
-  html.glass-enabled .fixed.inset-0 [class*="max-w-"] > div.flex-1,
+  html.glass-enabled .fixed.inset-0 [class*="max-w-"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  html.glass-enabled .fixed.inset-0 [class*="max-w-"] .custom-scrollbar:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  html.glass-enabled .fixed.inset-0 [class*="max-w-"] > div.flex-1:not(.absolute):not(.no-glass),
   html.glass-enabled .fixed.inset-0 [class*="rounded-[3rem]"] form,
-  html.glass-enabled .fixed.inset-0 [class*="rounded-[3rem]"] .overflow-y-auto,
+  html.glass-enabled .fixed.inset-0 [class*="rounded-[3rem]"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
   html.glass-enabled .fixed.inset-0 [class*="rounded-3xl"] form,
-  html.glass-enabled .fixed.inset-0 [class*="rounded-3xl"] .overflow-y-auto,
+  html.glass-enabled .fixed.inset-0 [class*="rounded-3xl"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
   html.glass-enabled div[class*="fixed"][class*="inset-0"] form,
   html.glass-enabled div[class*="fixed"][class*="inset-0"] [class*="max-w-"] form,
-  html.glass-enabled div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .overflow-y-auto,
-  html.glass-enabled div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .custom-scrollbar,
-  html.glass-enabled div[class*="fixed"][class*="inset-0"] [class*="max-w-"] > div.flex-1 {
+  html.glass-enabled div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .overflow-y-auto:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  html.glass-enabled div[class*="fixed"][class*="inset-0"] [class*="max-w-"] .custom-scrollbar:not(.absolute):not([role="listbox"]):not([role="menu"]):not(.dropdown-menu):not(.no-glass),
+  html.glass-enabled div[class*="fixed"][class*="inset-0"] [class*="max-w-"] > div.flex-1:not(.absolute):not(.no-glass) {
     background: transparent !important;
+  }
+
+  /* Menus Suspensos / Dropdowns Flutuantes (sempre legíveis e com fundo sólido quando o Efeito Vidro está ativo) */
+  :root:not(.dark) .fixed.inset-0 .absolute[class*="z-"].overflow-y-auto,
+  :root:not(.dark) .fixed.inset-0 .absolute[class*="z-"].custom-scrollbar,
+  :root:not(.dark) .absolute[class*="z-"].overflow-y-auto,
+  :root:not(.dark) .fixed.inset-0 [role="listbox"],
+  :root:not(.dark) .fixed.inset-0 [role="menu"],
+  :root:not(.dark) .dropdown-menu,
+  :root:not(.dark) [role="listbox"],
+  :root:not(.dark) [role="menu"],
+  html:not(.dark).glass-enabled .fixed.inset-0 .absolute[class*="z-"].overflow-y-auto,
+  html:not(.dark).glass-enabled .fixed.inset-0 [role="listbox"],
+  html:not(.dark).glass-enabled .dropdown-menu,
+  html:not(.dark).glass-enabled [role="listbox"] {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: rgba(203, 213, 225, 0.95) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 20px 45px -10px rgba(15, 23, 42, 0.25) !important;
+  }
+
+  :root.dark .fixed.inset-0 .absolute[class*="z-"].overflow-y-auto,
+  :root.dark .fixed.inset-0 .absolute[class*="z-"].custom-scrollbar,
+  :root.dark .absolute[class*="z-"].overflow-y-auto,
+  :root.dark .fixed.inset-0 [role="listbox"],
+  :root.dark .fixed.inset-0 [role="menu"],
+  :root.dark .dropdown-menu,
+  :root.dark [role="listbox"],
+  :root.dark [role="menu"],
+  html.dark.glass-enabled .fixed.inset-0 .absolute[class*="z-"].overflow-y-auto,
+  html.dark.glass-enabled .fixed.inset-0 [role="listbox"],
+  html.dark.glass-enabled .dropdown-menu,
+  html.dark.glass-enabled [role="listbox"] {
+    background: #14141a !important;
+    background-color: #14141a !important;
+    color: #ffffff !important;
+    border-color: rgba(63, 63, 70, 0.95) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 22px 50px -10px rgba(0, 0, 0, 0.75) !important;
   }
 
   /* Modal Headers & Footers Translucency within Glass Popups */
@@ -718,6 +762,36 @@
     color: #ffffff !important;
     font-weight: 700 !important;
     border-color: #27272a !important;
+  }
+
+  /* Opções nativas e controles dos menus suspensos (<select>) sempre opacos no modo vidro */
+  :root:not(.dark) select,
+  :root:not(.dark) .fixed.inset-0 select,
+  html:not(.dark):not(.glass-disabled) select,
+  html:not(.dark):not(.glass-disabled) .fixed.inset-0 select,
+  html:not(.dark) select,
+  html:not(.dark) select option,
+  html:not(.dark) select optgroup {
+    color-scheme: light;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  :root.dark select,
+  :root.dark .fixed.inset-0 select,
+  html.dark:not(.glass-disabled) select,
+  html.dark:not(.glass-disabled) .fixed.inset-0 select,
+  html.dark select,
+  html.dark select option,
+  html.dark select optgroup,
+  .dark select,
+  .dark select option,
+  .dark select optgroup {
+    color-scheme: dark;
+    background: #18181b !important;
+    background-color: #18181b !important;
+    color: #ffffff !important;
   }
 
   :root:not(.dark) input::placeholder,

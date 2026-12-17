@@ -493,7 +493,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Live Search Results Dropdown */}
         {isSearchFocused && activeSearch.trim().length > 0 && (
-          <div className="absolute top-full mt-2 left-0 w-full min-w-[360px] max-w-[480px] bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl border border-slate-200/80 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden z-50 animate-in fade-in slide-in-from-top-2 duration-150 max-h-[70vh] flex flex-col">
+          <div role="listbox" className="no-glass dropdown-menu absolute top-full mt-2 left-0 w-full min-w-[360px] max-w-[480px] bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden z-50 animate-in fade-in slide-in-from-top-2 duration-150 max-h-[70vh] flex flex-col">
             <div className="p-3 border-b border-slate-100 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-zinc-900/70 flex justify-between items-center">
               <span className="text-[10px] font-black uppercase text-slate-400 dark:text-zinc-500 tracking-wider">
                 Resultados para "{activeSearch}" ({searchResults?.totalMatches || 0})

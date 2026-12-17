@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { BusRoute, RouteStatus, Company, City, User, LedColor, RouteSection, TicketingConfig, Trip, TicketSale, BusStation, SystemSettings } from '../types';
-import { Plus, Navigation, Trash2, X, Pencil, Save, Clock, ListChecks, Type, Search, LayoutGrid, Palette, Zap, Binary, Hash, ArrowRight, BarChart3, Users, DollarSign, Activity, FileSpreadsheet, Crosshair, Minimize2, MapPin, Bus, Download, FolderArchive, Tag, Sparkles, Building2, FileText } from 'lucide-react';
+import { Plus, Navigation, Trash2, X, Pencil, Save, Clock, ListChecks, Type, Search, LayoutGrid, Palette, Zap, Binary, Hash, ArrowRight, BarChart3, Users, DollarSign, Activity, FileSpreadsheet, Crosshair, Minimize2, MapPin, Bus, Download, FolderArchive, Tag, Sparkles, Building2, FileText, ChevronDown, ChevronUp } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { db } from '../services/database';
 import { postgresClient } from '../services/database';
@@ -128,6 +128,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   const [newTimes, setNewTimes] = useState({ weekdays: '', saturday: '', sunday: '' });
   const [bulkInput, setBulkInput] = useState({ weekdays: '', saturday: '', sunday: '' });
   const [showBulk, setShowBulk] = useState({ weekdays: false, saturday: false, sunday: false });
+  const [collapsedDays, setCollapsedDays] = useState<Record<'weekdays' | 'saturday' | 'sunday', boolean>>({
+    weekdays: false,
+    saturday: false,
+    sunday: false,
+  });
+  const toggleDayCollapsed = (dayKey: 'weekdays' | 'saturday' | 'sunday') => {
+    setCollapsedDays(prev => ({ ...prev, [dayKey]: !prev[dayKey] }));
+  };
   const [focusedRouteId, setFocusedRouteId] = useState<string | null>(null);
 
   // Timetable PNG Export State
@@ -1502,6 +1510,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     setFormError(null);
     setSelectedScope('');
     setShowAllScopes(false);
+    setCollapsedDays({ weekdays: false, saturday: false, sunday: false });
     if (route) {
         setEditingId(route.id);
         let resolvedSimultaneous = Boolean(route.simultaneous_departures);
@@ -2886,8 +2895,32 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                           </div>
                         )}
 
-                        {['weekdays', 'saturday', 'sunday'].map(dayId => {
-                          const rawDayItems = (formData.schedule?.[dayId as keyof typeof formData.schedule] || [])
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                            Seções por Dia da Semana (clique no título para recolher ou expandir)
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setCollapsedDays({ weekdays: true, saturday: true, sunday: true })}
+                              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-[10px] font-black uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <ChevronUp size={13} />
+                              <span>Recolher Todos</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCollapsedDays({ weekdays: false, saturday: false, sunday: false })}
+                              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-[10px] font-black uppercase flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <ChevronDown size={13} />
+                              <span>Expandir Todos</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {(['weekdays', 'saturday', 'sunday'] as const).map(dayId => {
+                          const rawDayItems = (formData.schedule?.[dayId] || [])
                             .filter(t => (t.section_name || '') === (selectedScope || ''));
 
                           const baseDayItems = formData.simultaneous_departures
@@ -2911,202 +2944,236 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             return null;
                           }
 
+                          const isDayCollapsed = collapsedDays[dayId];
+                          const dayLabel = dayId === 'weekdays' ? 'Dias Úteis' : dayId === 'saturday' ? 'Sábados' : 'Domingos';
+
                           return (
-                            <div key={dayId} className="bg-slate-50 dark:bg-zinc-900 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-8 border-2 border-slate-200 dark:border-zinc-800">
-                                <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4 mb-6">
-                                    <div className="flex flex-wrap items-center gap-3">
-                                        <h4 className="text-lg sm:text-xl font-black text-indigo-500 uppercase">{dayId === 'weekdays' ? 'Dias Úteis' : dayId === 'saturday' ? 'Sábados' : 'Domingos'}</h4>
-                                        <span className="px-3 py-1 bg-yellow-400 text-slate-900 border-2 border-slate-950 dark:border-zinc-800 font-extrabold text-[10px] rounded-full uppercase shadow-sm">
+                            <div key={dayId} className="bg-slate-50 dark:bg-zinc-900 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-6 border-2 border-slate-200 dark:border-zinc-800 transition-all">
+                                <div className={`flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4 ${isDayCollapsed ? 'mb-0' : 'mb-6'}`}>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleDayCollapsed(dayId)}
+                                      aria-expanded={!isDayCollapsed}
+                                      className="flex flex-wrap items-center gap-3 text-left group cursor-pointer rounded-xl py-1 pr-2 transition-colors"
+                                      title={isDayCollapsed ? `Expandir horários de ${dayLabel}` : `Esconder horários de ${dayLabel}`}
+                                    >
+                                        <span className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors border ${isDayCollapsed ? 'bg-white dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-500 dark:text-zinc-300 group-hover:border-indigo-400 group-hover:text-indigo-500' : 'bg-indigo-600 border-indigo-600 text-white'}`}>
+                                          {isDayCollapsed ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
+                                        </span>
+                                        <h4 className="text-lg sm:text-xl font-black text-indigo-500 uppercase group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">{dayLabel}</h4>
+                                        <span className="px-3 py-1 bg-yellow-400 text-[#020617] border-2 border-slate-950 dark:border-zinc-800 font-extrabold text-[10px] rounded-full uppercase shadow-sm tabular-nums">
                                             {visibleDayItems.length} horário{visibleDayItems.length !== 1 ? 's' : ''}
                                         </span>
-                                    </div>
-                                    <div className="flex flex-wrap items-end gap-2 w-full lg:w-auto">
-                                        {formData.simultaneous_departures ? (
-                                          <div className="px-3.5 py-3 bg-amber-100 dark:bg-amber-950/50 border-2 border-amber-400 rounded-2xl font-black text-[10px] uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
-                                            <span>★ Paradas Simultâneas (Ida e Volta)</span>
-                                          </div>
-                                        ) : (
-                                          <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
-                                              <span className="text-[8px] font-black uppercase text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]" title={selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}>
-                                                  {selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}
-                                              </span>
-                                              <select 
-                                                  className="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-0"
-                                                  value={selectedDirection}
-                                                  onChange={e => setSelectedDirection(e.target.value as 'IDA' | 'VOLTA')}
-                                                  title="Selecione o sentido de partida"
-                                              >
-                                                  <option value="IDA">IDA (Saída: {formData.origin || 'Ponto de Origem'})</option>
-                                                  <option value="VOLTA">VOLTA (Saída: {formData.destination || 'Ponto de Destino'})</option>
-                                              </select>
-                                          </div>
+                                        {isDayCollapsed && (
+                                          <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-zinc-500">
+                                            • Oculto (clique para mostrar)
+                                          </span>
                                         )}
-                                        <input 
-                                            type="time" 
-                                            className="px-4 sm:px-6 py-3 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-base sm:text-xl dark:text-white w-32 sm:w-40"
-                                            value={newTimes[dayId as keyof typeof newTimes]}
-                                            onChange={e => setNewTimes(prev => ({ ...prev, [dayId]: e.target.value }))}
-                                        />
-                                        <button onClick={() => addTime(dayId as any)} className="p-3 bg-indigo-600 text-white rounded-xl shadow-lg shrink-0" title="Adicionar Horário Único"><Plus size={16}/></button>
-                                        <button 
-                                            type="button" 
-                                            onClick={() => setShowBulk(prev => ({ ...prev, [dayId]: !prev[dayId] }))} 
-                                            className={`p-3 rounded-xl shadow-lg transition-all shrink-0 ${showBulk[dayId as keyof typeof showBulk] ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950' : 'bg-slate-200 hover:bg-slate-300 dark:bg-zinc-700 dark:text-zinc-300 text-slate-700'}`}
-                                            title="Importação em Massa"
-                                        >
-                                            <FileSpreadsheet size={16}/>
-                                        </button>
-                                        {rawDayItems.length > 0 && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleClearDayTimes(dayId as 'weekdays' | 'saturday' | 'sunday')}
-                                            className="px-3 py-3 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white dark:bg-red-950/40 dark:hover:bg-red-600 dark:text-red-400 dark:hover:text-white border border-red-200 dark:border-red-800/70 rounded-xl shadow-sm transition-all shrink-0 flex items-center gap-1.5 text-[10px] font-black uppercase cursor-pointer"
-                                            title={`Apagar todos os horários de ${dayId === 'weekdays' ? 'Dias Úteis' : dayId === 'saturday' ? 'Sábados' : 'Domingos'}`}
-                                          >
-                                            <Trash2 size={14} />
-                                            <span>Apagar Todos</span>
-                                          </button>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {showBulk[dayId as keyof typeof showBulk] && (
-                                    <div className="mb-6 p-4 sm:p-5 bg-white dark:bg-zinc-800 border-2 border-dashed border-yellow-400 rounded-3xl animate-in fade-in zoom-in-95">
-                                        <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-                                            <label className="text-[11px] font-black uppercase text-indigo-500 tracking-wider">Importação Rápida em Massa ({selectedScope ? `Seção: ${selectedScope}` : 'Rota Integral'})</label>
-                                            <button 
-                                                type="button" 
-                                                onClick={() => setShowBulk(prev => ({ ...prev, [dayId]: false }))} 
-                                                className="text-[9px] font-black text-red-500 uppercase hover:underline"
-                                            >
-                                                Fechar
-                                            </button>
-                                        </div>
-                                        <p className="text-[9px] text-slate-400 dark:text-zinc-500 uppercase font-bold mb-3">Insira horários separados por espaço, vírgula ou quebra de linha. Exemplo: 06:15, 07:30, 08:45, 10:00</p>
-                                        <div className="flex flex-col sm:flex-row gap-3">
-                                            <textarea 
-                                                rows={2}
-                                                className="flex-1 min-w-0 px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[11px] dark:text-white uppercase placeholder-slate-300 focus:border-yellow-400 outline-none transition-all resize-none"
-                                                placeholder="Ex: 06:00, 08:30, 12:15, 15:45, 20:00"
-                                                value={bulkInput[dayId as keyof typeof bulkInput]}
-                                                onChange={e => setBulkInput(prev => ({ ...prev, [dayId]: e.target.value }))}
-                                            />
-                                            <button 
-                                                type="button" 
-                                                onClick={() => addBulkTimes(dayId as any)}
-                                                className="px-6 py-3.5 sm:py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black uppercase text-[10px] tracking-wider shadow-lg transition-all sm:self-end shrink-0"
-                                            >
-                                                Importar
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-
-                                <div className="flex flex-wrap gap-3">
-                                    {visibleDayItems.map((item, idx) => (
-                                        <div key={idx} className={`px-4 py-3 bg-white dark:bg-zinc-800 rounded-2xl border-2 shadow-sm flex flex-col min-w-[140px] justify-between transition-all hover:border-yellow-400 ${isLegendAuditActive ? 'border-yellow-400 ring-2 ring-yellow-400/25' : ''}`}>
-                                            <div className="flex items-center justify-between gap-2">
-                                                <div className="flex items-center gap-2">
-                                                  <span className="text-xl font-black font-mono dark:text-zinc-100">{item.time}</span>
-                                                  {/* Prévia visual instantânea do símbolo da legenda */}
-                                                  {item.legend_symbol ? (
-                                                    <div className="inline-flex items-center gap-1 bg-yellow-400 text-slate-950 rounded-lg p-0.5 border border-yellow-500 shadow-xs">
-                                                      <button 
-                                                        type="button"
-                                                        onClick={() => {
-                                                          setActiveLegendTimeContext({
-                                                            day: dayId as any,
-                                                            time: item.time,
-                                                            direction: item.direction,
-                                                            section_name: item.section_name,
-                                                            currentSymbol: item.legend_symbol,
-                                                            originalSymbol: item.legend_symbol,
-                                                            currentText: item.legend_text || ''
-                                                          });
-                                                          setLegendModalOpen(true);
-                                                        }}
-                                                        className="px-1.5 py-0.5 font-black text-xs font-mono inline-flex items-center gap-1 cursor-pointer hover:bg-yellow-500 rounded transition-colors"
-                                                        title={`Legenda: ${item.legend_symbol} (${item.legend_text || ''}) - Clique para editar`}
-                                                      >
-                                                        <span>{item.legend_symbol}</span>
-                                                      </button>
-                                                      <button
-                                                        type="button"
-                                                        onClick={(e) => {
-                                                          e.stopPropagation();
-                                                          handleRemoveLegendFromSingleTime(dayId as any, item.time, item.direction, item.section_name);
-                                                        }}
-                                                        className="p-0.5 hover:bg-red-600 hover:text-white rounded transition-colors"
-                                                        title={`Remover a legenda ${item.legend_symbol} apenas deste horário (${item.time})`}
-                                                      >
-                                                        <X size={11} className="stroke-[3]" />
-                                                      </button>
-                                                    </div>
-                                                  ) : (
-                                                    <button 
-                                                      type="button"
-                                                      onClick={() => {
-                                                        setActiveLegendTimeContext({
-                                                          day: dayId as any,
-                                                          time: item.time,
-                                                          direction: item.direction,
-                                                          section_name: item.section_name,
-                                                          currentSymbol: '',
-                                                          originalSymbol: undefined,
-                                                          currentText: ''
-                                                        });
-                                                        setLegendModalOpen(true);
-                                                      }}
-                                                      className="p-1 text-slate-300 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
-                                                      title="Adicionar símbolo / legenda a este horário"
-                                                    >
-                                                      <Tag size={14}/>
-                                                    </button>
-                                                  )}
-                                                </div>
-                                                <div className="flex items-center gap-0.5">
-                                                  {item.legend_symbol && (
-                                                    <button 
-                                                      type="button"
-                                                      onClick={() => {
-                                                        setActiveLegendTimeContext({
-                                                          day: dayId as any,
-                                                          time: item.time,
-                                                          direction: item.direction,
-                                                          section_name: item.section_name,
-                                                          currentSymbol: item.legend_symbol,
-                                                          originalSymbol: item.legend_symbol,
-                                                          currentText: item.legend_text || ''
-                                                        });
-                                                        setLegendModalOpen(true);
-                                                      }}
-                                                      className="text-amber-500 hover:text-amber-600 p-1 rounded hover:bg-amber-50 dark:hover:bg-amber-950/30"
-                                                      title="Editar horários e detalhes desta legenda"
-                                                    >
-                                                      <Pencil size={12} />
-                                                    </button>
-                                                  )}
-                                                  <button onClick={() => removeTime(dayId as any, item.time, item.direction, item.section_name)} className="text-red-400 hover:text-red-600 p-1" title="Excluir Horário"><Trash2 size={14}/></button>
-                                                </div>
-                                            </div>
-
-                                            {/* Detalhe da legenda abaixo do horário */}
-                                            {item.legend_text && (
-                                              <div className="mt-1 px-2 py-0.5 bg-amber-50 dark:bg-amber-950/40 rounded-lg border border-amber-200/80 dark:border-amber-900/60 flex items-center gap-1 max-w-full">
-                                                <span className="font-mono text-[9px] font-black text-amber-700 dark:text-amber-300 shrink-0">{item.legend_symbol}</span>
-                                                <span className="text-[9px] font-bold text-amber-800 dark:text-amber-200 truncate">{item.legend_text}</span>
+                                    </button>
+                                    <div className="flex flex-wrap items-end gap-2 w-full lg:w-auto justify-end">
+                                        {!isDayCollapsed && (
+                                          <>
+                                            {formData.simultaneous_departures ? (
+                                              <div className="px-3.5 py-3 bg-amber-100 dark:bg-amber-950/50 border-2 border-amber-400 rounded-2xl font-black text-[10px] uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                                                <span>★ Paradas Simultâneas (Ida e Volta)</span>
+                                              </div>
+                                            ) : (
+                                              <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
+                                                  <span className="text-[8px] font-black uppercase text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]" title={selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}>
+                                                      {selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}
+                                                  </span>
+                                                  <select 
+                                                      className="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-0"
+                                                      value={selectedDirection}
+                                                      onChange={e => setSelectedDirection(e.target.value as 'IDA' | 'VOLTA')}
+                                                      title="Selecione o sentido de partida"
+                                                  >
+                                                      <option value="IDA">IDA (Saída: {formData.origin || 'Ponto de Origem'})</option>
+                                                      <option value="VOLTA">VOLTA (Saída: {formData.destination || 'Ponto de Destino'})</option>
+                                                  </select>
                                               </div>
                                             )}
-
-                                            <span className={`text-[8px] font-black uppercase mt-1 ${item.section_name ? 'text-indigo-500' : 'text-slate-400'}`}>
-                                                {item.section_name ? `Seção: ${item.section_name}` : 'Rota Integral'}
-                                            </span>
-                                        </div>
-                                      ))}
-                                    {visibleDayItems.length === 0 && (
-                                        <p className="text-[10px] font-black text-slate-400 uppercase italic py-2">Nenhum horário cadastrado para {selectedScope ? `seção "${selectedScope}"` : 'rota integral'} nesta direção.</p>
-                                    )}
+                                            <input 
+                                                type="time" 
+                                                className="px-4 sm:px-6 py-3 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-base sm:text-xl dark:text-white w-32 sm:w-40"
+                                                value={newTimes[dayId]}
+                                                onChange={e => setNewTimes(prev => ({ ...prev, [dayId]: e.target.value }))}
+                                            />
+                                            <button type="button" onClick={() => addTime(dayId)} className="p-3 bg-indigo-600 text-white rounded-xl shadow-lg shrink-0" title="Adicionar Horário Único"><Plus size={16}/></button>
+                                            <button 
+                                                type="button" 
+                                                onClick={() => setShowBulk(prev => ({ ...prev, [dayId]: !prev[dayId] }))} 
+                                                className={`p-3 rounded-xl shadow-lg transition-all shrink-0 ${showBulk[dayId] ? 'bg-yellow-400 text-[#020617] border-2 border-slate-950' : 'bg-slate-200 hover:bg-slate-300 dark:bg-zinc-700 dark:text-zinc-300 text-slate-700'}`}
+                                                title="Importação em Massa"
+                                            >
+                                                <FileSpreadsheet size={16}/>
+                                            </button>
+                                            {rawDayItems.length > 0 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleClearDayTimes(dayId)}
+                                                className="px-3 py-3 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white dark:bg-red-950/40 dark:hover:bg-red-600 dark:text-red-400 dark:hover:text-white border border-red-200 dark:border-red-800/70 rounded-xl shadow-sm transition-all shrink-0 flex items-center gap-1.5 text-[10px] font-black uppercase cursor-pointer"
+                                                title={`Apagar todos os horários de ${dayLabel}`}
+                                              >
+                                                <Trash2 size={14} />
+                                                <span>Apagar Todos</span>
+                                              </button>
+                                            )}
+                                          </>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleDayCollapsed(dayId)}
+                                          className="px-3.5 py-3 rounded-xl bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 hover:border-indigo-400 text-slate-700 dark:text-zinc-200 font-black text-[10px] uppercase flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                                          title={isDayCollapsed ? `Mostrar horários de ${dayLabel}` : `Esconder horários de ${dayLabel}`}
+                                        >
+                                          {isDayCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                                          <span>{isDayCollapsed ? 'Mostrar' : 'Esconder'}</span>
+                                        </button>
+                                    </div>
                                 </div>
+
+                                {!isDayCollapsed && (
+                                  <>
+                                    {showBulk[dayId] && (
+                                        <div className="mb-6 p-4 sm:p-5 bg-white dark:bg-zinc-800 border-2 border-dashed border-yellow-400 rounded-3xl animate-in fade-in zoom-in-95">
+                                            <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
+                                                <label className="text-[11px] font-black uppercase text-indigo-500 tracking-wider">Importação Rápida em Massa ({selectedScope ? `Seção: ${selectedScope}` : 'Rota Integral'})</label>
+                                                <button 
+                                                    type="button" 
+                                                    onClick={() => setShowBulk(prev => ({ ...prev, [dayId]: false }))} 
+                                                    className="text-[9px] font-black text-red-500 uppercase hover:underline"
+                                                >
+                                                    Fechar
+                                                </button>
+                                            </div>
+                                            <p className="text-[9px] text-slate-400 dark:text-zinc-500 uppercase font-bold mb-3">Insira horários separados por espaço, vírgula ou quebra de linha. Exemplo: 06:15, 07:30, 08:45, 10:00</p>
+                                            <div className="flex flex-col sm:flex-row gap-3">
+                                                <textarea 
+                                                    rows={2}
+                                                    className="flex-1 min-w-0 px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[11px] dark:text-white uppercase placeholder-slate-300 focus:border-yellow-400 outline-none transition-all resize-none"
+                                                    placeholder="Ex: 06:00, 08:30, 12:15, 15:45, 20:00"
+                                                    value={bulkInput[dayId]}
+                                                    onChange={e => setBulkInput(prev => ({ ...prev, [dayId]: e.target.value }))}
+                                                />
+                                                <button 
+                                                    type="button" 
+                                                    onClick={() => addBulkTimes(dayId)}
+                                                    className="px-6 py-3.5 sm:py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black uppercase text-[10px] tracking-wider shadow-lg transition-all sm:self-end shrink-0"
+                                                >
+                                                    Importar
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="flex flex-wrap gap-3">
+                                        {visibleDayItems.map((item, idx) => (
+                                            <div key={idx} className={`px-4 py-3 bg-white dark:bg-zinc-800 rounded-2xl border-2 shadow-sm flex flex-col min-w-[140px] justify-between transition-all hover:border-yellow-400 ${isLegendAuditActive ? 'border-yellow-400 ring-2 ring-yellow-400/25' : ''}`}>
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-2">
+                                                      <span className="text-xl font-black font-mono dark:text-zinc-100">{item.time}</span>
+                                                      {/* Prévia visual instantânea do símbolo da legenda */}
+                                                      {item.legend_symbol ? (
+                                                        <div className="inline-flex items-center gap-1 bg-yellow-400 text-[#020617] rounded-lg p-0.5 border border-yellow-500 shadow-xs">
+                                                          <button 
+                                                            type="button" 
+                                                            onClick={() => {
+                                                              setActiveLegendTimeContext({
+                                                                day: dayId,
+                                                                time: item.time,
+                                                                direction: item.direction,
+                                                                section_name: item.section_name,
+                                                                currentSymbol: item.legend_symbol,
+                                                                originalSymbol: item.legend_symbol,
+                                                                currentText: item.legend_text || ''
+                                                              });
+                                                              setLegendModalOpen(true);
+                                                            }}
+                                                            className="px-1.5 py-0.5 font-black text-xs font-mono inline-flex items-center gap-1 cursor-pointer hover:bg-yellow-500 rounded transition-colors"
+                                                            title={`Legenda: ${item.legend_symbol} (${item.legend_text || ''}) - Clique para editar`}
+                                                          >
+                                                            <span>{item.legend_symbol}</span>
+                                                          </button>
+                                                          <button 
+                                                            type="button" 
+                                                            onClick={(e) => {
+                                                              e.stopPropagation();
+                                                              handleRemoveLegendFromSingleTime(dayId, item.time, item.direction, item.section_name);
+                                                            }}
+                                                            className="p-0.5 hover:bg-red-600 hover:text-white rounded transition-colors"
+                                                            title={`Remover a legenda ${item.legend_symbol} apenas deste horário (${item.time})`}
+                                                          >
+                                                            <X size={11} className="stroke-[3]" />
+                                                          </button>
+                                                        </div>
+                                                      ) : (
+                                                        <button 
+                                                          type="button" 
+                                                          onClick={() => {
+                                                            setActiveLegendTimeContext({
+                                                              day: dayId,
+                                                              time: item.time,
+                                                              direction: item.direction,
+                                                              section_name: item.section_name,
+                                                              currentSymbol: '',
+                                                              originalSymbol: undefined,
+                                                              currentText: ''
+                                                            });
+                                                            setLegendModalOpen(true);
+                                                          }}
+                                                          className="p-1 text-slate-300 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
+                                                          title="Adicionar símbolo / legenda a este horário"
+                                                        >
+                                                          <Tag size={14}/>
+                                                        </button>
+                                                      )}
+                                                    </div>
+                                                    <div className="flex items-center gap-0.5">
+                                                      {item.legend_symbol && (
+                                                        <button 
+                                                          type="button" 
+                                                          onClick={() => {
+                                                            setActiveLegendTimeContext({
+                                                              day: dayId,
+                                                              time: item.time,
+                                                              direction: item.direction,
+                                                              section_name: item.section_name,
+                                                              currentSymbol: item.legend_symbol,
+                                                              originalSymbol: item.legend_symbol,
+                                                              currentText: item.legend_text || ''
+                                                            });
+                                                            setLegendModalOpen(true);
+                                                          }}
+                                                          className="text-amber-500 hover:text-amber-600 p-1 rounded hover:bg-amber-50 dark:hover:bg-amber-950/30"
+                                                          title="Editar horários e detalhes desta legenda"
+                                                        >
+                                                          <Pencil size={12} />
+                                                        </button>
+                                                      )}
+                                                      <button type="button" onClick={() => removeTime(dayId, item.time, item.direction, item.section_name)} className="text-red-400 hover:text-red-600 p-1" title="Excluir Horário"><Trash2 size={14}/></button>
+                                                    </div>
+                                                </div>
+
+                                                {/* Detalhe da legenda abaixo do horário */}
+                                                {item.legend_text && (
+                                                  <div className="mt-1 px-2 py-0.5 bg-amber-50 dark:bg-amber-950/40 rounded-lg border border-amber-200/80 dark:border-amber-900/60 flex items-center gap-1 max-w-full">
+                                                    <span className="font-mono text-[9px] font-black text-amber-700 dark:text-amber-300 shrink-0">{item.legend_symbol}</span>
+                                                    <span className="text-[9px] font-bold text-amber-800 dark:text-amber-200 truncate">{item.legend_text}</span>
+                                                  </div>
+                                                )}
+
+                                                <span className={`text-[8px] font-black uppercase mt-1 ${item.section_name ? 'text-indigo-500' : 'text-slate-400'}`}>
+                                                    {item.section_name ? `Seção: ${item.section_name}` : 'Rota Integral'}
+                                                </span>
+                                            </div>
+                                          ))}
+                                        {visibleDayItems.length === 0 && (
+                                            <p className="text-[10px] font-black text-slate-400 uppercase italic py-2">Nenhum horário cadastrado para {selectedScope ? `seção "${selectedScope}"` : 'rota integral'} nesta direção.</p>
+                                        )}
+                                    </div>
+                                  </>
+                                )}
                             </div>
                           );
                         })}

@@ -1,5 +1,6 @@
 import { db } from './database';
 import { AppNotification } from '../types';
+import { safeLocalStorage } from '../utils/storage';
 
 export interface MockNotificationRecord {
   id: string;
@@ -63,12 +64,13 @@ export class MockNotificationService {
     adminId: string,
     adminEmail: string,
     fileName: string,
-    downloadLink: string,
-    systemId?: string
+    downloadLink?: string,
+    systemId?: string,
+    snapshotId?: string
   ): Promise<{ email: MockNotificationRecord; push: MockNotificationRecord; systemNotifId: string }> {
-    
     const title = `💾 Backup Automático Concluído`;
     const statusText = `SUCESSO`;
+    const safeLink = downloadLink && !downloadLink.startsWith('blob:') ? downloadLink : undefined;
     const body = `Olá, Administrador. O backup automático dos seus dados do sistema ViaLivre foi concluído com sucesso às ${new Date().toLocaleTimeString('pt-BR')}.\n\n` +
                  `Status: ${statusText}\n` +
                  `Nome do Arquivo: ${fileName}\n` +
@@ -79,7 +81,7 @@ export class MockNotificationService {
       adminEmail,
       `[ViaLivre] Cópia de Segurança Concluída (${statusText})`,
       body,
-      downloadLink
+      safeLink
     );
 
     // 2. Send Simulated Push Notification
@@ -87,7 +89,7 @@ export class MockNotificationService {
       adminId,
       title,
       `Cópia de segurança '${fileName}' concluída com ${statusText}. Toque para salvar e baixar os dados em JSON.`,
-      downloadLink
+      safeLink
     );
 
     // 3. Create a real AppNotification inside DB so that details appear on Dashboard/Alerts panel
@@ -98,14 +100,15 @@ export class MockNotificationService {
         system_id: systemId,
         user_id: adminId,
         title,
-        message: `O backup semanal automático de dados do sistema foi realizado com sucesso. Arquivo: ${fileName}. Status: OK. Você pode baixar os dados exportados utilizando o botão de download no link anexado a esta notificação.`,
+        message: `O backup automático de dados do sistema foi realizado com sucesso. Arquivo: ${fileName}. Você pode baixar a cópia em JSON utilizando o botão anexado a esta notificação.`,
         type: 'SUCCESS',
         category: 'SYSTEM',
         target_role: 'ADMIN',
         is_read: false,
         created_at: new Date().toISOString(),
         metadata: {
-          download_url: downloadLink,
+          ...(safeLink ? { download_url: safeLink } : {}),
+          ...(snapshotId ? { snapshot_id: snapshotId } : {}),
           file_name: fileName,
           sender_service: 'MockNotificationService',
           notification_channels: ['EMAIL', 'PUSH'],
@@ -130,32 +133,28 @@ export class MockNotificationService {
 
   private static saveToHistory(record: MockNotificationRecord) {
     try {
-      const historyStr = localStorage.getItem('vialivre_mock_notification_log') || '[]';
+      const historyStr = safeLocalStorage.getItem('vialivre_mock_notification_log') || '[]';
       let history: MockNotificationRecord[] = [];
       try {
         history = JSON.parse(historyStr);
+        if (!Array.isArray(history)) history = [];
       } catch {
         history = [];
       }
       history.unshift(record);
-      // Controle FIFO com limite de 50 registros para resguardar o localStorage
       const trimmed = history.slice(0, 50);
-      try {
-        localStorage.setItem('vialivre_mock_notification_log', JSON.stringify(trimmed));
-      } catch (quotaErr) {
-        console.warn('[QUOTA_RECOVERY] Espaço de armazenamento reduzido. Aplicando limpeza FIFO emergencial em notificações simuladas.');
-        localStorage.setItem('vialivre_mock_notification_log', JSON.stringify(trimmed.slice(0, 15)));
-      }
+      safeLocalStorage.setItem('vialivre_mock_notification_log', JSON.stringify(trimmed));
     } catch (e) {
-      console.warn('Erro ao salvar histórico de notificações simuladas no localStorage:', e);
+      console.warn('Erro ao salvar histórico de notificações:', e);
     }
   }
 
   static getHistory(): MockNotificationRecord[] {
     try {
-      const historyStr = localStorage.getItem('vialivre_mock_notification_log') || '[]';
-      return JSON.parse(historyStr);
-    } catch (e) {
+      const historyStr = safeLocalStorage.getItem('vialivre_mock_notification_log') || '[]';
+      const parsed = JSON.parse(historyStr);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
       return [];
     }
   }

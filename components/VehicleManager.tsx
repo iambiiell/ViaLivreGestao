@@ -189,14 +189,14 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
   }, [vehicles]);
 
   const filteredVehicles = useMemo(() => {
-    return vehicles.filter(v => 
+    return vehicles.filter(v =>
       matchesQuickStatus(isVehicleActive(v), statusFilter) && (
-        v.prefix.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        v.plate.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (v.prefix || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (v.plate || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (v.chassis || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (v.model || '').toLowerCase().includes(searchTerm.toLowerCase())
       )
-    ).sort((a, b) => a.prefix.localeCompare(b.prefix, undefined, { numeric: true }));
+    ).sort((a, b) => (a.prefix || '').localeCompare(b.prefix || '', undefined, { numeric: true }));
   }, [vehicles, searchTerm, statusFilter]);
 
   const getLastInspectionDate = (vehicleId: string) => {

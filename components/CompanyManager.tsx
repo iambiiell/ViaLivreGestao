@@ -86,7 +86,7 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
   const filteredBooths = useMemo(() => {
     return (ticketBooths || [])
         .filter(b => matchesQuickStatus(isBoothActive(b), statusFilter) && ((b.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || (b.cnpj || '').includes(searchTerm)))
-        .sort((a, b) => a.name.localeCompare(b.name));
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [ticketBooths, searchTerm, statusFilter]);
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -717,8 +717,12 @@ const CompanyCard = ({ company, onDuplicate, onEdit, onDelete, isDeleting, setDe
             </div>
         </div>
         <div className="space-y-1 text-[9px] text-slate-500 dark:text-zinc-400 font-bold uppercase flex-1 transition-colors">
-            <p className="flex items-center gap-1"><MapPin size={12}/> {company.address_city} - {company.address_state}</p>
-            <p className="flex items-center gap-1"><Phone size={12}/> {company.contact_phone}</p>
+            <p className="flex items-center gap-1">
+              <MapPin size={12}/> {[company.address_city || company.city || company.cidade, company.address_state || company.state || company.uf].filter(Boolean).join(' - ') || 'Localização não informada'}
+            </p>
+            <p className="flex items-center gap-1">
+              <Phone size={12}/> {company.contact_phone || company.telefone || company.phone || 'Sem telefone'}
+            </p>
         </div>
         <div className="flex gap-2 pt-4 border-t border-slate-50 dark:border-zinc-800 justify-end mt-4 transition-colors">
             <button onClick={onDuplicate} title="Duplicar Empresa" className="p-3 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/10 rounded-xl transition-all"><Copy size={18} /></button>
@@ -751,8 +755,10 @@ const BoothCard = ({ booth, onDuplicate, onEdit, onDelete, isDeleting, setDeleti
         </div>
         <div className="space-y-1 text-[9px] text-slate-500 dark:text-zinc-400 font-bold uppercase flex-1 transition-colors">
             <p className="flex items-center gap-1"><UserCheck size={12}/> {booth.booth_manager || 'SEM GERENTE'}</p>
-            <p className="flex items-center gap-1"><MapPin size={12}/> {booth.address_city} - {booth.address_state}</p>
-            <p className="flex items-center gap-1"><Phone size={12}/> {booth.phone}</p>
+            <p className="flex items-center gap-1">
+              <MapPin size={12}/> {[booth.address_city || booth.city, booth.address_state || booth.state].filter(Boolean).join(' - ') || 'Localização não informada'}
+            </p>
+            <p className="flex items-center gap-1"><Phone size={12}/> {booth.phone || booth.telefone || 'Sem telefone'}</p>
         </div>
         <div className="flex gap-2 pt-4 border-t border-slate-50 dark:border-zinc-800 justify-end mt-4 transition-colors">
             <button onClick={onDuplicate} title="Duplicar Guichê" className="p-3 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/10 rounded-xl transition-all"><Copy size={18} /></button>

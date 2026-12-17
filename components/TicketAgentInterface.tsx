@@ -1653,7 +1653,7 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                                             placeholder="DIGITE A ORIGEM"
                                           />
                                           {showOriginDropdown && originSearch && (
-                                              <div className="absolute z-50 w-full mt-1 bg-white dark:bg-zinc-800 border-2 border-slate-100 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
+                                              <div role="listbox" className="no-glass absolute z-50 w-full mt-1 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
                                                   {availableOrigins.map(o => (
                                                       <button key={o} onClick={() => { setOriginSearch(o); setShowOriginDropdown(false); }} className="w-full px-6 py-3 text-left text-[10px] font-black uppercase hover:bg-yellow-400 hover:text-slate-900 transition-colors dark:text-white dark:hover:text-slate-900">
                                                           {o}
@@ -1676,7 +1676,7 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                                             placeholder="DIGITE O DESTINO"
                                           />
                                           {showDestinationDropdown && destinationSearch && (
-                                              <div className="absolute z-50 w-full mt-1 bg-white dark:bg-zinc-800 border-2 border-slate-100 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
+                                              <div role="listbox" className="no-glass absolute z-50 w-full mt-1 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
                                                   {availableDestinations.map(d => (
                                                       <button key={d} onClick={() => { setDestinationSearch(d); setShowDestinationDropdown(false); }} className="w-full px-6 py-3 text-left text-[10px] font-black uppercase hover:bg-yellow-400 hover:text-slate-900 transition-colors dark:text-white dark:hover:text-slate-900">
                                                           {d}

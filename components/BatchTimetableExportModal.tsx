@@ -732,8 +732,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             // Convert base64 dataUrl to pure base64 string
             const base64Data = dataUrl.split(',')[1];
 
-            // Sanitize filename parts keeping "Grade Horária - (Empresa Atuante)"
-            const cleanCompLabel = sanitizeFilenamePart(rawActingDisplay) || 'ViaLivre';
+            // Sanitize filename parts: keep only route/line info on files inside the ZIP
+            // ("Grade Horária - Empresa" is applied exclusively to the ZIP archive name)
             const cleanLineCode = sanitizeFilenamePart(lineCodeStr);
             const cleanOrigin = sanitizeFilenamePart(currentRoute.origin || 'Origem') || 'Origem';
             const cleanDest = sanitizeFilenamePart(currentRoute.destination || 'Destino') || 'Destino';
@@ -741,10 +741,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               ? `${cleanLineCode} - ${cleanOrigin} x ${cleanDest}`
               : `${cleanOrigin} x ${cleanDest}`;
 
-            let baseEntryName =
-              total === 1
-                ? `Grade Horária - ${cleanCompLabel}`
-                : `Grade Horária - ${cleanCompLabel} - ${routeDetail}`;
+            const baseEntryName = routeDetail;
             let candidateFilename = `${baseEntryName}.png`;
             let dupIdx = 2;
             while (usedZipEntryNames.has(candidateFilename.toLowerCase())) {

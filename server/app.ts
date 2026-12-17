@@ -18,6 +18,8 @@ import {
   resolveRootAdminSystemId,
   restoreBackupData,
   extractBackupTablesMap,
+  exportBackupData,
+  isDefaultSystemId,
   generateUUID,
   DEFAULT_SYSTEM_UUID
 } from './db';
@@ -437,6 +439,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   });
 
+  app.get('/api/backup/export', async (req, res) => {
+    const rawSystemId = getSystemIdFromRequest(req);
+    const systemId = rawSystemId && !isDefaultSystemId(rawSystemId) ? rawSystemId : DEFAULT_SYSTEM_UUID;
+    const isDownload = req.query.download === '1' || req.query.download === 'true';
+
+    try {
+      const exported = await exportBackupData(systemId);
+      if (isDownload) {
+        const safeDate = exported.exportedAt.slice(0, 10);
+        const fileName = `vialivre_backup_${safeDate}.json`;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+        return res.send(JSON.stringify(exported.data, null, 2));
+      }
+
+      return res.json({
+        success: true,
+        metadata: {
+          exportedAt: exported.exportedAt,
+          systemId: exported.systemId,
+          tablesCount: exported.tablesCount,
+          recordsCount: exported.recordsCount
+        },
+        data: exported.data
+      });
+    } catch (err: any) {
+      console.error('[API/BACKUP/EXPORT] Erro ao exportar backup:', err?.message || err);
+      return res.status(getDbErrorStatus(err)).json({
+        success: false,
+        error: err?.message || 'Erro ao gerar backup completo no banco de dados.'
+      });
+    }
+  });
+
   // ==========================================
   // 5. AI UTILITIES
   // ==========================================
@@ -664,12 +700,47 @@ Responda em formato JSON estrito:
   // 7. EMAIL DISPATCH API (NODEMAILER / SMTP + FALLBACK)
   // ==========================================
   app.post('/api/email/send', async (req, res) => {
-    const { to, subject, text, code, purpose, fileName, attachmentDataUrl } = req.body || {};
+    const {
+      to,
+      subject,
+      text,
+      code,
+      purpose,
+      fileName,
+      attachmentDataUrl,
+      attachmentText,
+      backupData
+    } = req.body || {};
     if (!to || !subject) {
       return res.status(400).json({ error: 'to and subject are required' });
     }
 
     const smtp = getSmtpConfig();
+
+    const attachments: any[] = [];
+    if (typeof attachmentText === 'string' && attachmentText.length > 0) {
+      attachments.push({
+        filename: fileName || 'backup_vialivre.json',
+        content: Buffer.from(attachmentText, 'utf8'),
+        contentType: 'application/json; charset=utf-8'
+      });
+    } else if (backupData && typeof backupData === 'object') {
+      attachments.push({
+        filename: fileName || 'backup_vialivre.json',
+        content: Buffer.from(JSON.stringify(backupData, null, 2), 'utf8'),
+        contentType: 'application/json; charset=utf-8'
+      });
+    } else if (attachmentDataUrl && typeof attachmentDataUrl === 'string' && attachmentDataUrl.startsWith('data:')) {
+      try {
+        const base64Part = attachmentDataUrl.split(',')[1];
+        if (base64Part) {
+          attachments.push({
+            filename: fileName || 'backup_vialivre.json',
+            content: Buffer.from(base64Part, 'base64')
+          });
+        }
+      } catch {}
+    }
 
     if (smtp.configured) {
       try {
@@ -679,25 +750,12 @@ Responda em formato JSON estrito:
           secure: smtp.secure,
           connectionTimeout: 10000,
           greetingTimeout: 10000,
-          socketTimeout: 15000,
+          socketTimeout: 20000,
           auth: {
             user: smtp.user,
             pass: smtp.pass
           }
         });
-
-        const attachments: any[] = [];
-        if (attachmentDataUrl && typeof attachmentDataUrl === 'string' && attachmentDataUrl.startsWith('data:')) {
-          try {
-            const base64Part = attachmentDataUrl.split(',')[1];
-            if (base64Part) {
-              attachments.push({
-                filename: fileName || 'backup_vialivre.json',
-                content: Buffer.from(base64Part, 'base64')
-              });
-            }
-          } catch {}
-        }
 
         await transporter.sendMail({
           from: smtp.from,
@@ -710,6 +768,7 @@ Responda em formato JSON estrito:
         console.log(`[EMAIL_SMTP_SENT] Para: ${to} | Assunto: ${subject} | Propósito: ${purpose || 'ALERT'}`);
         return res.json({
           success: true,
+          delivered: true,
           provider: 'nodemailer-smtp',
           to,
           subject,
@@ -717,19 +776,182 @@ Responda em formato JSON estrito:
           timestamp: new Date().toISOString()
         });
       } catch (smtpErr: any) {
-        console.warn('[EMAIL_SMTP_WARN] Falha ao enviar via SMTP, registrando log local:', smtpErr?.message || smtpErr);
+        const errMessage = smtpErr?.message || 'Falha na conexão com servidor SMTP';
+        console.error('[EMAIL_SMTP_ERROR] Falha ao enviar via SMTP:', errMessage);
+        return res.status(502).json({
+          success: false,
+          delivered: false,
+          provider: 'smtp-error',
+          to,
+          subject,
+          status: 'failed',
+          error: errMessage,
+          timestamp: new Date().toISOString()
+        });
       }
     }
 
-    console.log(`[EMAIL_DISPATCH] Para: ${to} | Assunto: ${subject} | Código: ${code || 'N/A'} | Propósito: ${purpose || 'GENERAL'}`);
-    res.json({
+    console.log(`[EMAIL_DISPATCH_SIMULATED] Para: ${to} | Assunto: ${subject} | Código: ${code || 'N/A'} | Propósito: ${purpose || 'GENERAL'}`);
+    return res.json({
       success: true,
+      delivered: false,
       provider: 'simulated',
       to,
       subject,
-      status: 'sent',
+      status: 'simulated',
+      reason: 'Servidor SMTP não configurado (defina SMTP_HOST, SMTP_USER e SMTP_PASS nas variáveis de ambiente).',
       timestamp: new Date().toISOString()
     });
+  });
+
+  app.post('/api/backup/email', async (req, res) => {
+    const { to, fileName, subject, backupData, systemId: bodySystemId } = req.body || {};
+    const targetEmail = typeof to === 'string' ? to.trim() : '';
+    if (!targetEmail || !targetEmail.includes('@')) {
+      return res.status(400).json({
+        success: false,
+        delivered: false,
+        error: 'Informe um e-mail de destino válido para envio do backup.'
+      });
+    }
+
+    const rawSystemId = bodySystemId || getSystemIdFromRequest(req);
+    const systemId = rawSystemId && !isDefaultSystemId(String(rawSystemId)) ? String(rawSystemId) : DEFAULT_SYSTEM_UUID;
+
+    try {
+      let tablesPayload: Record<string, any> | null = null;
+      let tablesCount = 0;
+      let recordsCount = 0;
+
+      if (backupData && typeof backupData === 'object') {
+        tablesPayload = backupData as Record<string, any>;
+        tablesCount = Object.keys(tablesPayload).length;
+        recordsCount = Object.values(tablesPayload).reduce<number>(
+          (acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0),
+          0
+        );
+      } else {
+        const exported = await exportBackupData(systemId);
+        tablesPayload = exported.data;
+        tablesCount = exported.tablesCount;
+        recordsCount = exported.recordsCount;
+      }
+
+      const jsonStr = JSON.stringify(tablesPayload, null, 2);
+      const byteSize = Buffer.byteLength(jsonStr, 'utf8');
+      const approxSize =
+        byteSize >= 1024 * 1024
+          ? `${(byteSize / (1024 * 1024)).toFixed(2)} MB`
+          : `${(byteSize / 1024).toFixed(2)} KB`;
+
+      const nowStr = new Date().toISOString();
+      const resolvedFileName =
+        (typeof fileName === 'string' && fileName.trim()) ||
+        `vialivre_backup_${nowStr.slice(0, 10)}.json`;
+      const resolvedSubject =
+        (typeof subject === 'string' && subject.trim()) ||
+        `[ViaLivre Gestão] Cópia de Backup do Sistema — ${new Date().toLocaleDateString('pt-BR')}`;
+
+      const emailText = [
+        'Prezado(a) Administrador(a),',
+        '',
+        'Segue em anexo a cópia de segurança completa do banco de dados do sistema ViaLivre Gestão.',
+        '',
+        `Arquivo: ${resolvedFileName}`,
+        `Tamanho: ${approxSize}`,
+        `Tabelas incluídas: ${tablesCount}`,
+        `Registros exportados: ${recordsCount}`,
+        `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
+        '',
+        'Guarde este arquivo em local seguro. Para restaurar, acesse Sistema > Restaurar Dados e selecione este arquivo .JSON.',
+        '',
+        'Atenciosamente,',
+        'ViaLivre Gestão Corporativa'
+      ].join('\n');
+
+      const smtp = getSmtpConfig();
+      if (!smtp.configured) {
+        console.log(`[BACKUP_EMAIL_SIMULATED] Destino: ${targetEmail} | Arquivo: ${resolvedFileName} (${approxSize})`);
+        return res.json({
+          success: true,
+          delivered: false,
+          provider: 'simulated',
+          to: targetEmail,
+          fileName: resolvedFileName,
+          approxSize,
+          tablesCount,
+          recordsCount,
+          status: 'simulated',
+          reason: 'Servidor SMTP não configurado no servidor (variáveis SMTP_HOST, SMTP_USER e SMTP_PASS).',
+          timestamp: nowStr
+        });
+      }
+
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtp.host,
+          port: smtp.port,
+          secure: smtp.secure,
+          connectionTimeout: 10000,
+          greetingTimeout: 10000,
+          socketTimeout: 25000,
+          auth: {
+            user: smtp.user,
+            pass: smtp.pass
+          }
+        });
+
+        await transporter.sendMail({
+          from: smtp.from,
+          to: targetEmail,
+          subject: resolvedSubject,
+          text: emailText,
+          attachments: [
+            {
+              filename: resolvedFileName,
+              content: Buffer.from(jsonStr, 'utf8'),
+              contentType: 'application/json; charset=utf-8'
+            }
+          ]
+        });
+
+        console.log(`[BACKUP_EMAIL_SENT] Para: ${targetEmail} | Arquivo: ${resolvedFileName} (${approxSize})`);
+        return res.json({
+          success: true,
+          delivered: true,
+          provider: 'nodemailer-smtp',
+          to: targetEmail,
+          fileName: resolvedFileName,
+          approxSize,
+          tablesCount,
+          recordsCount,
+          status: 'sent',
+          timestamp: nowStr
+        });
+      } catch (smtpErr: any) {
+        const errMessage = smtpErr?.message || 'Erro ao enviar e-mail de backup pelo servidor SMTP';
+        console.error('[BACKUP_EMAIL_ERROR]', errMessage);
+        return res.status(502).json({
+          success: false,
+          delivered: false,
+          provider: 'smtp-error',
+          to: targetEmail,
+          fileName: resolvedFileName,
+          approxSize,
+          tablesCount,
+          recordsCount,
+          status: 'failed',
+          error: errMessage,
+          timestamp: nowStr
+        });
+      }
+    } catch (err: any) {
+      return res.status(getDbErrorStatus(err)).json({
+        success: false,
+        delivered: false,
+        error: err?.message || 'Erro ao preparar backup para envio por e-mail.'
+      });
+    }
   });
 
   // Garante resposta JSON 404 para qualquer sub-rota desconhecida em /api/* (nunca HTML)

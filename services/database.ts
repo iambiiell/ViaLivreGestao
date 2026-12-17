@@ -1255,6 +1255,20 @@ function normalizeNumericFields(obj: any): any {
   return next;
 }
 
+function parseMaybeJson<T = any>(val: any, fallback: T): T {
+  if (val === undefined || val === null) return fallback;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return fallback;
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return val as T;
+}
+
 function enrichRow<T>(table: TableName, rawItem: any): T {
   if (!rawItem || typeof rawItem !== 'object') return rawItem;
   const item = normalizeNumericFields(rawItem);
@@ -1291,7 +1305,8 @@ function enrichRow<T>(table: TableName, rawItem: any): T {
   }
 
   if (table === 'routes') {
-    const rawSections = Array.isArray(item?.sections) ? item.sections : [];
+    const parsedSections = parseMaybeJson<any[]>(item?.sections, []);
+    const rawSections = Array.isArray(parsedSections) ? parsedSections : [];
     const realSections = rawSections
       .filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination))
       .map((s: any) => ({
@@ -1303,13 +1318,22 @@ function enrichRow<T>(table: TableName, rawItem: any): T {
       }));
     const meta = rawSections.find((s: any) => s && s.__route_meta__);
     const routeColor = item.letreiro_cor || item.display_main_color || item.letreiro_principal_cor || meta?.letreiro_cor || '#ffaa00';
+    const parsedSchedule = parseMaybeJson(item.schedule, item.schedule || {});
+    const parsedStops = parseMaybeJson<any[]>(item.stops, []);
+    const parsedLegends = parseMaybeJson<any[] | undefined>(item.route_legends, undefined);
+
     return {
       ...item,
+      code: item.code ?? '',
+      origin: item.origin ?? '',
+      destination: item.destination ?? '',
       price: toNum(item.price),
       toll: toNum(item.toll),
       boarding_fee: toNum(item.boarding_fee),
       fees: toNum(item.fees),
       sections: realSections,
+      schedule: parsedSchedule,
+      stops: Array.isArray(parsedStops) ? parsedStops : [],
       letreiro_cor: routeColor,
       display_main_color: routeColor,
       letreiro_principal_cor: routeColor,
@@ -1319,8 +1343,8 @@ function enrichRow<T>(table: TableName, rawItem: any): T {
       empresa_autuante: item.empresa_autuante || meta?.empresa_autuante || '',
       empresa_autuante_id: item.empresa_autuante_id || meta?.empresa_autuante_id || '',
       simultaneous_departures: Boolean(item.simultaneous_departures ?? meta?.simultaneous_departures),
-      route_legends: Array.isArray(item.route_legends)
-        ? item.route_legends
+      route_legends: Array.isArray(parsedLegends)
+        ? parsedLegends
         : (Array.isArray(meta?.route_legends) ? meta.route_legends : undefined),
       schedule_observations: typeof item.schedule_observations === 'string'
         ? item.schedule_observations
@@ -1329,12 +1353,132 @@ function enrichRow<T>(table: TableName, rawItem: any): T {
   }
 
   if (table === 'companies') {
+    const cityVal = item.address_city || item.city || item.cidade || '';
+    const stateVal = item.address_state || item.state || item.uf || '';
+    const streetVal = item.address_street || item.logradouro || item.street || '';
+    const numVal = item.address_number || item.numero || '';
+    const compVal = item.address_complement || item.complemento || '';
+    const neighVal = item.address_neighborhood || item.bairro || '';
+    const cepVal = item.cep || item.postal_code || '';
+    const phoneVal = item.contact_phone || item.telefone || item.phone || '';
+    const emailVal = item.contact_email || item.email || '';
+    const tradeName = item.trade_name || item.nome_fantasia || item.name || item.corporate_name || item.razao_social || '';
+    const corpName = item.corporate_name || item.razao_social || tradeName;
+
     return {
       ...item,
-      city: item.city || item.cidade || item.address_city,
-      state: item.state || item.uf || item.address_state,
-      trade_name: item.trade_name || item.nome_fantasia,
-      corporate_name: item.corporate_name || item.razao_social
+      name: item.name || tradeName,
+      city: cityVal,
+      state: stateVal,
+      address_city: cityVal,
+      address_state: stateVal,
+      address_street: streetVal,
+      address_number: numVal,
+      address_complement: compVal,
+      address_neighborhood: neighVal,
+      cep: cepVal,
+      contact_phone: phoneVal,
+      contact_email: emailVal,
+      trade_name: tradeName,
+      corporate_name: corpName,
+      nome_fantasia: item.nome_fantasia || tradeName,
+      razao_social: item.razao_social || corpName
+    } as T;
+  }
+
+  if (table === 'bus_stations' || table === 'bus_terminals') {
+    const rawPlatforms = item.platforms;
+    let platformsStr = '';
+    if (Array.isArray(rawPlatforms)) {
+      platformsStr = rawPlatforms
+        .map((p: any) => String(p ?? '').trim())
+        .filter(Boolean)
+        .join(', ');
+    } else if (typeof rawPlatforms === 'string') {
+      const trimmed = rawPlatforms.trim();
+      if (trimmed.startsWith('[')) {
+        const parsed = parseMaybeJson<any[]>(trimmed, []);
+        platformsStr = Array.isArray(parsed)
+          ? parsed.map((p: any) => String(p ?? '').trim()).filter(Boolean).join(', ')
+          : trimmed;
+      } else {
+        platformsStr = trimmed;
+      }
+    }
+
+    const street = item.street || item.logradouro || '';
+    const number = item.number || item.numero || '';
+    const neighborhood = item.neighborhood || item.bairro || '';
+    const city = item.city || item.cidade || '';
+    const state = item.state || item.uf || '';
+    const postalCode = item.postal_code || item.cep || '';
+    const synthesizedAddress =
+      item.address ||
+      [street, number, neighborhood, city && state ? `${city}/${state}` : city || state]
+        .filter(Boolean)
+        .join(', ');
+
+    return {
+      ...item,
+      name: item.name || '',
+      city,
+      cidade: item.cidade || city,
+      state,
+      uf: item.uf || state,
+      street,
+      logradouro: item.logradouro || street,
+      number,
+      numero: item.numero || number,
+      complement: item.complement || item.complemento || '',
+      complemento: item.complemento || item.complement || '',
+      neighborhood,
+      bairro: item.bairro || neighborhood,
+      postal_code: postalCode,
+      cep: item.cep || postalCode,
+      address: synthesizedAddress,
+      platforms: platformsStr,
+      active: item.active !== false && item.is_active !== false
+    } as T;
+  }
+
+  if (table === 'cities') {
+    return {
+      ...item,
+      name: item.name || '',
+      state: item.state || 'SP',
+      code: item.code !== undefined && item.code !== null ? String(item.code) : ''
+    } as T;
+  }
+
+  if (table === 'vehicles') {
+    return {
+      ...item,
+      prefix: item.prefix || '',
+      plate: item.plate || '',
+      chassis: item.chassis || '',
+      company_name: item.company_name || '',
+      base_city: item.base_city || ''
+    } as T;
+  }
+
+  if (table === 'users') {
+    const parsedPermissions = parseMaybeJson<string[]>(item.permissions, []);
+    const displayName = item.name || item.full_name || item.login_acesso || 'Usuário';
+    return {
+      ...item,
+      name: displayName,
+      full_name: item.full_name || displayName,
+      permissions: Array.isArray(parsedPermissions) ? parsedPermissions : []
+    } as T;
+  }
+
+  if (table === 'inspections') {
+    const parsedChecklist = parseMaybeJson<Record<string, any>>(item.checklist, {});
+    const parsedItems = parseMaybeJson<any[]>(item.items_checked, []);
+    return {
+      ...item,
+      checklist: parsedChecklist && typeof parsedChecklist === 'object' ? parsedChecklist : {},
+      items_checked: Array.isArray(parsedItems) ? parsedItems : []
     } as T;
   }
 
@@ -2108,12 +2252,16 @@ export const db = {
     tableStats: Record<string, { restored: number; failed: number }>;
     errors: Array<{ table: string; id?: string; message: string }>;
   }> => {
+    const isLegacyDefaultId = (val?: string | null) =>
+      !val ||
+      val === 'sys-vialivre-default' ||
+      val === 'default-sys' ||
+      val === '43e370b2-2c60-cf5f-7886-e111e8213ffb';
+
     const resolvedSysId =
-      targetSystemId &&
-      targetSystemId !== 'sys-vialivre-default' &&
-      targetSystemId !== 'default-sys'
+      targetSystemId && !isLegacyDefaultId(targetSystemId)
         ? String(targetSystemId)
-        : currentSystemId || getStoredSystemId() || DEFAULT_SYSTEM_UUID;
+        : (currentSystemId && !isLegacyDefaultId(currentSystemId) ? currentSystemId : DEFAULT_SYSTEM_UUID);
 
     db.setSystemId(resolvedSysId);
     db.clearLocalCache();
@@ -2136,6 +2284,9 @@ export const db = {
     const tableStats: Record<string, { restored: number; failed: number }> = {};
     const errors: Array<{ table: string; id?: string; message: string }> = [];
 
+    const MAX_CHUNK_ROWS = 80;
+    const MAX_CHUNK_BYTES = 3 * 1024 * 1024; // 3 MB por lote para evitar Payload Too Large / 413
+
     for (let i = 0; i < orderedKeys.length; i++) {
       const table = orderedKeys[i];
       const rows = tablesMap[table] || [];
@@ -2149,13 +2300,31 @@ export const db = {
         });
       }
 
-      // Envia em lotes por tabela para atualizar o progresso em tempo real sem sobrecarregar o servidor
-      const CHUNK_SIZE = 150;
+      const chunks: any[][] = [];
+      let currentBatch: any[] = [];
+      let currentBytes = 0;
+
+      for (const row of rows) {
+        const serializedLen = safeJsonStringify(row).length;
+        if (
+          currentBatch.length > 0 &&
+          (currentBatch.length >= MAX_CHUNK_ROWS || currentBytes + serializedLen > MAX_CHUNK_BYTES)
+        ) {
+          chunks.push(currentBatch);
+          currentBatch = [];
+          currentBytes = 0;
+        }
+        currentBatch.push(row);
+        currentBytes += serializedLen;
+      }
+      if (currentBatch.length > 0) {
+        chunks.push(currentBatch);
+      }
+
       let tblRestored = 0;
       let tblFailed = 0;
 
-      for (let offset = 0; offset < rows.length; offset += CHUNK_SIZE) {
-        const chunk = rows.slice(offset, offset + CHUNK_SIZE);
+      for (const chunk of chunks) {
         const res = await fetchWithRetry('/api/backup/restore', {
           method: 'POST',
           headers: buildHeaders(undefined, resolvedSysId),
@@ -2163,7 +2332,7 @@ export const db = {
             targetSystemId: resolvedSysId,
             backup: { [table]: chunk }
           }),
-          timeoutMs: 45000,
+          timeoutMs: 60000,
           retries: 2
         });
 
@@ -2200,6 +2369,10 @@ export const db = {
 
     db.clearLocalCache();
     updateStatus({ isOffline: false, lastError: null, lastSyncAt: Date.now() });
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
+    }
 
     return {
       success: recordsRestored > 0,

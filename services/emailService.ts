@@ -1,8 +1,9 @@
 import { db } from './database';
-import { AppNotification, User } from '../types';
+import { AppNotification } from '../types';
 import { NotificationService } from './NotificationService';
 import { MockNotificationService } from './MockNotificationService';
 import { apiUrl } from '../utils/api';
+import { safeLocalStorage } from '../utils/storage';
 
 export interface EmailDispatchRecord {
   id: string;
@@ -13,7 +14,11 @@ export interface EmailDispatchRecord {
   code?: string;
   fileName?: string;
   attachmentDataUrl?: string;
-  status: 'SENT' | 'SIMULATED';
+  status: 'SENT' | 'SIMULATED' | 'FAILED';
+  delivered?: boolean;
+  provider?: string;
+  errorMessage?: string;
+  reason?: string;
   timestamp: string;
 }
 
@@ -29,6 +34,51 @@ export interface VerificationCodeRecord {
 const STORAGE_VERIFICATION_KEY = 'vialivre_pending_verification_codes';
 const STORAGE_EMAIL_LOG_KEY = 'vialivre_email_dispatch_log';
 const DISMISSED_ALERTS_KEY = 'vialivre_dismissed_alert_signatures';
+
+function computeApproxSizeLabel(text: string): string {
+  const bytes = typeof TextEncoder !== 'undefined'
+    ? new TextEncoder().encode(text).length
+    : text.length;
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+  return `${Math.max(0.01, bytes / 1024).toFixed(2)} KB`;
+}
+
+async function dispatchServerEmail(payload: Record<string, any>): Promise<{
+  delivered: boolean;
+  provider: string;
+  errorMessage?: string;
+  reason?: string;
+}> {
+  try {
+    const res = await fetch(apiUrl('/api/email/send'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        delivered: false,
+        provider: data?.provider || 'smtp-error',
+        errorMessage: data?.error || `Falha HTTP ${res.status} ao enviar e-mail`
+      };
+    }
+    return {
+      delivered: Boolean(data?.delivered),
+      provider: data?.provider || (data?.delivered ? 'nodemailer-smtp' : 'simulated'),
+      errorMessage: data?.error,
+      reason: data?.reason
+    };
+  } catch (err: any) {
+    return {
+      delivered: false,
+      provider: 'network-error',
+      errorMessage: err?.message || 'Erro de rede ao contactar servidor de e-mail'
+    };
+  }
+}
 
 export class EmailService {
   /**
@@ -59,16 +109,15 @@ export class EmailService {
     };
 
     try {
-      const existingStr = localStorage.getItem(STORAGE_VERIFICATION_KEY);
+      const existingStr = safeLocalStorage.getItem(STORAGE_VERIFICATION_KEY);
       const list: VerificationCodeRecord[] = existingStr ? JSON.parse(existingStr) : [];
-      // Remove any previous pending codes for this email and purpose
       const filtered = list.filter(
         item => !(item.email === record.email && item.purpose === record.purpose)
       );
       filtered.push(record);
-      localStorage.setItem(STORAGE_VERIFICATION_KEY, JSON.stringify(filtered));
+      safeLocalStorage.setItem(STORAGE_VERIFICATION_KEY, JSON.stringify(filtered));
     } catch (e) {
-      console.warn('Erro ao salvar código de verificação no localStorage:', e);
+      console.warn('Erro ao salvar código de verificação:', e);
     }
 
     return record;
@@ -90,9 +139,9 @@ export class EmailService {
     }
 
     try {
-      const existingStr = localStorage.getItem(STORAGE_VERIFICATION_KEY);
+      const existingStr = safeLocalStorage.getItem(STORAGE_VERIFICATION_KEY);
       const list: VerificationCodeRecord[] = existingStr ? JSON.parse(existingStr) : [];
-      
+
       const found = list.find(
         item => item.email === cleanEmail && item.purpose === purpose && item.code === cleanCode
       );
@@ -105,12 +154,11 @@ export class EmailService {
         return { valid: false, message: 'Este código expirou. Solicite um novo código de verificação.' };
       }
 
-      // Remove validated code from pending
       const remaining = list.filter(item => item !== found);
-      localStorage.setItem(STORAGE_VERIFICATION_KEY, JSON.stringify(remaining));
+      safeLocalStorage.setItem(STORAGE_VERIFICATION_KEY, JSON.stringify(remaining));
 
       return { valid: true, message: 'Código validado com sucesso!', record: found };
-    } catch (e) {
+    } catch {
       return { valid: false, message: 'Erro ao validar o código.' };
     }
   }
@@ -128,20 +176,16 @@ export class EmailService {
     this.storeVerificationCode(email, code, purpose, payload);
 
     let subject = '';
-    let titleHeader = '';
     let actionDesc = '';
 
     if (purpose === 'REGISTER') {
       subject = `[ViaLivre] Código de Confirmação de Cadastro: ${code}`;
-      titleHeader = 'Confirmação de Cadastro - ViaLivre Gestão';
       actionDesc = 'utilizado para ativar sua conta de Administrador/Colaborador no sistema';
     } else if (purpose === 'PASSWORD_RESET') {
       subject = `[ViaLivre] Código para Redefinição de Senha: ${code}`;
-      titleHeader = 'Redefinição de Senha de Acesso';
       actionDesc = 'solicitado para redefinir sua senha de acesso';
     } else {
       subject = `[ViaLivre] Código de Verificação do Passageiro: ${code}`;
-      titleHeader = 'Verificação de Conta de Passageiro / Cartão VT';
       actionDesc = 'para validar sua identificação no portal do passageiro';
     }
 
@@ -152,6 +196,14 @@ export class EmailService {
       `Se você não solicitou este código, por favor desconsidere este e-mail por motivos de segurança.\n\n` +
       `Atenciosamente,\nEquipe de Segurança & Suporte ViaLivre Gestão`;
 
+    const serverRes = await dispatchServerEmail({
+      to: email,
+      subject,
+      text: body,
+      code,
+      purpose
+    });
+
     const dispatchRecord: EmailDispatchRecord = {
       id: `email-code-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       to: email,
@@ -159,35 +211,21 @@ export class EmailService {
       body,
       type: 'VERIFICATION_CODE',
       code,
-      status: 'SENT',
+      status: serverRes.delivered ? 'SENT' : (serverRes.errorMessage ? 'FAILED' : 'SIMULATED'),
+      delivered: serverRes.delivered,
+      provider: serverRes.provider,
+      errorMessage: serverRes.errorMessage,
+      reason: serverRes.reason,
       timestamp: new Date().toISOString()
     };
 
     this.saveEmailLog(dispatchRecord);
-
-    // 1. Send simulated mock email
     await MockNotificationService.sendEmail(email, subject, body);
 
-    // 2. Dispatch device notification with the code for immediate testing convenience
     NotificationService.sendLocalNotification(subject, {
       body: `Seu código de verificação de 6 dígitos é: ${code}`,
       icon: '/Logo_ViaLivre.png'
     });
-
-    // 3. Attempt server endpoint dispatch
-    try {
-      fetch(apiUrl('/api/email/send'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: email,
-          subject,
-          text: body,
-          code,
-          purpose
-        })
-      }).catch(() => {});
-    } catch {}
 
     return { code, record: dispatchRecord };
   }
@@ -218,20 +256,30 @@ export class EmailService {
       `O sistema está ativo e operando com todos os privilégios liberados.\n\n` +
       `Atenciosamente,\nViaLivre Gestão - Central de Licenciamento`;
 
+    const serverRes = await dispatchServerEmail({
+      to: adminEmail,
+      subject,
+      text: body,
+      purpose: 'KEY_ACTIVATED'
+    });
+
     const dispatchRecord: EmailDispatchRecord = {
       id: `email-key-act-${Date.now()}`,
       to: adminEmail,
       subject,
       body,
       type: 'KEY_ACTIVATED',
-      status: 'SENT',
+      status: serverRes.delivered ? 'SENT' : (serverRes.errorMessage ? 'FAILED' : 'SIMULATED'),
+      delivered: serverRes.delivered,
+      provider: serverRes.provider,
+      errorMessage: serverRes.errorMessage,
+      reason: serverRes.reason,
       timestamp: new Date().toISOString()
     };
 
     this.saveEmailLog(dispatchRecord);
     await MockNotificationService.sendEmail(adminEmail, subject, body);
 
-    // Register DB AppNotification
     try {
       await db.create<AppNotification>('notifications', {
         id: `notif-key-${Date.now()}`,
@@ -245,12 +293,7 @@ export class EmailService {
         created_at: new Date().toISOString()
       });
     } catch (e: any) {
-      const errStr = (e?.message || e?.details || e?.hint || String(e || '')).toLowerCase();
-      if (errStr.includes('exceed_egress_quota') || errStr.includes('quota')) {
-        console.warn('[SUPABASE_EGRESS_QUOTA] Cota do Supabase excedida ao registrar notificação de chave ativada (exceed_egress_quota). Prosseguindo graciosamente:', e);
-      } else {
-        console.warn('[NOTIFICATION_SAVE_WARN] Falha não-bloqueante ao registrar notificação no Supabase:', e);
-      }
+      console.warn('[NOTIFICATION_SAVE_WARN] Falha não-bloqueante ao registrar notificação de chave:', e?.message || e);
     }
 
     return dispatchRecord;
@@ -279,13 +322,24 @@ export class EmailService {
       `Para evitar a interrupção das operações de escala, venda de passagens e controle de ponto, renove sua chave de ativação na aba de Licenciamento.\n\n` +
       `Atenciosamente,\nViaLivre Gestão - Central de Licenciamento`;
 
+    const serverRes = await dispatchServerEmail({
+      to: adminEmail,
+      subject,
+      text: body,
+      purpose: 'KEY_EXPIRATION'
+    });
+
     const dispatchRecord: EmailDispatchRecord = {
       id: `email-key-exp-${Date.now()}`,
       to: adminEmail,
       subject,
       body,
       type: 'KEY_EXPIRATION',
-      status: 'SENT',
+      status: serverRes.delivered ? 'SENT' : (serverRes.errorMessage ? 'FAILED' : 'SIMULATED'),
+      delivered: serverRes.delivered,
+      provider: serverRes.provider,
+      errorMessage: serverRes.errorMessage,
+      reason: serverRes.reason,
       timestamp: new Date().toISOString()
     };
 
@@ -305,89 +359,103 @@ export class EmailService {
         created_at: new Date().toISOString()
       });
     } catch (e: any) {
-      const errStr = (e?.message || e?.details || e?.hint || String(e || '')).toLowerCase();
-      if (errStr.includes('exceed_egress_quota') || errStr.includes('quota')) {
-        console.warn('[SUPABASE_EGRESS_QUOTA] Cota do Supabase excedida ao registrar notificação de expiração (exceed_egress_quota). Prosseguindo graciosamente:', e);
-      } else {
-        console.warn('[NOTIFICATION_SAVE_WARN] Falha não-bloqueante ao registrar notificação no Supabase:', e);
-      }
+      console.warn('[NOTIFICATION_SAVE_WARN] Falha não-bloqueante ao registrar notificação de expiração:', e?.message || e);
     }
 
     return dispatchRecord;
   }
 
   /**
-   * Sends automated email with backup file attachment and download URL to the Root Administrator
+   * Sends backup email via backend SMTP API (/api/email/send) with JSON attachment and saves notification
    */
   static async sendAdminBackupFileEmail(
     adminEmail: string,
     fileName: string,
     backupJsonString: string,
-    approxSize: string,
-    systemId?: string
+    approxSizeOrUrl: string,
+    systemId?: string,
+    snapshotId?: string
   ): Promise<EmailDispatchRecord> {
+    const cleanTargetEmail = (adminEmail || '').trim();
+    const resolvedApproxSize =
+      approxSizeOrUrl && !approxSizeOrUrl.startsWith('blob:') && !approxSizeOrUrl.startsWith('http')
+        ? approxSizeOrUrl
+        : computeApproxSizeLabel(backupJsonString || '{}');
+
     const subject = `[ViaLivre] 💾 Cópia de Segurança Completa em Anexo: ${fileName}`;
     const nowStr = new Date().toLocaleString('pt-BR');
-    
-    // Create base64 Data URL for the attachment
-    const blob = new Blob([backupJsonString], { type: 'application/json' });
-    const downloadUrl = URL.createObjectURL(blob);
-    let base64Data = '';
-    try {
-      base64Data = `data:application/json;base64,${btoa(unescape(encodeURIComponent(backupJsonString)))}`;
-    } catch {
-      base64Data = downloadUrl;
-    }
 
     const body = `Olá, Administrador Raiz!\n\n` +
-      `O arquivo completo de cópia de segurança (backup) do sistema ViaLivre Gestão foi gerado com sucesso às ${nowStr}.\n\n` +
+      `O arquivo completo de cópia de segurança (backup) do sistema ViaLivre Gestão foi gerado às ${nowStr}.\n\n` +
       `• Nome do Arquivo: ${fileName}\n` +
-      `• Tamanho Aproximado: ${approxSize}\n` +
-      `• Status: Concluído e Resguardado com Sucesso\n\n` +
-      `O arquivo de backup em formato JSON está anexado a este comunicado para seu resguardo e pode ser utilizado a qualquer momento na aba 'Restaurar' do painel administrativo para reestabelecer os dados da organização.\n\n` +
+      `• Tamanho Aproximado: ${resolvedApproxSize}\n` +
+      `• Destinatário: ${cleanTargetEmail}\n\n` +
+      `O arquivo de backup em formato JSON segue anexo para seu resguardo e pode ser restaurado a qualquer momento na aba 'Restaurar' do painel administrativo.\n\n` +
       `Atenciosamente,\nViaLivre Gestão - Sistema Automatizado de Segurança de Dados`;
+
+    const serverRes = cleanTargetEmail
+      ? await dispatchServerEmail({
+          to: cleanTargetEmail,
+          subject,
+          text: body,
+          purpose: 'BACKUP_ATTACHMENT',
+          fileName,
+          attachmentText: backupJsonString
+        })
+      : {
+          delivered: false,
+          provider: 'missing-recipient',
+          errorMessage: 'Nenhum e-mail de destino configurado para receber o backup.'
+        };
 
     const dispatchRecord: EmailDispatchRecord = {
       id: `email-backup-${Date.now()}`,
-      to: adminEmail,
+      to: cleanTargetEmail,
       subject,
       body,
       type: 'BACKUP_ATTACHMENT',
       fileName,
-      attachmentDataUrl: base64Data,
-      status: 'SENT',
+      status: serverRes.delivered ? 'SENT' : (serverRes.errorMessage ? 'FAILED' : 'SIMULATED'),
+      delivered: serverRes.delivered,
+      provider: serverRes.provider,
+      errorMessage: serverRes.errorMessage,
+      reason: serverRes.reason,
       timestamp: new Date().toISOString()
     };
 
     this.saveEmailLog(dispatchRecord);
-    await MockNotificationService.sendEmail(adminEmail, subject, body, downloadUrl);
+    if (cleanTargetEmail) {
+      await MockNotificationService.sendEmail(cleanTargetEmail, subject, body);
+    }
 
-    // Register DB AppNotification with backup attachment metadata
     try {
       await db.create<AppNotification>('notifications', {
         id: `notif-backup-${Date.now()}`,
         system_id: systemId,
-        title: `💾 Backup Enviado por E-mail: ${fileName}`,
-        message: `Uma cópia do backup (${approxSize}) foi transmitida com sucesso para o e-mail do Administrador (${adminEmail}). Arquivo pronto para download e restauração.`,
-        type: 'SUCCESS',
+        title: serverRes.delivered
+          ? `💾 Backup Enviado por E-mail: ${fileName}`
+          : `💾 Backup Gerado: ${fileName}`,
+        message: serverRes.delivered
+          ? `Uma cópia do backup (${resolvedApproxSize}) foi enviada com sucesso via SMTP para ${cleanTargetEmail}.`
+          : `Backup (${resolvedApproxSize}) gerado. E-mail para ${cleanTargetEmail || 'administrador'} não pôde ser entregue automaticamente (${serverRes.reason || serverRes.errorMessage || 'SMTP não configurado'}). Use o botão abaixo para baixar o JSON.`,
+        type: serverRes.delivered ? 'SUCCESS' : 'INFO',
         category: 'SYSTEM',
         target_role: 'ADMIN',
         is_read: false,
         created_at: new Date().toISOString(),
         metadata: {
-          download_url: downloadUrl,
+          ...(snapshotId ? { snapshot_id: snapshotId } : {}),
           file_name: fileName,
-          backup_size: approxSize,
-          sent_to_email: adminEmail
+          backup_size: resolvedApproxSize,
+          sent_to_email: cleanTargetEmail,
+          email_delivered: serverRes.delivered,
+          email_provider: serverRes.provider,
+          ...(serverRes.reason ? { email_reason: serverRes.reason } : {}),
+          ...(serverRes.errorMessage ? { email_error: serverRes.errorMessage } : {})
         }
       });
     } catch (e: any) {
-      const errStr = (e?.message || e?.details || e?.hint || String(e || '')).toLowerCase();
-      if (errStr.includes('exceed_egress_quota') || errStr.includes('quota')) {
-        console.warn('[SUPABASE_EGRESS_QUOTA] Cota do Supabase excedida ao registrar notificação de backup por e-mail (exceed_egress_quota). A rotina de backup prosseguiu normalmente sem interrupções.', e);
-      } else {
-        console.warn('[NOTIFICATION_SAVE_WARN] Falha não-bloqueante ao registrar notificação de backup no Supabase:', e);
-      }
+      console.warn('[NOTIFICATION_SAVE_WARN] Falha não-bloqueante ao registrar notificação de backup:', e?.message || e);
     }
 
     return dispatchRecord;
@@ -398,18 +466,15 @@ export class EmailService {
    */
   private static saveEmailLog(record: EmailDispatchRecord) {
     try {
-      // 1. Sanitiza o registro para o localStorage: NUNCA salva base64 pesado de anexos
       const sanitizedRecord: EmailDispatchRecord = {
         ...record,
-        attachmentDataUrl: (record.attachmentDataUrl && record.attachmentDataUrl.length > 300)
-          ? '[Anexo omitido do cache local para preservar memória]'
-          : record.attachmentDataUrl,
+        attachmentDataUrl: undefined,
         body: record.body && record.body.length > 2000
-          ? record.body.substring(0, 2000) + '... [Conteúdo truncado para cache]'
+          ? record.body.substring(0, 2000) + '... [Conteúdo truncado]'
           : record.body
       };
 
-      const existingStr = localStorage.getItem(STORAGE_EMAIL_LOG_KEY);
+      const existingStr = safeLocalStorage.getItem(STORAGE_EMAIL_LOG_KEY);
       let list: EmailDispatchRecord[] = [];
       try {
         list = existingStr ? JSON.parse(existingStr) : [];
@@ -419,35 +484,12 @@ export class EmailService {
       }
 
       list.unshift(sanitizedRecord);
-
-      // 2. Política FIFO: Mantém limite de no máximo 40 itens
-      let trimmed = list.slice(0, 40);
-
-      // 3. Gravação resiliente com controle de QuotaExceededError
-      try {
-        localStorage.setItem(STORAGE_EMAIL_LOG_KEY, JSON.stringify(trimmed));
-      } catch (quotaErr) {
-        console.warn('[EMAIL_LOG_STORAGE_PROTECT] QuotaExceededError detectado no localStorage. Executando limpeza FIFO agressiva...');
-        // Tenta com 15 itens mais recentes e campos enxutos
-        trimmed = trimmed.slice(0, 15).map(item => ({
-          ...item,
-          body: (item.body || '').substring(0, 200),
-          attachmentDataUrl: undefined
-        }));
-        try {
-          localStorage.setItem(STORAGE_EMAIL_LOG_KEY, JSON.stringify(trimmed));
-        } catch (secondaryErr) {
-          // Em último caso, mantém apenas os 3 últimos registros
-          console.warn('[EMAIL_LOG_STORAGE_PROTECT] Redução de emergência para 3 itens mais recentes.');
-          try {
-            localStorage.setItem(STORAGE_EMAIL_LOG_KEY, JSON.stringify(trimmed.slice(0, 3)));
-          } catch {}
-        }
-      }
+      const trimmed = list.slice(0, 40);
+      safeLocalStorage.setItem(STORAGE_EMAIL_LOG_KEY, JSON.stringify(trimmed));
 
       window.dispatchEvent(new CustomEvent('vialivre-email-dispatched', { detail: sanitizedRecord }));
     } catch (e) {
-      console.warn('Erro ao salvar log de e-mail no localStorage:', e);
+      console.warn('Erro ao salvar log de e-mail:', e);
     }
   }
 
@@ -456,8 +498,9 @@ export class EmailService {
    */
   static getEmailLog(): EmailDispatchRecord[] {
     try {
-      const str = localStorage.getItem(STORAGE_EMAIL_LOG_KEY);
-      return str ? JSON.parse(str) : [];
+      const str = safeLocalStorage.getItem(STORAGE_EMAIL_LOG_KEY);
+      const parsed = str ? JSON.parse(str) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -468,7 +511,7 @@ export class EmailService {
    */
   static getDismissedAlertSignatures(): Set<string> {
     try {
-      const raw = localStorage.getItem(DISMISSED_ALERTS_KEY);
+      const raw = safeLocalStorage.getItem(DISMISSED_ALERTS_KEY);
       return new Set(raw ? JSON.parse(raw) : []);
     } catch {
       return new Set();
@@ -480,7 +523,7 @@ export class EmailService {
     try {
       const set = this.getDismissedAlertSignatures();
       set.add(signature);
-      localStorage.setItem(DISMISSED_ALERTS_KEY, JSON.stringify(Array.from(set)));
+      safeLocalStorage.setItem(DISMISSED_ALERTS_KEY, JSON.stringify(Array.from(set)));
     } catch {}
   }
 
@@ -488,8 +531,8 @@ export class EmailService {
     if (!notif) return;
     if (notif.id) this.dismissAlertSignature(notif.id);
     if (notif.category && notif.title) this.dismissAlertSignature(`${notif.category}::${notif.title}`);
-    const meta = typeof notif.metadata === 'string' 
-      ? (() => { try { return JSON.parse(notif.metadata); } catch(e) { return {}; } })() 
+    const meta = typeof notif.metadata === 'string'
+      ? (() => { try { return JSON.parse(notif.metadata); } catch { return {}; } })()
       : (notif.metadata || {});
     if (meta.signature) this.dismissAlertSignature(meta.signature);
     if (meta.trip_id) {
@@ -513,7 +556,7 @@ export class EmailService {
 
   static clearDismissedAlertSignatures() {
     try {
-      localStorage.removeItem(DISMISSED_ALERTS_KEY);
+      safeLocalStorage.removeItem(DISMISSED_ALERTS_KEY);
     } catch {}
   }
 }
