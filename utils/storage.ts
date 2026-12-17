@@ -1,4 +1,4 @@
-// Safe Storage Utility to prevent QuotaExceededError and render crashes
+// Safe Storage Utility to prevent QuotaExceededError, SecurityError, and render crashes
 const memoryStorage = new Map<string, string>();
 
 // Heavy keys kept exclusively in memory (never written to physical localStorage)
@@ -14,6 +14,7 @@ const PROTECTED_AUTH_KEYS = new Set<string>([
   'vialivre_sync_version',
   'vialivre_sync_timestamp',
   'fluxo_session_sync_timestamp',
+  'fluxo_session_version',
   'fluxo_current_view',
   'fluxo_theme',
   'fluxo_tutorial_seen',
@@ -26,6 +27,23 @@ const PROTECTED_AUTH_KEYS = new Set<string>([
   'vialivre_webauthn_last_user',
   'vialivre_completed_tours',
 ]);
+
+const MAX_PHYSICAL_CACHE_CHARS = 384 * 1024;
+let isPruningStorage = false;
+
+const getPhysicalLocalStorage = (): Storage | null => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof localStorage !== 'undefined') {
+      return localStorage;
+    }
+  } catch {
+    // localStorage blocked (e.g., SecurityError / strict iframe / private mode)
+  }
+  return null;
+};
 
 const isQuotaExceededError = (err: any): boolean => {
   if (!err) return false;
@@ -85,19 +103,28 @@ export const sanitizeCardForSession = (card: any) => {
 
 /**
  * Removes legacy skipped heavy keys, corrupted DB cache entries, and disposable caches
- * without ever deleting user authentication or session keys.
+ * without ever deleting user authentication or session keys or looping.
  */
 const pruneStorageQuota = (onlySkippedAndCorrupted = false) => {
+  if (isPruningStorage) return;
+  isPruningStorage = true;
   try {
-    if (typeof localStorage === 'undefined') return;
+    const storage = getPhysicalLocalStorage();
+    if (!storage) return;
+
     const disposablePrefixes = [
       'temp_',
       'cache_',
       'vialivre_db_routes_logs',
       'vialivre_db_driver_logs',
+      'vialivre_db_conductor_logs',
+      'vialivre_db_dispatcher_logs',
+      'vialivre_db_cashier_logs',
       'vialivre_db_inspections',
       'vialivre_db_occurrences',
+      'vialivre_db_user_occurrences',
       'vialivre_db_maintenance',
+      'vialivre_db_skins',
       'passenger_read_notices',
       'passenger_hidden_notices',
       'vialivre_deleted_',
@@ -105,8 +132,8 @@ const pruneStorageQuota = (onlySkippedAndCorrupted = false) => {
     ];
 
     const keysToRemove: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
       if (!k || PROTECTED_AUTH_KEYS.has(k)) continue;
 
       if (skipLocalStorageKeys.has(k)) {
@@ -116,8 +143,16 @@ const pruneStorageQuota = (onlySkippedAndCorrupted = false) => {
 
       if (k.startsWith('vialivre_db_')) {
         try {
-          const raw = localStorage.getItem(k);
+          const raw = storage.getItem(k);
           if (raw !== null) {
+            if (!onlySkippedAndCorrupted && raw.length > 128 * 1024) {
+              if (!memoryStorage.has(k)) {
+                memoryStorage.set(k, raw);
+              }
+              skipLocalStorageKeys.add(k);
+              keysToRemove.push(k);
+              continue;
+            }
             JSON.parse(raw);
           }
         } catch {
@@ -136,11 +171,13 @@ const pruneStorageQuota = (onlySkippedAndCorrupted = false) => {
 
     keysToRemove.forEach(k => {
       try {
-        localStorage.removeItem(k);
+        storage.removeItem(k);
       } catch {}
     });
   } catch {
-    // Ignore cleanup failures
+    // Ignore cleanup failures silently
+  } finally {
+    isPruningStorage = false;
   }
 };
 
@@ -149,63 +186,98 @@ pruneStorageQuota(true);
 
 export const safeLocalStorage = {
   getItem: (key: string): string | null => {
+    if (!key) return null;
+
+    if (memoryStorage.has(key)) {
+      return memoryStorage.get(key) ?? null;
+    }
+
     if (skipLocalStorageKeys.has(key)) {
-      return memoryStorage.has(key) ? memoryStorage.get(key)! : null;
+      return null;
     }
 
     try {
-      if (typeof localStorage !== 'undefined') {
-        const item = localStorage.getItem(key);
-        if (item !== null) return item;
+      const storage = getPhysicalLocalStorage();
+      if (storage) {
+        const item = storage.getItem(key);
+        if (item !== null) {
+          return item;
+        }
       }
     } catch {
       // Fallback silently to in-memory storage
     }
 
-    return memoryStorage.has(key) ? memoryStorage.get(key)! : null;
+    return memoryStorage.has(key) ? (memoryStorage.get(key) ?? null) : null;
   },
 
   setItem: (key: string, value: string): boolean => {
-    // Always keep memory storage in sync
-    memoryStorage.set(key, value);
+    if (!key) return false;
+    const serialized = typeof value === 'string' ? value : String(value ?? '');
 
-    // Heavy / quota-exceeding keys stay strictly in memory with zero localStorage writes or console warnings
+    // Always keep memory storage in sync first
+    memoryStorage.set(key, serialized);
+
+    const storage = getPhysicalLocalStorage();
+
+    // Heavy / quota-exceeding keys stay strictly in memory with zero physical writes
     if (skipLocalStorageKeys.has(key)) {
+      try {
+        if (storage && storage.getItem(key) !== null) {
+          storage.removeItem(key);
+        }
+      } catch {}
+      return true;
+    }
+
+    // Avoid overflowing localStorage with huge non-auth payloads (base64 images, large datasets)
+    if (!PROTECTED_AUTH_KEYS.has(key) && serialized.length > MAX_PHYSICAL_CACHE_CHARS) {
+      skipLocalStorageKeys.add(key);
+      try {
+        if (storage && storage.getItem(key) !== null) {
+          storage.removeItem(key);
+        }
+      } catch {}
+      return true;
+    }
+
+    if (!storage) {
       return true;
     }
 
     try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(key, value);
-        return true;
-      }
+      storage.setItem(key, serialized);
+      return true;
     } catch (err: any) {
       if (isQuotaExceededError(err)) {
         pruneStorageQuota(false);
         if (PROTECTED_AUTH_KEYS.has(key)) {
           try {
-            if (typeof localStorage !== 'undefined') {
-              localStorage.setItem(key, value);
-              return true;
-            }
+            storage.setItem(key, serialized);
+            return true;
           } catch {
-            // Fall through to skipLocalStorageKeys + memory fallback
+            // Fall through to memory-only fallback
           }
         }
-        skipLocalStorageKeys.add(key);
-        return false;
       }
-      console.warn(`[safeStorage] Erro ao salvar '${key}' em localStorage. Mantendo em memória.`, err);
-      return false;
+
+      if (!PROTECTED_AUTH_KEYS.has(key)) {
+        skipLocalStorageKeys.add(key);
+      }
+      try {
+        storage.removeItem(key);
+      } catch {}
+      return true;
     }
-    return false;
   },
 
   removeItem: (key: string): void => {
+    if (!key) return;
     memoryStorage.delete(key);
     try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(key);
+      const storage = getPhysicalLocalStorage();
+      if (storage) {
+        storage.removeItem(key);
       }
     } catch {}
   },
@@ -217,17 +289,18 @@ export const safeLocalStorage = {
       }
     }
     try {
-      if (typeof localStorage !== 'undefined') {
+      const storage = getPhysicalLocalStorage();
+      if (storage) {
         const toRemove: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
+        for (let i = 0; i < storage.length; i++) {
+          const k = storage.key(i);
           if (k && (exactKeys.includes(k) || prefixes.some(p => k.startsWith(p)))) {
             toRemove.push(k);
           }
         }
         toRemove.forEach(k => {
           try {
-            localStorage.removeItem(k);
+            storage.removeItem(k);
           } catch {}
         });
       }
@@ -238,4 +311,3 @@ export const safeLocalStorage = {
     pruneStorageQuota(true);
   }
 };
-

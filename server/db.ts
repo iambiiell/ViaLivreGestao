@@ -5,6 +5,14 @@ export const DEFAULT_SYSTEM_UUID = '44d472ca-9311-45e1-9297-c442e016e1a6';
 
 const rawDatabaseUrl = (process.env.DATABASE_URL || '').trim();
 
+const isServerlessRuntime = Boolean(
+  process.env.NETLIFY ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.AWS_EXECUTION_ENV ||
+    process.env.LAMBDA_TASK_ROOT ||
+    process.env.VERCEL
+);
+
 function createPgPool(connectionString: string): Pool | null {
   if (!connectionString) return null;
   const globalStore = globalThis as typeof globalThis & { __vialivrePgPool?: Pool };
@@ -12,38 +20,45 @@ function createPgPool(connectionString: string): Pool | null {
     return globalStore.__vialivrePgPool;
   }
 
-  const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL);
   let poolInstance: Pool;
+  let sslConfig: false | { rejectUnauthorized: boolean } = { rejectUnauthorized: false };
+  let sanitizedConnString = connectionString;
+
+  try {
+    const parsed = new URL(connectionString);
+    const host = (parsed.hostname || '').toLowerCase();
+    const sslMode = (parsed.searchParams.get('sslmode') || '').toLowerCase();
+    const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    if (isLocalHost && sslMode !== 'require' && sslMode !== 'verify-full' && sslMode !== 'verify-ca') {
+      sslConfig = false;
+    } else {
+      sslConfig = { rejectUnauthorized: false };
+    }
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslcert');
+    parsed.searchParams.delete('sslkey');
+    parsed.searchParams.delete('sslrootcert');
+    sanitizedConnString = parsed.toString();
+  } catch {
+    sslConfig = { rejectUnauthorized: false };
+  }
+
   const baseConfig = {
-    ssl: {
-      rejectUnauthorized: false
-    },
-    max: isServerless ? 2 : 4,
-    idleTimeoutMillis: isServerless ? 5000 : 10000,
-    connectionTimeoutMillis: 20000,
-    statement_timeout: 15000,
-    query_timeout: 15000,
-    lock_timeout: 8000,
+    ssl: sslConfig,
+    max: isServerlessRuntime ? 3 : 5,
+    idleTimeoutMillis: isServerlessRuntime ? 3000 : 10000,
+    connectionTimeoutMillis: isServerlessRuntime ? 5000 : 15000,
+    statement_timeout: isServerlessRuntime ? 7000 : 15000,
+    query_timeout: isServerlessRuntime ? 7000 : 15000,
+    lock_timeout: isServerlessRuntime ? 4000 : 8000,
     allowExitOnIdle: true
   };
 
   try {
-    try {
-      const parsed = new URL(connectionString);
-      parsed.searchParams.delete('sslmode');
-      parsed.searchParams.delete('sslcert');
-      parsed.searchParams.delete('sslkey');
-      parsed.searchParams.delete('sslrootcert');
-      poolInstance = new Pool({
-        connectionString: parsed.toString(),
-        ...baseConfig
-      });
-    } catch {
-      poolInstance = new Pool({
-        connectionString,
-        ...baseConfig
-      });
-    }
+    poolInstance = new Pool({
+      connectionString: sanitizedConnString,
+      ...baseConfig
+    });
 
     poolInstance.on('error', (err) => {
       console.error('[Aiven PostgreSQL] Erro inesperado no pool de conexões:', err.message);
@@ -89,7 +104,13 @@ function isRetryablePgError(err: any): boolean {
 
 const waitMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function runQuery<T = any>(sql: string, params?: any[], maxRetries = 4): Promise<{ rows: T[]; rowCount: number | null }> {
+const DEFAULT_QUERY_RETRIES = isServerlessRuntime ? 1 : 4;
+
+export async function runQuery<T = any>(
+  sql: string,
+  params?: any[],
+  maxRetries = DEFAULT_QUERY_RETRIES
+): Promise<{ rows: T[]; rowCount: number | null }> {
   if (!pool) {
     throw new Error('Banco de dados PostgreSQL (DATABASE_URL) não configurado.');
   }
@@ -112,7 +133,7 @@ export async function runQuery<T = any>(sql: string, params?: any[], maxRetries 
   throw lastErr;
 }
 
-async function connectWithRetry(maxRetries = 4): Promise<PoolClient> {
+async function connectWithRetry(maxRetries = DEFAULT_QUERY_RETRIES): Promise<PoolClient> {
   if (!pool) {
     throw new Error('Banco de dados PostgreSQL (DATABASE_URL) não configurado.');
   }
@@ -311,6 +332,7 @@ export async function initDatabase(forceFull = false): Promise<boolean> {
             'drivers', 'schedules', 'notifications', 'routes_logs', 'bilhetes_passagem',
             'trips', 'ticket_sales', 'occurrences', 'system_settings', 'ticketing_config'
           ];
+          const coreTablesReady = coreTables.every((t) => tableColumnsCache.has(t));
           const allAllowedPresent = Array.from(ALLOWED_TABLES).every((t) => tableColumnsCache.has(t));
           const coreColumnsReady =
             coreTables.every((t) => tableColumnsCache.get(t)?.has('system_id')) &&
@@ -322,7 +344,7 @@ export async function initDatabase(forceFull = false): Promise<boolean> {
             Boolean(tableColumnsCache.get('users')?.has('password_hash')) &&
             Boolean(tableColumnsCache.get('vehicles')?.has('conductor_id'));
 
-          if (allAllowedPresent && coreColumnsReady) {
+          if ((allAllowedPresent && coreColumnsReady) || (isServerlessRuntime && coreTablesReady && coreColumnsReady)) {
             dbInitialized = true;
             console.log(`[Aiven PostgreSQL] Schema verificado em consulta única (${tableColumnsCache.size} tabelas prontas).`);
             return true;
@@ -1975,8 +1997,11 @@ export async function fetchAllRows(
         key === 'system_id' ||
         key === 'bypass_system_id' ||
         key === 'bypassSystemId' ||
+        key === 'strict_system_id' ||
+        key === 'compact_media' ||
         key === 'order' ||
         key === 'limit' ||
+        key === 'offset' ||
         val === undefined ||
         val === null ||
         val === ''
@@ -2017,11 +2042,21 @@ export async function fetchAllRows(
     sql += ` LIMIT ${lim}`;
   }
 
+  if (queryFilters?.offset !== undefined && !isNaN(Number(queryFilters.offset))) {
+    const off = Math.max(0, Math.floor(Number(queryFilters.offset)));
+    sql += ` OFFSET ${off}`;
+  }
+
   const res = await runQuery(sql, params);
   if (normTable === 'users') {
     return res.rows.map((u) => sanitizeUserOutput(u));
   }
   return res.rows;
+}
+
+function isVirtualMediaReference(val: unknown): boolean {
+  if (typeof val !== 'string') return false;
+  return /^(?:https?:\/\/[^/]+)?\/api\/media\/[a-z0-9_]+\/[^/]+\/[a-z0-9_]+$/i.test(val.trim());
 }
 
 function prepareUsersSecurityPayload(payload: Record<string, any>, isUpdate: boolean): Record<string, any> {
@@ -2098,6 +2133,11 @@ export async function upsertRow(
 
   for (const [key, rawVal] of Object.entries(payload)) {
     if (!colMap.has(key)) continue;
+    const isMediaRef = isVirtualMediaReference(rawVal);
+    if (isMediaRef) {
+      // Preserva a mídia original já gravada no banco em vez de sobrescrever com URL virtual
+      continue;
+    }
     const dataType = colMap.get(key) || 'text';
     const normalized = normalizeColumnValue(rawVal, dataType);
     cols.push(`"${key}"`);
@@ -2264,6 +2304,7 @@ export async function updateRowById(
 
   for (const [key, rawVal] of Object.entries(payload)) {
     if (!colMap.has(key)) continue;
+    if (isVirtualMediaReference(rawVal)) continue;
     const dataType = colMap.get(key) || 'text';
     const normalized = normalizeColumnValue(rawVal, dataType);
     values.push(normalized);

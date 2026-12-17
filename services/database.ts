@@ -20,7 +20,7 @@ import {
 import { postgresClient, isPostgresConfigured, initSSE } from './postgresClient';
 import { safeLocalStorage } from '../utils/storage';
 import { pontoIndexedDB } from './pontoIndexedDB';
-import { apiUrl, getApiBaseUrl, parseApiError, parseJsonResponse } from '../utils/api';
+import { apiUrl, canUseSseRealtime, getApiBaseUrl, parseApiError, parseJsonResponse } from '../utils/api';
 import { toNum } from '../utils/number';
 
 export { pontoIndexedDB, postgresClient, isPostgresConfigured };
@@ -989,12 +989,43 @@ const removeDeletedId = (table: TableName, id: string): void => {
   } catch {}
 };
 
-const getLocalData = <T>(table: TableName): T[] => {
+const LEGACY_DEFAULT_SYSTEM_IDS = new Set<string>([
+  DEFAULT_SYSTEM_UUID,
+  'sys-vialivre-default',
+  'default-sys',
+  '43e370b2-2c60-cf5f-7886-e111e8213ffb'
+]);
+
+const memoryTableCache = new Map<TableName, any[]>();
+const lastFetchSource = new Map<TableName, 'remote' | 'cache'>();
+
+const filterTableRows = <T>(table: TableName, rawList: any[]): T[] => {
+  if (!Array.isArray(rawList) || rawList.length === 0) return [];
   const deleted = getDeletedIds(table);
   const isPublicPassenger = PUBLIC_PASSENGER_TABLES.includes(table);
   const activeSysId = currentSystemId || getStoredSystemId();
+  const isDefaultActive = !activeSysId || LEGACY_DEFAULT_SYSTEM_IDS.has(String(activeSysId));
 
+  return rawList.filter((x: any) => {
+    if (!x || !x.id || deleted.has(String(x.id))) return false;
+    if (isPublicPassenger || table === 'activation_keys' || !activeSysId) {
+      return true;
+    }
+    if (!x.system_id) return true;
+    if (isDefaultActive) {
+      return LEGACY_DEFAULT_SYSTEM_IDS.has(String(x.system_id));
+    }
+    return x.system_id === activeSysId;
+  }) as T[];
+};
+
+const getLocalData = <T>(table: TableName): T[] => {
   try {
+    const inMemory = memoryTableCache.get(table);
+    if (Array.isArray(inMemory) && inMemory.length > 0) {
+      return filterTableRows<T>(table, inMemory);
+    }
+
     let rawList: any[] = [];
     const tableKey = `vialivre_db_${table}`;
     const raw = safeLocalStorage.getItem(tableKey);
@@ -1019,17 +1050,8 @@ const getLocalData = <T>(table: TableName): T[] => {
     }
 
     if (rawList.length > 0) {
-      return rawList.filter((x: any) => {
-        if (!x || !x.id || deleted.has(x.id)) return false;
-        if (isPublicPassenger || table === 'activation_keys' || !activeSysId) {
-          return true;
-        }
-        if (!x.system_id) return true;
-        if (activeSysId === DEFAULT_SYSTEM_UUID) {
-          return x.system_id === DEFAULT_SYSTEM_UUID || x.system_id === 'sys-vialivre-default';
-        }
-        return x.system_id === activeSysId;
-      }) as T[];
+      memoryTableCache.set(table, rawList);
+      return filterTableRows<T>(table, rawList);
     }
   } catch {}
 
@@ -1037,13 +1059,19 @@ const getLocalData = <T>(table: TableName): T[] => {
 };
 
 const setLocalData = <T>(table: TableName, data: T[]): void => {
+  if (!Array.isArray(data)) return;
   try {
-    const serialized = JSON.stringify(data);
+    memoryTableCache.set(table, [...data]);
+  } catch {}
+  try {
+    const serialized = safeJsonStringify(data);
     safeLocalStorage.setItem(`vialivre_db_${table}`, serialized);
     if (table === 'bus_stations' || table === 'bus_terminals') {
       safeLocalStorage.setItem('vialivre_bus_stations', serialized);
     }
-  } catch {}
+  } catch {
+    // Falha de localStorage (ex: QuotaExceededError / bloqueio) não deve ocultar dados já em memória
+  }
 };
 
 const SYNC_QUEUE_KEY = 'vialivre_sync_queue';
@@ -1271,7 +1299,16 @@ function parseMaybeJson<T = any>(val: any, fallback: T): T {
 
 function enrichRow<T>(table: TableName, rawItem: any): T {
   if (!rawItem || typeof rawItem !== 'object') return rawItem;
-  const item = normalizeNumericFields(rawItem);
+  let item = normalizeNumericFields(rawItem);
+
+  const apiBase = getApiBaseUrl();
+  if (apiBase) {
+    for (const mediaCol of ['logo_url', 'photo_url', 'avatar_url', 'image_url', 'logo_base64', 'left_logo_url', 'right_logo_url']) {
+      if (typeof item[mediaCol] === 'string' && item[mediaCol].startsWith('/api/media/')) {
+        item = { ...item, [mediaCol]: apiUrl(item[mediaCol]) };
+      }
+    }
+  }
 
   if (table === 'system_settings' && item?.value) {
     try {
@@ -1662,17 +1699,60 @@ export const db = {
       const fetchPromise = (async () => {
         await acquireSlot();
         try {
+          let data: any = null;
+          const headersObj = headerSysId ? { 'Accept': 'application/json', 'x-system-id': headerSysId } : { 'Accept': 'application/json' };
           const res = await fetchWithRetry(url, {
-            headers: headerSysId ? { 'Accept': 'application/json', 'x-system-id': headerSysId } : { 'Accept': 'application/json' },
+            headers: headersObj,
             timeoutMs: 15000,
             retries: 3
           });
 
           if (!res.ok) {
-            throw new Error(await parseApiError(res));
+            if (res.status === 502 || res.status === 413) {
+              const compactParams = new URLSearchParams(params);
+              compactParams.set('compact_media', 'true');
+              const compactUrl = `/api/db/${table}?${compactParams.toString()}`;
+              const compactRes = await fetchWithRetry(compactUrl, {
+                headers: headersObj,
+                timeoutMs: 15000,
+                retries: 1
+              });
+              if (compactRes.ok) {
+                data = await parseJsonResponse<any>(compactRes);
+              } else {
+                // Paginated fallback for unusually large non-media collections
+                const pageLimit = 50;
+                let offset = 0;
+                const combined: any[] = [];
+                while (offset < 2000) {
+                  const pageParams = new URLSearchParams(compactParams);
+                  pageParams.set('limit', String(pageLimit));
+                  pageParams.set('offset', String(offset));
+                  const pageRes = await fetchWithRetry(`/api/db/${table}?${pageParams.toString()}`, {
+                    headers: headersObj,
+                    timeoutMs: 15000,
+                    retries: 1
+                  });
+                  if (!pageRes.ok) break;
+                  const pageRows = await parseJsonResponse<any>(pageRes);
+                  if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+                  combined.push(...pageRows);
+                  if (pageRows.length < pageLimit) break;
+                  offset += pageLimit;
+                }
+                if (combined.length > 0) {
+                  data = combined;
+                } else {
+                  throw new Error(await parseApiError(compactRes));
+                }
+              }
+            } else {
+              throw new Error(await parseApiError(res));
+            }
+          } else {
+            data = await parseJsonResponse<any>(res);
           }
 
-          const data = await parseJsonResponse<any>(res);
           updateStatus({ isOffline: false, lastError: null });
 
           if (Array.isArray(data)) {
@@ -1692,14 +1772,17 @@ export const db = {
               }
             }
 
+            lastFetchSource.set(table, 'remote');
             setLocalData(table, enriched);
             return enriched;
           }
-          return [];
+          lastFetchSource.set(table, 'cache');
+          return getLocalData<T>(table);
         } catch (e: any) {
           if (isNetworkError(e)) {
             updateStatus({ isOffline: true, lastError: e?.message || 'Backend Aiven indisponível, usando cache local' });
           }
+          lastFetchSource.set(table, 'cache');
           return getLocalData<T>(table);
         } finally {
           releaseSlot();
@@ -1712,12 +1795,22 @@ export const db = {
     };
   })(),
 
+  wasLastFetchRemote: (table: TableName): boolean => {
+    return lastFetchSource.get(table) === 'remote';
+  },
+
+  getCachedTableData: <T>(table: TableName): T[] => {
+    return getLocalData<T>(table);
+  },
+
   fetchAllGlobal: async <T>(table: TableName): Promise<T[]> => {
     return db.fetchAll<T>(table, { bypassSystemId: true });
   },
 
   clearLocalCache: () => {
     try {
+      memoryTableCache.clear();
+      lastFetchSource.clear();
       safeLocalStorage.clearByPrefixes(
         ['vialivre_db_', 'vialivre_deleted_'],
         ['vialivre_bus_stations']
@@ -1954,20 +2047,32 @@ export const db = {
     if (typeof window === 'undefined') return { unsubscribe: () => {} };
 
     let sse: EventSource | null = null;
-    try {
-      sse = new EventSource(apiUrl('/api/events'));
-      sse.onmessage = (e) => {
+    let unsubscribed = false;
+
+    canUseSseRealtime()
+      .then((supported) => {
+        if (!supported || unsubscribed || typeof window === 'undefined') return;
         try {
-          const data = JSON.parse(e.data);
-          if (data && data.table) {
-            onEvent(data.table, data);
-          }
-        } catch {}
-      };
-      sse.onerror = () => {};
-    } catch (e) {
-      console.warn('[Realtime] Falha ao conectar SSE:', e);
-    }
+          sse = new EventSource(apiUrl('/api/events'));
+          sse.onmessage = (e) => {
+            try {
+              const data = JSON.parse(e.data);
+              if (data && data.table) {
+                onEvent(data.table, data);
+              }
+            } catch {}
+          };
+          sse.onerror = () => {
+            if (sse && sse.readyState === EventSource.CLOSED) {
+              sse.close();
+              sse = null;
+            }
+          };
+        } catch {
+          sse = null;
+        }
+      })
+      .catch(() => {});
 
     const localDataHandler = (e: any) => {
       const detail = e.detail;
@@ -1984,7 +2089,11 @@ export const db = {
 
     return {
       unsubscribe: () => {
-        if (sse) sse.close();
+        unsubscribed = true;
+        if (sse) {
+          sse.close();
+          sse = null;
+        }
         window.removeEventListener('vialivre-data-changed', localDataHandler);
       }
     };

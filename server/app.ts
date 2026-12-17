@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   pool,
+  ALLOWED_TABLES,
   runQuery,
   initDatabase,
   checkDatabaseHealth,
@@ -66,9 +67,41 @@ function getDbErrorStatus(err: any): number {
   if (!pool) return 503;
   const code = String(err?.code || '');
   const msg = String(err?.message || '').toLowerCase();
+  if (msg.includes('tabela não permitida') || msg.includes('identificador sql inválido')) return 400;
   if (code === '57014' || msg.includes('timeout')) return 504;
   if (code === '53300' || msg.includes('too many clients') || msg.includes('remaining connection slots')) return 503;
   return 500;
+}
+
+const SERVERLESS_MEDIA_COMPACT_BYTES = 3_500_000;
+const INLINE_MEDIA_OFFLOAD_THRESHOLD = 16_384;
+
+function compactLargeDataUrlsForServerless(table: string, rows: any[]): { rows: any[]; compacted: boolean } {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { rows, compacted: false };
+  }
+  const safeTable = String(table).toLowerCase();
+  let changed = false;
+
+  const compactedRows = rows.map((row) => {
+    if (!row || typeof row !== 'object' || !row.id) return row;
+    let rowCopy: Record<string, any> | null = null;
+    for (const [col, val] of Object.entries(row)) {
+      if (
+        typeof val === 'string' &&
+        val.length > INLINE_MEDIA_OFFLOAD_THRESHOLD &&
+        val.startsWith('data:') &&
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col)
+      ) {
+        if (!rowCopy) rowCopy = { ...row };
+        rowCopy[col] = `/api/media/${safeTable}/${encodeURIComponent(String(row.id))}/${col}`;
+        changed = true;
+      }
+    }
+    return rowCopy || row;
+  });
+
+  return { rows: compactedRows, compacted: changed };
 }
 
 function isAllowedCorsOrigin(origin: string): boolean {
@@ -137,29 +170,39 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   // 1. HEALTH CHECK, DATABASE INIT & MOBILE SYNC STATUS
   // ==========================================
   app.get('/api/health', async (_req, res) => {
-    const dbHealth = await checkDatabaseHealth();
-    const smtp = getSmtpConfig();
-    res.json({
-      status: dbHealth.connected ? 'ok' : 'degraded',
-      runtime: options.isServerless ? 'netlify-serverless' : 'node-express',
-      serverTime: new Date().toISOString(),
-      database: {
-        provider: 'Aiven PostgreSQL',
-        host: dbHealth.host,
-        database: dbHealth.database,
-        schema: 'public',
-        connected: dbHealth.connected,
-        initialized: dbHealth.initialized,
-        tablesCount: dbHealth.tablesCount,
-        latencyMs: dbHealth.latencyMs,
-        error: dbHealth.error || null
-      },
-      smtp: {
-        configured: smtp.configured,
-        port: smtp.port,
-        secure: smtp.secure
-      }
-    });
+    try {
+      const dbHealth = await checkDatabaseHealth();
+      const smtp = getSmtpConfig();
+      res.json({
+        status: dbHealth.connected ? 'ok' : 'degraded',
+        runtime: options.isServerless ? 'netlify-serverless' : 'node-express',
+        realtimeSse: !options.isServerless,
+        serverTime: new Date().toISOString(),
+        database: {
+          provider: 'Aiven PostgreSQL',
+          host: dbHealth.host,
+          database: dbHealth.database,
+          schema: 'public',
+          connected: dbHealth.connected,
+          initialized: dbHealth.initialized,
+          tablesCount: dbHealth.tablesCount,
+          latencyMs: dbHealth.latencyMs,
+          error: dbHealth.error || null
+        },
+        smtp: {
+          configured: smtp.configured,
+          port: smtp.port,
+          secure: smtp.secure
+        }
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        status: 'degraded',
+        runtime: options.isServerless ? 'netlify-serverless' : 'node-express',
+        realtimeSse: !options.isServerless,
+        error: err?.message || 'Erro ao verificar saúde do servidor.'
+      });
+    }
   });
 
   app.post('/api/db/init', async (req, res) => {
@@ -174,15 +217,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   app.get('/api/mobile/sync/status', async (_req, res) => {
-    const dbHealth = await checkDatabaseHealth();
-    res.json({
-      online: dbHealth.connected,
-      provider: 'Aiven PostgreSQL',
-      connectedClients: getSseClientCount(),
-      tablesCount: dbHealth.tablesCount,
-      latencyMs: dbHealth.latencyMs,
-      serverTime: new Date().toISOString()
-    });
+    try {
+      const dbHealth = await checkDatabaseHealth();
+      res.json({
+        online: dbHealth.connected,
+        provider: 'Aiven PostgreSQL',
+        connectedClients: getSseClientCount(),
+        tablesCount: dbHealth.tablesCount,
+        latencyMs: dbHealth.latencyMs,
+        serverTime: new Date().toISOString()
+      });
+    } catch (err: any) {
+      res.status(500).json({ online: false, error: err?.message || 'Erro ao consultar status de sincronização' });
+    }
   });
 
   // ==========================================
@@ -192,10 +239,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     options.onRegisterSseRoute(app);
   } else if (options.isServerless) {
     app.get('/api/events', (_req, res) => {
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.write(`retry: 25000\ndata: ${JSON.stringify({ type: 'connected', mode: 'serverless', time: Date.now() })}\n\n`);
-      res.end();
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.status(200).send(`retry: 30000\ndata: ${JSON.stringify({ type: 'connected', mode: 'serverless', time: Date.now() })}\n\n`);
     });
   }
 
@@ -274,22 +320,90 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   // ==========================================
   // 4. GENERIC DATABASE CRUD API (AIVEN POSTGRESQL PUBLIC SCHEMA)
   // ==========================================
-  app.get('/api/db/:table', async (req, res) => {
-    const { table } = req.params;
-    const systemId = getSystemIdFromRequest(req);
-    const bypassSystemId = req.query.bypass_system_id === 'true' || req.query.bypassSystemId === 'true';
-    const strictSystemId = req.query.strict_system_id === 'true';
-
+  app.get('/api/media/:table/:id/:column', async (req, res) => {
     try {
-      const rows = await fetchAllRows(table, req.query as Record<string, any>, {
+      if (!pool) {
+        return res.status(503).json({ error: 'Banco de dados PostgreSQL não configurado.' });
+      }
+      const normTable = String(req.params.table || '').toLowerCase();
+      const id = String(req.params.id || '').trim();
+      const col = String(req.params.column || '').trim();
+
+      if (!ALLOWED_TABLES.has(normTable) || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col) || !id) {
+        return res.status(400).json({ error: 'Parâmetros de mídia inválidos.' });
+      }
+
+      const result = await runQuery<{ media_val: any }>(
+        `SELECT "${col}" AS media_val FROM public."${normTable}" WHERE "id"::text = $1 LIMIT 1`,
+        [id]
+      );
+      const rawVal = result.rows[0]?.media_val;
+      if (!rawVal || typeof rawVal !== 'string') {
+        return res.status(404).json({ error: 'Mídia não encontrada.' });
+      }
+
+      const matches = rawVal.match(/^data:([^;]+);base64,(.+)$/);
+      if (matches) {
+        const mimeType = matches[1];
+        const buf = Buffer.from(matches[2], 'base64');
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        return res.status(200).send(buf);
+      }
+
+      if (/^https?:\/\//i.test(rawVal)) {
+        return res.redirect(rawVal);
+      }
+
+      return res.status(404).json({ error: 'Formato de mídia não suportado.' });
+    } catch (err: any) {
+      console.error('[API/MEDIA] Erro ao carregar mídia:', err?.message || err);
+      return res.status(getDbErrorStatus(err)).json({ error: err?.message || 'Erro ao carregar mídia' });
+    }
+  });
+
+  app.get('/api/db/:table', async (req, res) => {
+    const rawTable = String(req.params?.table || '').toLowerCase();
+    try {
+      if (!ALLOWED_TABLES.has(rawTable)) {
+        return res.status(400).json({ error: `Tabela não permitida: ${rawTable}` });
+      }
+
+      const systemId = getSystemIdFromRequest(req);
+      const bypassSystemId = req.query.bypass_system_id === 'true' || req.query.bypassSystemId === 'true';
+      const strictSystemId = req.query.strict_system_id === 'true';
+      const forceCompactMedia = req.query.compact_media === 'true';
+
+      const rows = await fetchAllRows(rawTable, req.query as Record<string, any>, {
         systemId,
         bypassSystemId,
         strictSystemId
       });
-      res.json(rows);
+
+      if (forceCompactMedia) {
+        const { rows: compacted } = compactLargeDataUrlsForServerless(rawTable, rows);
+        return res.status(200).json(compacted);
+      }
+
+      if (options.isServerless) {
+        const serialized = JSON.stringify(rows);
+        const byteLen = Buffer.byteLength(serialized, 'utf8');
+        if (byteLen > SERVERLESS_MEDIA_COMPACT_BYTES) {
+          const { rows: compacted, compacted: didCompact } = compactLargeDataUrlsForServerless(rawTable, rows);
+          if (didCompact) {
+            const compactedBytes = Buffer.byteLength(JSON.stringify(compacted), 'utf8');
+            console.log(
+              `[API/SERVERLESS] Compactação automática de mídia em ${rawTable}: ${(byteLen / 1024 / 1024).toFixed(2)}MB -> ${(compactedBytes / 1024).toFixed(1)}KB`
+            );
+            return res.status(200).json(compacted);
+          }
+        }
+      }
+
+      return res.status(200).json(rows);
     } catch (err: any) {
-      console.error(`[API] Error fetching table ${table}:`, err?.message || err);
-      res.status(getDbErrorStatus(err)).json({ error: err?.message || 'Database query failure' });
+      console.error(`[API] Error fetching table ${rawTable}:`, err?.message || err);
+      return res.status(getDbErrorStatus(err)).json({ error: err?.message || 'Database query failure' });
     }
   });
 

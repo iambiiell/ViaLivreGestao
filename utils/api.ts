@@ -87,3 +87,69 @@ export async function parseJsonResponse<T = any>(res: Response): Promise<T> {
     throw new Error(`Resposta JSON inválida recebida da API (HTTP ${res.status}).`);
   }
 }
+
+let sseCapabilityPromise: Promise<boolean> | null = null;
+let sseCapabilityCheckedAt = 0;
+const SSE_CAPABILITY_TTL_MS = 60_000;
+
+export function resetSseCapabilityCache(): void {
+  sseCapabilityPromise = null;
+  sseCapabilityCheckedAt = 0;
+}
+
+export async function canUseSseRealtime(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return false;
+  }
+
+  const now = Date.now();
+  if (sseCapabilityPromise && now - sseCapabilityCheckedAt < SSE_CAPABILITY_TTL_MS) {
+    return sseCapabilityPromise;
+  }
+
+  sseCapabilityCheckedAt = now;
+  sseCapabilityPromise = (async () => {
+    try {
+      const healthController = new AbortController();
+      const healthTimer = setTimeout(() => healthController.abort(), 3500);
+      try {
+        const healthRes = await fetch(apiUrl('/api/health'), {
+          headers: { Accept: 'application/json' },
+          signal: healthController.signal
+        });
+        if (healthRes.ok) {
+          const ct = (healthRes.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('application/json')) {
+            const health = await healthRes.json().catch(() => null);
+            if (health?.runtime === 'netlify-serverless' || health?.realtimeSse === false) {
+              return false;
+            }
+          }
+        }
+      } finally {
+        clearTimeout(healthTimer);
+      }
+
+      const probeController = new AbortController();
+      const probeTimer = setTimeout(() => probeController.abort(), 3500);
+      try {
+        const res = await fetch(apiUrl('/api/events'), {
+          method: 'GET',
+          headers: { Accept: 'text/event-stream' },
+          signal: probeController.signal
+        });
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        const isSse = res.ok && contentType.includes('text/event-stream');
+        probeController.abort();
+        return isSse;
+      } finally {
+        clearTimeout(probeTimer);
+      }
+    } catch {
+      return false;
+    }
+  })();
+
+  return sseCapabilityPromise;
+}
+

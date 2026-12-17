@@ -1068,13 +1068,40 @@ const App: React.FC = () => {
         routesPromise, db.getTrips(), db.getUsers(), db.getCompanies(), db.getVehicles(), db.getReports(), citiesPromise, db.getNotices(), db.getInspections(), db.getTicketingConfig(), db.getRoleConfigs(), db.getNotifications(), db.getShifts(), db.getSystemSettings(), db.getUserFines(), db.getSubscriptions(), db.getSkins(), db.fetchAll<TimeEntry>('time_tracking' as any), db.getTicketBooths(), busStationsPromise
       ]);
       
-      if (r.status === 'fulfilled') setRoutes(r.value || []);
-      if (t.status === 'fulfilled') setTrps(t.value || []);
+      const applyRemoteOrCachedList = <T,>(
+        table: TableName,
+        setter: React.Dispatch<React.SetStateAction<T[]>>,
+        result: PromiseSettledResult<T[]>
+      ) => {
+        if (result.status !== 'fulfilled') {
+          const cached = db.getCachedTableData<T>(table);
+          if (cached.length > 0) {
+            setter(prev => (prev.length > 0 ? prev : cached));
+          }
+          return;
+        }
+        const incoming = Array.isArray(result.value) ? result.value : [];
+        if (incoming.length > 0) {
+          setter(incoming);
+        } else if (db.wasLastFetchRemote(table)) {
+          setter([]);
+        } else {
+          const cached = db.getCachedTableData<T>(table);
+          if (cached.length > 0) {
+            setter(prev => (prev.length > 0 ? prev : cached));
+          }
+        }
+      };
+
+      applyRemoteOrCachedList('routes', setRoutes, r);
+      applyRemoteOrCachedList('trips', setTrps, t);
       if (u.status === 'fulfilled') {
-        const freshUsers = u.value || [];
-        setUsers(freshUsers);
+        const freshUsers = Array.isArray(u.value) ? u.value : [];
+        if (freshUsers.length > 0 || db.wasLastFetchRemote('users')) {
+          setUsers(freshUsers);
+        }
         // Automatic profile, version & registration data sync for collaborator across devices
-        if (activeUser) {
+        if (activeUser && freshUsers.length > 0) {
           const freshUser = freshUsers.find(usr => usr.id === activeUser.id);
           if (freshUser) {
             const serverVersion = computeUserVersion(freshUser);
@@ -1118,18 +1145,20 @@ const App: React.FC = () => {
           }
         }
       }
-      if (c.status === 'fulfilled') setCompanies(c.value || []);
-      if (v.status === 'fulfilled') setVehicles(v.value || []);
-      if (rep.status === 'fulfilled') setReports(rep.value || []);
-      if (cit.status === 'fulfilled') setCities(cit.value || []);
-      if (n.status === 'fulfilled') setNotices(n.value || []);
-      if (insp.status === 'fulfilled') setInspections(insp.value || []);
-      if (booths.status === 'fulfilled') setTicketBooths(booths.value || []);
-      if (bst.status === 'fulfilled') setBusStations(bst.value || []);
+      applyRemoteOrCachedList('companies', setCompanies, c);
+      applyRemoteOrCachedList('vehicles', setVehicles, v);
+      applyRemoteOrCachedList('occurrences', setReports, rep);
+      applyRemoteOrCachedList('cities', setCities, cit);
+      applyRemoteOrCachedList('notices', setNotices, n);
+      applyRemoteOrCachedList('inspections', setInspections, insp);
+      applyRemoteOrCachedList('ticket_booths', setTicketBooths, booths);
+      applyRemoteOrCachedList('bus_stations', setBusStations, bst);
       if (cfg.status === 'fulfilled' && cfg.value && cfg.value.length > 0) setTicketingConfig(cfg.value[0]);
       if (roles.status === 'fulfilled') {
-        const roleData = roles.value || [];
-        setRoleConfigs(roleData);
+        const roleData = Array.isArray(roles.value) ? roles.value : [];
+        if (roleData.length > 0 || db.wasLastFetchRemote('role_configs')) {
+          setRoleConfigs(roleData);
+        }
         
         // Sync currentUser permissions stably from role config if defined
         if (activeUser && roleData.length > 0) {
@@ -1148,10 +1177,10 @@ const App: React.FC = () => {
           }
         }
       }
-      if (notifs.status === 'fulfilled') setNotifications(notifs.value || []);
-      if (sfts.status === 'fulfilled') setShifts(sfts.value || []);
-      if (fines.status === 'fulfilled') setUserFines(fines.value || []);
-      if (skns.status === 'fulfilled') setSkins(skns.value || []);
+      applyRemoteOrCachedList('notifications', setNotifications, notifs);
+      applyRemoteOrCachedList('shifts', setShifts, sfts);
+      applyRemoteOrCachedList('user_fines', setUserFines, fines);
+      applyRemoteOrCachedList('skins', setSkins, skns);
       if (tt.status === 'fulfilled' && activeUser) {
         const today = getLocalDateStr();
         const todayEntry = (tt.value as TimeEntry[] || []).find(e => e.date === today && e.user_id === activeUser.id);
@@ -1716,8 +1745,15 @@ const App: React.FC = () => {
           const diffDays = Math.ceil((expiresDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
           if (diffDays <= 7 && diffDays >= 0) {
             const alreadySentKey = `vialivre_expiration_warn_${activeKey.key_code}_${diffDays}`;
-            if (!sessionStorage.getItem(alreadySentKey)) {
-              sessionStorage.setItem(alreadySentKey, 'true');
+            let alreadySent = false;
+            try {
+              alreadySent = sessionStorage.getItem(alreadySentKey) === 'true';
+              if (!alreadySent) sessionStorage.setItem(alreadySentKey, 'true');
+            } catch {
+              alreadySent = safeLocalStorage.getItem(alreadySentKey) === 'true';
+              if (!alreadySent) safeLocalStorage.setItem(alreadySentKey, 'true');
+            }
+            if (!alreadySent) {
               await EmailService.sendAdminKeyExpirationAlert(
                 currentUser.email || 'via.nicolau.sa@gmail.com',
                 {

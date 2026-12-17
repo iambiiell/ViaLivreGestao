@@ -486,7 +486,11 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                           <input
                             type="url"
                             placeholder="Ou cole a URL da imagem (https://...)"
-                            value={formData.logo_url?.startsWith('data:') ? '' : (formData.logo_url || '')}
+                            value={
+                              formData.logo_url?.startsWith('data:') || formData.logo_url?.includes('/api/media/')
+                                ? ''
+                                : (formData.logo_url || '')
+                            }
                             onChange={(e) => setFormData(prev => ({ ...prev, logo_url: e.target.value }))}
                             className="w-full px-4 py-2 text-xs rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400"
                           />

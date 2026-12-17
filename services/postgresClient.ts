@@ -4,7 +4,7 @@
  * backed by PostgreSQL on Aiven via process.env.DATABASE_URL.
  */
 
-import { apiUrl, parseApiError, parseJsonResponse } from '../utils/api';
+import { apiUrl, canUseSseRealtime, parseApiError, parseJsonResponse } from '../utils/api';
 import { safeLocalStorage } from '../utils/storage';
 
 export const isPostgresConfigured = true;
@@ -26,31 +26,41 @@ function getActiveSystemIdHeader(): string | null {
 
 // Global EventSource connection for Server-Sent Events (SSE)
 let sseSource: EventSource | null = null;
+let sseInitAttempted = false;
 const tableListeners = new Map<string, Set<(payload: any) => void>>();
 
 export function initSSE() {
   if (typeof window === 'undefined') return;
-  if (sseSource) return;
+  if (sseSource || sseInitAttempted) return;
+  sseInitAttempted = true;
 
-  try {
-    sseSource = new EventSource(apiUrl('/api/events'));
-    sseSource.onmessage = (event) => {
+  canUseSseRealtime()
+    .then((supported) => {
+      if (!supported || sseSource || typeof window === 'undefined') return;
       try {
-        const parsed = JSON.parse(event.data);
-        if (parsed.table) {
-          const listeners = tableListeners.get(String(parsed.table).toLowerCase());
-          if (listeners) {
-            listeners.forEach((cb) => cb(parsed));
+        sseSource = new EventSource(apiUrl('/api/events'));
+        sseSource.onmessage = (event) => {
+          try {
+            const parsed = JSON.parse(event.data);
+            if (parsed.table) {
+              const listeners = tableListeners.get(String(parsed.table).toLowerCase());
+              if (listeners) {
+                listeners.forEach((cb) => cb(parsed));
+              }
+            }
+          } catch {}
+        };
+        sseSource.onerror = () => {
+          if (sseSource && sseSource.readyState === EventSource.CLOSED) {
+            sseSource.close();
+            sseSource = null;
           }
-        }
-      } catch {}
-    };
-    sseSource.onerror = () => {
-      // Automatic reconnection handled by browser EventSource
-    };
-  } catch (err) {
-    console.warn('[SSE] EventSource unavailable:', err);
-  }
+        };
+      } catch {
+        sseSource = null;
+      }
+    })
+    .catch(() => {});
 }
 
 export class PostgresQueryBuilder {
