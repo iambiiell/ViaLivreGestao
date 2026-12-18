@@ -13,6 +13,8 @@ import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, getQuickStatusLabel, isTripActiveForStatusFilter, matchesQuickStatus } from '../utils/statusFilter';
 import { SearchableSelect } from './SearchableSelect';
 import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
+import { ReportPerformancePanel } from './ReportPerformancePanel';
+import { Activity } from 'lucide-react';
 
 interface ReportManagerProps {
   trips: Trip[];
@@ -43,7 +45,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({
   onDeleteTrip,
   addToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<'revenue' | 'daily-logs' | 'maintenance' | 'schedules'>('revenue');
+  const [activeTab, setActiveTab] = useState<'revenue' | 'performance' | 'daily-logs' | 'maintenance' | 'schedules'>('revenue');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDate, setFilterDate] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
@@ -71,6 +73,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({
   // States and Refs for Current Active Tab Export to PDF
   const [isExportingPDF, setIsExportingPDF] = useState(false);
   const tabRevenueRef = useRef<HTMLDivElement>(null);
+  const tabPerformanceRef = useRef<HTMLDivElement>(null);
   const tabDailyLogsRef = useRef<HTMLDivElement>(null);
   const tabMaintenanceRef = useRef<HTMLDivElement>(null);
   const tabSchedulesRef = useRef<HTMLDivElement>(null);
@@ -78,6 +81,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({
   const getActiveRef = () => {
     switch (activeTab) {
       case 'revenue': return tabRevenueRef;
+      case 'performance': return tabPerformanceRef;
       case 'daily-logs': return tabDailyLogsRef;
       case 'maintenance': return tabMaintenanceRef;
       case 'schedules': return tabSchedulesRef;
@@ -96,12 +100,14 @@ const ReportManager: React.FC<ReportManagerProps> = ({
     try {
       const tabTitles: Record<string, string> = {
         revenue: 'Relatório de Receita e Faturamento',
+        performance: 'Indicadores de Pontualidade e Quilometragem',
         'daily-logs': 'Diário de Bordo Operacional',
         maintenance: 'Ocorrências e Manutenção',
         schedules: 'Quadro Oficial de Horários',
       };
       const tabLabels: Record<string, string> = {
         revenue: 'Receita_e_Faturamento',
+        performance: 'Pontualidade_e_KM',
         'daily-logs': 'Diario_de_Bordo',
         maintenance: 'Ocorrencias_e_Manutencao',
         schedules: 'Quadro_de_Horarios',
@@ -142,7 +148,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({
   const isFiscal = currentUser?.role === 'FISCAL';
 
   useEffect(() => {
-    if (activeTab === 'daily-logs') {
+    if (activeTab === 'daily-logs' || activeTab === 'performance') {
         loadDailyLogs();
     } else if (activeTab === 'maintenance') {
         loadMaintenanceIssues();
@@ -575,6 +581,9 @@ const ReportManager: React.FC<ReportManagerProps> = ({
                 <button onClick={() => setActiveTab('revenue')} className={`px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl text-[10px] font-black uppercase transition-all flex items-center gap-2 ${activeTab === 'revenue' ? 'bg-yellow-400 text-slate-900 shadow-md' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400'}`}>
                     <DollarSign size={14}/> Receita
                 </button>
+                <button onClick={() => setActiveTab('performance')} className={`px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl text-[10px] font-black uppercase transition-all flex items-center gap-2 ${activeTab === 'performance' ? 'bg-yellow-400 text-slate-900 shadow-md' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400'}`}>
+                    <Activity size={14}/> Pontualidade & KM
+                </button>
                 <button onClick={() => setActiveTab('daily-logs')} className={`px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl text-[10px] font-black uppercase transition-all flex items-center gap-2 ${activeTab === 'daily-logs' ? 'bg-yellow-400 text-slate-900 shadow-md' : 'bg-slate-100 dark:bg-zinc-800 text-slate-400'}`}>
                     <ClipboardList size={14}/> Diário de Bordo
                 </button>
@@ -988,6 +997,19 @@ const ReportManager: React.FC<ReportManagerProps> = ({
                     </tbody>
                 </table>
             </div>
+          </div>
+      )}
+
+      {activeTab === 'performance' && (
+          <div ref={tabPerformanceRef}>
+            <ReportPerformancePanel
+              trips={filteredData}
+              routes={routes}
+              companies={companies}
+              vehicles={vehicles}
+              dailyLogs={dailyLogs}
+              isLoadingLogs={isLoadingDetails}
+            />
           </div>
       )}
 

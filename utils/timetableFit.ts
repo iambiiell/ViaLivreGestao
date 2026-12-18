@@ -59,6 +59,7 @@ export interface PosterMetricsInput {
   includeIda?: boolean;
   includeVolta?: boolean;
   simultaneousDepartures?: boolean;
+  timeColumns?: number;
   weekdaysIdaCount: number;
   weekdaysVoltaCount: number;
   saturdayIdaCount: number;
@@ -69,6 +70,7 @@ export interface PosterMetricsInput {
   maxLegendTextLen?: number;
   avgLegendTextLen?: number;
   observationsText?: string;
+  observationColumns?: number;
   tariffText?: string;
   contactPhone?: string;
   contactEmail?: string;
@@ -86,6 +88,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     includeIda = true,
     includeVolta = true,
     simultaneousDepartures = false,
+    timeColumns = 0,
     weekdaysIdaCount,
     weekdaysVoltaCount,
     saturdayIdaCount,
@@ -96,6 +99,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     maxLegendTextLen = 0,
     avgLegendTextLen = 0,
     observationsText = '',
+    observationColumns = 0,
     tariffText = '',
     contactPhone = '',
     contactEmail = '',
@@ -104,7 +108,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
 
   // Estimate vertical load across all 3 day cards
   const twoCols = !simultaneousDepartures && includeIda && includeVolta;
-  const perRowCapacity = twoCols ? 5 : 10;
+  const perRowCapacity = timeColumns > 0 ? timeColumns : (twoCols ? 5 : 10);
 
   const rowEstimate = (ida: number, volta: number) => {
     if (simultaneousDepartures) {
@@ -127,9 +131,12 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     rowEstimate(sundayIdaCount, sundayVoltaCount);
 
   const cleanObs = (observationsText || '').trim();
-  const obsLines = cleanObs
-    ? cleanObs.split(/\r?\n/).reduce((acc, line) => acc + Math.max(1, Math.ceil(line.trim().length / 72)), 0)
+  const effectiveObsCols = observationColumns && observationColumns > 1 ? observationColumns : 1;
+  const obsCharsPerLine = Math.max(20, Math.floor(72 / effectiveObsCols));
+  const rawObsLines = cleanObs
+    ? cleanObs.split(/\r?\n/).reduce((acc, line) => acc + Math.max(1, Math.ceil(line.trim().length / obsCharsPerLine)), 0)
     : 0;
+  const obsLines = effectiveObsCols > 1 ? Math.ceil(rawObsLines / effectiveObsCols) : rawObsLines;
   const obsWeight = obsLines > 0 ? Math.min(8, obsLines * 0.9 + 1) : 0;
 
   const legendWeight = legendCount > 0 ? Math.ceil(legendCount / 2) * (maxLegendTextLen > 55 ? 2 : 1.2) : 0;
@@ -195,6 +202,22 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     sacPadY = 10;
   }
 
+  if (timeColumns > 0) {
+    const colScale = twoCols
+      ? timeColumns >= 6
+        ? 0.72
+        : timeColumns === 5
+          ? 0.85
+          : timeColumns === 4
+            ? 0.94
+            : 1.0
+      : timeColumns >= 8
+        ? 0.82
+        : 1.0;
+    timeFontPx = clamp(Number((timeFontPx * colScale).toFixed(1)), 9, 18);
+    timeGapXPx = clamp(Math.round(timeGapXPx * (timeColumns >= 5 ? 0.65 : 0.85)), 4, 16);
+  }
+
   const timeSupPx = clamp(Math.round(timeFontPx * 0.72), 8.5, 13);
   const timeBulletPx = clamp(Math.round(timeFontPx * 0.75), 9, 13);
 
@@ -255,12 +278,19 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
   const legendCols: 1 | 2 = legendCount === 1 && maxLegendTextLen > 48 ? 1 : 2;
 
   // Observations sizing
-  const obsTextPx =
+  let obsTextPx =
     densityLevel === 'ultra' || obsLines >= 6
       ? 10
       : densityLevel === 'dense' || obsLines >= 4
       ? 11
       : 12;
+  if (effectiveObsCols >= 4) {
+    obsTextPx = clamp(obsTextPx - 1.5, 9, 10.5);
+  } else if (effectiveObsCols === 3) {
+    obsTextPx = clamp(obsTextPx - 1, 9.5, 11);
+  } else if (effectiveObsCols === 2) {
+    obsTextPx = clamp(obsTextPx - 0.5, 9.5, 11.5);
+  }
   const obsTitlePx = clamp(obsTextPx + 0.5, 10.5, 13.5);
   const obsPadY = densityLevel === 'ultra' ? 8 : densityLevel === 'dense' ? 10 : 12;
 

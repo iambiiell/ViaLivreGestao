@@ -139,6 +139,41 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const broadcast = options.onBroadcast || (() => {});
   const getSseClientCount = options.getSseClientCount || (() => 0);
 
+  // Coalescing & short-lived cache for read endpoints to prevent connection slot exhaustion
+  const READ_CACHE_TTL_MS = 5000;
+  const HEALTH_OK_CACHE_TTL_MS = 10000;
+  const HEALTH_ERR_CACHE_TTL_MS = 3000;
+  const inFlightTableReads = new Map<string, Promise<any>>();
+  const tableReadCache = new Map<string, { expiresAt: number; payload: any }>();
+  const staleTableReadCache = new Map<string, any>();
+  let healthCache: { expiresAt: number; payload: any } | null = null;
+  let inFlightHealthCheck: Promise<any> | null = null;
+
+  const isSlotExhaustedError = (err: any): boolean => {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '').toLowerCase();
+    return code === '53300' || msg.includes('remaining connection slots') || msg.includes('too many clients');
+  };
+
+  const invalidateTableReadCache = (tableName?: string) => {
+    if (!tableName) {
+      tableReadCache.clear();
+      staleTableReadCache.clear();
+      return;
+    }
+    const prefix = `${String(tableName).toLowerCase()}::`;
+    for (const key of tableReadCache.keys()) {
+      if (key.startsWith(prefix)) {
+        tableReadCache.delete(key);
+      }
+    }
+    for (const key of staleTableReadCache.keys()) {
+      if (key.startsWith(prefix)) {
+        staleTableReadCache.delete(key);
+      }
+    }
+  };
+
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -171,9 +206,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   // ==========================================
   app.get('/api/health', async (_req, res) => {
     try {
-      const dbHealth = await checkDatabaseHealth();
+      const now = Date.now();
+      if (healthCache && healthCache.expiresAt > now) {
+        return res.json(healthCache.payload);
+      }
+      if (!inFlightHealthCheck) {
+        inFlightHealthCheck = checkDatabaseHealth().finally(() => {
+          inFlightHealthCheck = null;
+        });
+      }
+      const dbHealth = await inFlightHealthCheck;
       const smtp = getSmtpConfig();
-      res.json({
+      const payload = {
         status: dbHealth.connected ? 'ok' : 'degraded',
         runtime: options.isServerless ? 'netlify-serverless' : 'node-express',
         realtimeSse: !options.isServerless,
@@ -194,7 +238,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           port: smtp.port,
           secure: smtp.secure
         }
-      });
+      };
+      healthCache = {
+        expiresAt: Date.now() + (dbHealth.connected ? HEALTH_OK_CACHE_TTL_MS : HEALTH_ERR_CACHE_TTL_MS),
+        payload
+      };
+      res.json(payload);
     } catch (err: any) {
       res.status(500).json({
         status: 'degraded',
@@ -374,34 +423,64 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const strictSystemId = req.query.strict_system_id === 'true';
       const forceCompactMedia = req.query.compact_media === 'true';
 
-      const rows = await fetchAllRows(rawTable, req.query as Record<string, any>, {
-        systemId,
-        bypassSystemId,
-        strictSystemId
-      });
-
-      if (forceCompactMedia) {
-        const { rows: compacted } = compactLargeDataUrlsForServerless(rawTable, rows);
-        return res.status(200).json(compacted);
+      const readKey = `${rawTable}::${systemId || 'none'}::${bypassSystemId}::${strictSystemId}::${forceCompactMedia}::${JSON.stringify(req.query || {})}`;
+      const cached = tableReadCache.get(readKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return res.status(200).json(cached.payload);
       }
 
-      if (options.isServerless) {
-        const serialized = JSON.stringify(rows);
-        const byteLen = Buffer.byteLength(serialized, 'utf8');
-        if (byteLen > SERVERLESS_MEDIA_COMPACT_BYTES) {
-          const { rows: compacted, compacted: didCompact } = compactLargeDataUrlsForServerless(rawTable, rows);
-          if (didCompact) {
-            const compactedBytes = Buffer.byteLength(JSON.stringify(compacted), 'utf8');
-            console.log(
-              `[API/SERVERLESS] Compactação automática de mídia em ${rawTable}: ${(byteLen / 1024 / 1024).toFixed(2)}MB -> ${(compactedBytes / 1024).toFixed(1)}KB`
-            );
-            return res.status(200).json(compacted);
+      let pending = inFlightTableReads.get(readKey);
+      if (!pending) {
+        pending = (async () => {
+          const rows = await fetchAllRows(rawTable, req.query as Record<string, any>, {
+            systemId,
+            bypassSystemId,
+            strictSystemId
+          });
+
+          if (forceCompactMedia) {
+            const { rows: compacted } = compactLargeDataUrlsForServerless(rawTable, rows);
+            return compacted;
           }
-        }
+
+          if (options.isServerless) {
+            const serialized = JSON.stringify(rows);
+            const byteLen = Buffer.byteLength(serialized, 'utf8');
+            if (byteLen > SERVERLESS_MEDIA_COMPACT_BYTES) {
+              const { rows: compacted, compacted: didCompact } = compactLargeDataUrlsForServerless(rawTable, rows);
+              if (didCompact) {
+                const compactedBytes = Buffer.byteLength(JSON.stringify(compacted), 'utf8');
+                console.log(
+                  `[API/SERVERLESS] Compactação automática de mídia em ${rawTable}: ${(byteLen / 1024 / 1024).toFixed(2)}MB -> ${(compactedBytes / 1024).toFixed(1)}KB`
+                );
+                return compacted;
+              }
+            }
+          }
+
+          return rows;
+        })().finally(() => {
+          inFlightTableReads.delete(readKey);
+        });
+        inFlightTableReads.set(readKey, pending);
       }
 
-      return res.status(200).json(rows);
+      const payload = await pending;
+      tableReadCache.set(readKey, { expiresAt: Date.now() + READ_CACHE_TTL_MS, payload });
+      staleTableReadCache.set(readKey, payload);
+      return res.status(200).json(payload);
     } catch (err: any) {
+      const systemId = getSystemIdFromRequest(req);
+      const bypassSystemId = req.query.bypass_system_id === 'true' || req.query.bypassSystemId === 'true';
+      const strictSystemId = req.query.strict_system_id === 'true';
+      const forceCompactMedia = req.query.compact_media === 'true';
+      const readKey = `${rawTable}::${systemId || 'none'}::${bypassSystemId}::${strictSystemId}::${forceCompactMedia}::${JSON.stringify(req.query || {})}`;
+
+      if (isSlotExhaustedError(err) && staleTableReadCache.has(readKey)) {
+        console.warn(`[API] Pool ocupado ao buscar ${rawTable}; servindo último snapshot válido em memória.`);
+        res.setHeader('X-Data-Stale', 'true');
+        return res.status(200).json(staleTableReadCache.get(readKey));
+      }
       console.error(`[API] Error fetching table ${rawTable}:`, err?.message || err);
       return res.status(getDbErrorStatus(err)).json({ error: err?.message || 'Database query failure' });
     }
@@ -418,6 +497,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     try {
       const saved = await upsertRow(table, payload, systemId);
+      invalidateTableReadCache(table);
       broadcast({
         table,
         eventType: payload?.id ? 'UPDATE' : 'INSERT',
@@ -443,6 +523,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     try {
       const updated = await updateRowById(table, id, payload, systemId, bypassSystemId);
+      invalidateTableReadCache(table);
       broadcast({
         table,
         eventType: 'UPDATE',
@@ -463,6 +544,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     try {
       const success = await deleteRowById(table, id, systemId, bypassSystemId);
+      invalidateTableReadCache(table);
       broadcast({
         table,
         eventType: 'DELETE',
@@ -490,11 +572,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           case_insensitive === 'true',
           systemId
         );
+        invalidateTableReadCache(table);
         broadcast({ table, eventType: 'DELETE', old: { [String(field)]: value } });
         return res.json({ success });
       }
 
       const success = await clearTableData(table, systemId);
+      invalidateTableReadCache(table);
       broadcast({
         table,
         eventType: 'DELETE',
@@ -533,6 +617,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     try {
       const result = await restoreBackupData(rawBackup, targetSystemId);
+      invalidateTableReadCache();
       broadcast({
         table: 'backup_restore',
         eventType: 'UPDATE',

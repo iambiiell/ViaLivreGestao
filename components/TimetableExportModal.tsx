@@ -388,6 +388,47 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const [isObservationModalOpen, setIsObservationModalOpen] = useState(false);
   const [observationDraft, setObservationDraft] = useState<string>('');
 
+  // Quantidade de colunas no campo de observações (0 = Automático / 1 coluna)
+  const [observationColumns, setObservationColumns] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${route.id}`));
+      if ([0, 1, 2, 3, 4].includes(saved)) return saved;
+    } catch {}
+    return 0;
+  });
+  const [observationColumnsDraft, setObservationColumnsDraft] = useState<number>(0);
+
+  const handleChangeObservationColumns = (nextCols: number) => {
+    setObservationColumns(nextCols);
+    try {
+      if (nextCols > 1) {
+        localStorage.setItem(`vialivre_timetable_obs_cols_${route.id}`, String(nextCols));
+      } else {
+        localStorage.removeItem(`vialivre_timetable_obs_cols_${route.id}`);
+      }
+    } catch {}
+  };
+
+  // Quantidade de colunas na grade horária (0 = Automático / fluxo contínuo)
+  const [timeColumns, setTimeColumns] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(`vialivre_timetable_cols_${route.id}`));
+      if ([0, 2, 3, 4, 5, 6, 8].includes(saved)) return saved;
+    } catch {}
+    return 0;
+  });
+
+  const handleChangeTimeColumns = (nextCols: number) => {
+    setTimeColumns(nextCols);
+    try {
+      if (nextCols > 0) {
+        localStorage.setItem(`vialivre_timetable_cols_${route.id}`, String(nextCols));
+      } else {
+        localStorage.removeItem(`vialivre_timetable_cols_${route.id}`);
+      }
+    } catch {}
+  };
+
   const commitScheduleObservations = (nextValue: string, syncRoute = true) => {
     scheduleObservationsRef.current = nextValue;
     setScheduleObservations(nextValue);
@@ -471,6 +512,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
         const resolvedObs = loadRouteObservations(route.id, initialObservations, route.schedule_observations);
         scheduleObservationsRef.current = resolvedObs;
         setScheduleObservations(resolvedObs);
+        try {
+          const savedCols = Number(localStorage.getItem(`vialivre_timetable_cols_${route.id}`));
+          setTimeColumns([0, 2, 3, 4, 5, 6, 8].includes(savedCols) ? savedCols : 0);
+          const savedObsCols = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${route.id}`));
+          setObservationColumns([0, 1, 2, 3, 4].includes(savedObsCols) ? savedObsCols : 0);
+        } catch {}
         try {
           localStorage.setItem(`consimp_route_legends_${route.id}`, JSON.stringify(merged));
           if (resolvedObs.trim()) {
@@ -647,6 +694,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       includeIda,
       includeVolta,
       simultaneousDepartures,
+      timeColumns,
       weekdaysIdaCount: times.weekdays.ida.length,
       weekdaysVoltaCount: times.weekdays.volta.length,
       saturdayIdaCount: times.saturday.ida.length,
@@ -657,6 +705,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       maxLegendTextLen,
       avgLegendTextLen,
       observationsText: scheduleObservations,
+      observationColumns,
       tariffText: `Tarifa: R$ ${tariff}`,
       contactPhone:
         contactPhone ||
@@ -680,9 +729,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     includeIda,
     includeVolta,
     simultaneousDepartures,
+    timeColumns,
     times,
     activeLegendsList,
     scheduleObservations,
+    observationColumns,
     tariff,
     contactPhone,
     contactEmail,
@@ -1258,7 +1309,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       window.removeEventListener('resize', updateSizes);
       observer?.disconnect();
     };
-  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, times, timeLegends, scheduleObservations]);
+  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, timeColumns, times, timeLegends, scheduleObservations, observationColumns]);
 
   const handleToggleIda = (checked: boolean) => {
     if (!checked && !includeVolta) {
@@ -1577,6 +1628,48 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       );
     }
 
+    if (timeColumns > 0) {
+      return (
+        <div
+          className="grid items-center justify-items-center py-0.5 w-full"
+          style={{
+            gridTemplateColumns: `repeat(${timeColumns}, minmax(0, 1fr))`,
+            columnGap: `${posterMetrics.timeGapXPx}px`,
+            rowGap: `${posterMetrics.timeGapYPx}px`,
+          }}
+        >
+          {list.map((time, idx) => {
+            const leg = dayKey && direction ? getLegendForTime(dayKey, direction, time) : null;
+            return (
+              <span
+                key={`${time}-${idx}`}
+                onClick={() => dayKey && direction && handleOpenLegendModal(dayKey, direction, time)}
+                className={`inline-flex items-baseline justify-center font-black font-mono tracking-wider cursor-pointer group transition-transform hover:scale-105 ${
+                  leg ? 'text-yellow-200' : 'text-white'
+                }`}
+                style={{ fontSize: `${posterMetrics.timeFontPx}px`, lineHeight: 1.25 }}
+                title={
+                  leg
+                    ? `Horário ${time} • Legenda: ${leg.symbol} (${leg.text}) - Clique para editar`
+                    : `Horário ${time} - Clique para associar uma legenda/direção`
+                }
+              >
+                <span className="group-hover:underline">{time}</span>
+                {leg && (
+                  <sup
+                    className="text-yellow-400 font-black ml-0.5 font-sans tracking-normal select-none drop-shadow-sm"
+                    style={{ fontSize: `${posterMetrics.timeSupPx}px` }}
+                  >
+                    {leg.symbol}
+                  </sup>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      );
+    }
+
     return (
       <div
         className="flex flex-wrap items-center justify-center py-0.5"
@@ -1828,6 +1921,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               type="button"
               onClick={() => {
                 setObservationDraft(scheduleObservations);
+                setObservationColumnsDraft(observationColumns);
                 setIsObservationModalOpen(true);
               }}
               className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
@@ -1843,6 +1937,29 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
               )}
             </button>
+
+            {/* Seletor de Quantidade de Colunas na Grade Horária */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400 shrink-0">
+                Colunas:
+              </span>
+              <SearchableSelect
+                value={String(timeColumns)}
+                onChange={(val) => handleChangeTimeColumns(Number(val) || 0)}
+                searchPlaceholder="Pesquisar colunas..."
+                className="w-36 shrink-0"
+                buttonClassName="w-full px-2.5 py-1.5 bg-white dark:bg-zinc-900 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all shadow-sm"
+                options={[
+                  { value: '0', label: 'Automático', sublabel: 'Fluxo contínuo com separadores' },
+                  { value: '2', label: '2 colunas' },
+                  { value: '3', label: '3 colunas' },
+                  { value: '4', label: '4 colunas' },
+                  { value: '5', label: '5 colunas' },
+                  { value: '6', label: '6 colunas' },
+                  { value: '8', label: '8 colunas' }
+                ]}
+              />
+            </div>
           </div>
 
           {/* Quick Date, Tariff, Folha e Zoom Controls */}
@@ -2374,16 +2491,36 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         </p>
                       </div>
                     </div>
-                    {scheduleObservations.trim().length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => commitScheduleObservations('', true)}
-                        className="px-2.5 py-1 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 border border-red-200 dark:border-red-800 transition-colors"
-                      >
-                        <Trash2 size={11} />
-                        <span>Limpar</span>
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400 shrink-0">
+                          Colunas:
+                        </span>
+                        <SearchableSelect
+                          value={String(observationColumns)}
+                          onChange={(val) => handleChangeObservationColumns(Number(val) || 0)}
+                          searchPlaceholder="Pesquisar colunas..."
+                          className="w-32 shrink-0"
+                          buttonClassName="w-full px-2.5 py-1 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-lg text-[11px] font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all"
+                          options={[
+                            { value: '0', label: 'Automático', sublabel: '1 coluna' },
+                            { value: '2', label: '2 colunas' },
+                            { value: '3', label: '3 colunas' },
+                            { value: '4', label: '4 colunas' }
+                          ]}
+                        />
+                      </div>
+                      {scheduleObservations.trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => commitScheduleObservations('', true)}
+                          className="px-2.5 py-1 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 border border-red-200 dark:border-red-800 transition-colors"
+                        >
+                          <Trash2 size={11} />
+                          <span>Limpar</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <textarea
                     rows={2}
@@ -2883,10 +3020,15 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 )}
 
                 {/* 3.6 OBSERVAÇÕES: Notas gerais da grade horária */}
-                {scheduleObservations.trim().length > 0 && (
+                {scheduleObservations.trim().length > 0 && (() => {
+                  const obsText = scheduleObservations.trim();
+                  const obsLines = obsText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+                  const useMultiCol = observationColumns > 1;
+                  return (
                   <div
                     onClick={() => {
                       setObservationDraft(scheduleObservations);
+                      setObservationColumnsDraft(observationColumns);
                       setIsObservationModalOpen(true);
                     }}
                     className="bg-amber-50/90 border-t-4 border-amber-400 px-6 cursor-pointer group hover:bg-amber-50 transition-colors"
@@ -2913,14 +3055,42 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         <span>Editar</span>
                       </div>
                     </div>
-                    <p
-                      className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
-                      style={{ fontSize: `${posterMetrics.obsTextPx}px` }}
-                    >
-                      {scheduleObservations.trim()}
-                    </p>
+                    {useMultiCol && obsLines.length > 1 ? (
+                      <div
+                        className="grid gap-x-4 gap-y-1 font-bold text-slate-900 break-words leading-snug"
+                        style={{
+                          gridTemplateColumns: `repeat(${observationColumns}, minmax(0, 1fr))`,
+                          fontSize: `${posterMetrics.obsTextPx}px`,
+                        }}
+                      >
+                        {obsLines.map((line, idx) => (
+                          <p key={idx} className="min-w-0 break-words">
+                            {line}
+                          </p>
+                        ))}
+                      </div>
+                    ) : useMultiCol ? (
+                      <p
+                        className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
+                        style={{
+                          fontSize: `${posterMetrics.obsTextPx}px`,
+                          columnCount: observationColumns,
+                          columnGap: '16px',
+                        }}
+                      >
+                        {obsText}
+                      </p>
+                    ) : (
+                      <p
+                        className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
+                        style={{ fontSize: `${posterMetrics.obsTextPx}px` }}
+                      >
+                        {obsText}
+                      </p>
+                    )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* 4. TARIFA: Destaque no rodapé do bloco laranja */}
                 <div
@@ -4014,9 +4184,29 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 </div>
 
                 <div className="p-4 sm:p-6 space-y-3">
-                  <label className="block text-xs font-black uppercase text-slate-700 dark:text-zinc-200">
-                    Texto das Observações
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <label className="block text-xs font-black uppercase text-slate-700 dark:text-zinc-200">
+                      Texto das Observações
+                    </label>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400 shrink-0">
+                        Colunas:
+                      </span>
+                      <SearchableSelect
+                        value={String(observationColumnsDraft)}
+                        onChange={(val) => setObservationColumnsDraft(Number(val) || 0)}
+                        searchPlaceholder="Pesquisar colunas..."
+                        className="w-36 shrink-0"
+                        buttonClassName="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-zinc-950 border-2 border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all"
+                        options={[
+                          { value: '0', label: 'Automático', sublabel: '1 coluna' },
+                          { value: '2', label: '2 colunas' },
+                          { value: '3', label: '3 colunas' },
+                          { value: '4', label: '4 colunas' }
+                        ]}
+                      />
+                    </div>
+                  </div>
                   <textarea
                     rows={5}
                     value={observationDraft}
@@ -4026,7 +4216,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     autoFocus
                   />
                   <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                    Você pode usar múltiplas linhas. Se ficar em branco, a caixa de observações não aparecerá na grade exportada.
+                    Você pode usar múltiplas linhas e distribuí-las em até 4 colunas. Se ficar em branco, a caixa de observações não aparecerá na grade exportada.
                   </p>
                 </div>
 
@@ -4056,6 +4246,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       onClick={() => {
                         const trimmed = observationDraft.trim();
                         commitScheduleObservations(trimmed, true);
+                        handleChangeObservationColumns(observationColumnsDraft);
                         setIsObservationModalOpen(false);
                         addToast?.(
                           trimmed

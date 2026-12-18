@@ -619,6 +619,10 @@ const App: React.FC = () => {
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const currentUserRef = useRef<User | null>(currentUser);
+  const loadInFlightRef = useRef<boolean>(false);
+  const pendingRefreshRef = useRef<boolean>(false);
+  const lastPassiveRefreshAtRef = useRef<number>(0);
+  const refreshDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     currentUserRef.current = currentUser;
   }, [currentUser]);
@@ -1059,6 +1063,11 @@ const App: React.FC = () => {
   }, []);
 
    const loadInitialData = useCallback(async () => {
+    if (loadInFlightRef.current) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    loadInFlightRef.current = true;
     const activeUser = currentUserRef.current;
     try {
       const routesPromise = (isPassengerMode || !activeUser) ? db.getPublicRoutes() : db.getRoutes();
@@ -1251,6 +1260,15 @@ const App: React.FC = () => {
       addToast("Erro ao conectar com o banco de dados.", "error");
     } finally { 
       setIsLoading(false);
+      loadInFlightRef.current = false;
+      lastPassiveRefreshAtRef.current = Date.now();
+      if (pendingRefreshRef.current) {
+        pendingRefreshRef.current = false;
+        if (refreshDebounceTimerRef.current) clearTimeout(refreshDebounceTimerRef.current);
+        refreshDebounceTimerRef.current = setTimeout(() => {
+          loadInitialData();
+        }, 400);
+      }
     }
   }, [addToast]);
 
@@ -1262,8 +1280,11 @@ const App: React.FC = () => {
       }
     };
 
-    const handleRefreshData = () => {
-      loadInitialData();
+    const scheduleDebouncedRefresh = () => {
+      if (refreshDebounceTimerRef.current) clearTimeout(refreshDebounceTimerRef.current);
+      refreshDebounceTimerRef.current = setTimeout(() => {
+        loadInitialData();
+      }, 250);
     };
 
     const handleShowToast = (e: CustomEvent) => {
@@ -1272,19 +1293,16 @@ const App: React.FC = () => {
       }
     };
 
-    const handleDataChanged = () => {
-      loadInitialData();
-    };
-
     window.addEventListener('vialivre-sync-complete' as any, handleSyncComplete as any);
-    window.addEventListener('vialivre-refresh-data' as any, handleRefreshData as any);
-    window.addEventListener('vialivre-data-changed' as any, handleDataChanged as any);
+    window.addEventListener('vialivre-refresh-data' as any, scheduleDebouncedRefresh as any);
+    window.addEventListener('vialivre-data-changed' as any, scheduleDebouncedRefresh as any);
     window.addEventListener('vialivre-show-toast' as any, handleShowToast as any);
 
     return () => {
+      if (refreshDebounceTimerRef.current) clearTimeout(refreshDebounceTimerRef.current);
       window.removeEventListener('vialivre-sync-complete' as any, handleSyncComplete as any);
-      window.removeEventListener('vialivre-refresh-data' as any, handleRefreshData as any);
-      window.removeEventListener('vialivre-data-changed' as any, handleDataChanged as any);
+      window.removeEventListener('vialivre-refresh-data' as any, scheduleDebouncedRefresh as any);
+      window.removeEventListener('vialivre-data-changed' as any, scheduleDebouncedRefresh as any);
       window.removeEventListener('vialivre-show-toast' as any, handleShowToast as any);
     };
   }, [addToast, loadInitialData]);
@@ -1472,34 +1490,33 @@ const App: React.FC = () => {
     // Setup Realtime Channel
     const channel = db.initializeRealtime(handleRealtimeEvent);
     
-    const handleDataRefresh = () => {
+    const handleOnlineRefresh = () => {
       loadInitialData();
     };
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
+        if (Date.now() - lastPassiveRefreshAtRef.current < 15000) return;
         loadInitialData();
       }
     };
 
-    // Auto-refresh interval (every 12s) to guarantee automatic multi-device synchronization
+    // Auto-refresh interval (every 60s) to keep multi-device data fresh without exhausting DB connections
     const autoSyncInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadInitialData();
       }
-    }, 12000);
+    }, 60000);
 
-    window.addEventListener('vialivre-refresh-data', handleDataRefresh);
     window.addEventListener('focus', handleVisibilityOrFocus);
-    window.addEventListener('online', handleDataRefresh);
+    window.addEventListener('online', handleOnlineRefresh);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => { 
       clearInterval(autoSyncInterval);
       channel.unsubscribe(); 
-      window.removeEventListener('vialivre-refresh-data', handleDataRefresh);
       window.removeEventListener('focus', handleVisibilityOrFocus);
-      window.removeEventListener('online', handleDataRefresh);
+      window.removeEventListener('online', handleOnlineRefresh);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [currentUser, isPassengerMode, loadInitialData, handleRealtimeEvent]);

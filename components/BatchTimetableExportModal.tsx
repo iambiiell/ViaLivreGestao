@@ -224,6 +224,14 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       maxLegendTextLen,
       avgLegendTextLen,
       observationsText: renderingRoute.observations,
+      observationColumns: (() => {
+        try {
+          const saved = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${renderingRoute.route.id}`));
+          return [0, 1, 2, 3, 4].includes(saved) ? saved : 0;
+        } catch {
+          return 0;
+        }
+      })(),
       tariffText: `Tarifa: R$ ${renderingRoute.tariff}`,
       contactPhone: renderingRoute.contactPhone,
       contactEmail: renderingRoute.contactEmail,
@@ -1762,7 +1770,16 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               )}
 
               {/* 3.6 OBSERVAÇÕES: Notas gerais da grade horária */}
-              {renderingRoute.observations.trim().length > 0 && (
+              {renderingRoute.observations.trim().length > 0 && (() => {
+                const obsText = renderingRoute.observations.trim();
+                const obsLines = obsText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+                let obsCols = 0;
+                try {
+                  const saved = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${renderingRoute.route.id}`));
+                  if ([2, 3, 4].includes(saved)) obsCols = saved;
+                } catch {}
+                const useMultiCol = obsCols > 1;
+                return (
                 <div
                   className="bg-amber-50/90 border-t-4 border-amber-400 px-6"
                   style={{
@@ -1781,14 +1798,42 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       Observações da Grade Horária
                     </h4>
                   </div>
-                  <p
-                    className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
-                    style={{ fontSize: `${batchPosterMetrics.obsTextPx}px` }}
-                  >
-                    {renderingRoute.observations.trim()}
-                  </p>
+                  {useMultiCol && obsLines.length > 1 ? (
+                    <div
+                      className="grid gap-x-4 gap-y-1 font-bold text-slate-900 break-words leading-snug"
+                      style={{
+                        gridTemplateColumns: `repeat(${obsCols}, minmax(0, 1fr))`,
+                        fontSize: `${batchPosterMetrics.obsTextPx}px`,
+                      }}
+                    >
+                      {obsLines.map((line, idx) => (
+                        <p key={idx} className="min-w-0 break-words">
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                  ) : useMultiCol ? (
+                    <p
+                      className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
+                      style={{
+                        fontSize: `${batchPosterMetrics.obsTextPx}px`,
+                        columnCount: obsCols,
+                        columnGap: '16px',
+                      }}
+                    >
+                      {obsText}
+                    </p>
+                  ) : (
+                    <p
+                      className="font-bold text-slate-900 whitespace-pre-line break-words leading-snug"
+                      style={{ fontSize: `${batchPosterMetrics.obsTextPx}px` }}
+                    >
+                      {obsText}
+                    </p>
+                  )}
                 </div>
-              )}
+                );
+              })()}
 
               {/* 4. TARIFA */}
               <div

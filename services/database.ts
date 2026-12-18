@@ -1172,21 +1172,35 @@ const updateStatus = (updates: Partial<DbStatus>) => {
 if (typeof window !== 'undefined') {
   initSSE();
 
-  const triggerAutoSync = async () => {
-    db.checkConnection().then(async (isOnline) => {
+  let lastAutoSyncAt = 0;
+  let autoSyncInFlight = false;
+  const AUTO_SYNC_COOLDOWN_MS = 15000;
+
+  const triggerAutoSync = async (force = false) => {
+    const now = Date.now();
+    if (autoSyncInFlight) return;
+    if (!force && now - lastAutoSyncAt < AUTO_SYNC_COOLDOWN_MS) return;
+    autoSyncInFlight = true;
+    lastAutoSyncAt = now;
+    try {
+      const isOnline = await db.checkConnection();
       if (isOnline) {
         const result = await db.syncPendingActions();
-        window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
         if (result.syncedCount > 0) {
+          window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
           dispatchSystemToast(`Sincronizado: ${result.syncedCount} itens salvos no Aiven PostgreSQL`, 'success');
+        } else if (force) {
+          window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
         }
       }
-    });
+    } finally {
+      autoSyncInFlight = false;
+    }
   };
 
   window.addEventListener('online', () => {
     dispatchSystemToast('Rede reconectada. Sincronizando com Aiven PostgreSQL...', 'info');
-    triggerAutoSync();
+    triggerAutoSync(true);
   });
 
   window.addEventListener('offline', () => {
@@ -1195,12 +1209,12 @@ if (typeof window !== 'undefined') {
   });
 
   window.addEventListener('focus', () => {
-    triggerAutoSync();
+    triggerAutoSync(false);
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      triggerAutoSync();
+      triggerAutoSync(false);
     }
   });
 
@@ -1652,7 +1666,7 @@ export const db = {
     const inFlightFetches = new Map<string, Promise<any[]>>();
     let activeFetches = 0;
     const waitQueue: Array<() => void> = [];
-    const MAX_CONCURRENT_FETCHES = 4;
+    const MAX_CONCURRENT_FETCHES = 2;
 
     const acquireSlot = async () => {
       if (activeFetches < MAX_CONCURRENT_FETCHES) {
@@ -1704,7 +1718,8 @@ export const db = {
           const res = await fetchWithRetry(url, {
             headers: headersObj,
             timeoutMs: 15000,
-            retries: 3
+            retries: 2,
+            baseDelayMs: 600
           });
 
           if (!res.ok) {

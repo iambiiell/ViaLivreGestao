@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { matchesNormalizedSearch } from '../utils/search';
@@ -43,12 +43,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const [coords, setCoords] = useState<{ top: number; left: number; width: number; openUp: boolean }>({
-    top: 0,
-    left: 0,
-    width: 280,
-    openUp: false
-  });
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number; openUp: boolean } | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -67,9 +62,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     );
   }, [options, query]);
 
-  const updatePosition = () => {
+  const computeCoords = () => {
     const el = triggerRef.current;
-    if (!el || typeof window === 'undefined') return;
+    if (!el || typeof window === 'undefined') return null;
     const rect = el.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
@@ -79,17 +74,26 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     const maxAllowedLeft = Math.max(8, window.innerWidth - minW - 8);
     const left = Math.min(Math.max(8, rect.left), maxAllowedLeft);
 
-    setCoords({
+    return {
       top: openUp ? rect.top - 6 : rect.bottom + 6,
       left,
       width: Math.min(minW, window.innerWidth - 16),
       openUp
-    });
+    };
   };
+
+  const updatePosition = () => {
+    const next = computeCoords();
+    if (next) setCoords(next);
+  };
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
-    updatePosition();
     setHighlightedIndex(0);
     const focusTimer = setTimeout(() => {
       inputRef.current?.focus();
@@ -173,7 +177,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   }, [highlightedIndex, isOpen]);
 
   const dropdownPanel =
-    isOpen && typeof document !== 'undefined'
+    isOpen && coords && typeof document !== 'undefined'
       ? createPortal(
           <div
             ref={panelRef}
@@ -285,7 +289,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         disabled={disabled}
         aria-label={ariaLabel}
         aria-expanded={isOpen}
-        onClick={() => !disabled && setIsOpen((prev) => !prev)}
+        onClick={() => {
+          if (disabled) return;
+          if (!isOpen) {
+            setCoords(computeCoords());
+            setIsOpen(true);
+          } else {
+            setIsOpen(false);
+          }
+        }}
         className={
           buttonClassName
             ? `${buttonClassName} flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`

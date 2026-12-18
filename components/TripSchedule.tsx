@@ -164,6 +164,77 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
     return routes.filter(r => r.company_id === targetCompanyId);
   }, [routes, filterCompanyId, ignoreCompanyFilter, formData.company_id, formData.ignore_company_filter]);
 
+  const INSPECTION_VALIDITY_DAYS = 180;
+
+  const getVehicleInspectionStatus = useCallback((veh: Vehicle, referenceDateStr?: string): {
+    allowed: boolean;
+    reason: string;
+    dateLabel?: string;
+    statusLabel?: string;
+  } => {
+    const matching = inspections
+      .filter((i) => i.vehicle_id === veh.id || (i as any).bus_number === veh.prefix)
+      .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+
+    const latestRecord = matching[0];
+    const latestStatus = String(
+      latestRecord?.status || (veh as any).inspection_status || ''
+    ).toUpperCase().trim();
+    const latestDateRaw = latestRecord?.date || veh.last_inspection || '';
+
+    if (latestStatus === 'REPROVADO') {
+      return {
+        allowed: false,
+        reason: 'Vistoria REPROVADA',
+        statusLabel: 'REPROVADO',
+        dateLabel: latestDateRaw || undefined
+      };
+    }
+
+    if (!latestDateRaw || !String(latestDateRaw).trim()) {
+      return {
+        allowed: false,
+        reason: 'Sem vistoria registrada',
+        statusLabel: 'PENDENTE'
+      };
+    }
+
+    const parsedDate = new Date(
+      String(latestDateRaw).length === 10 ? `${latestDateRaw}T12:00:00` : latestDateRaw
+    );
+    if (isNaN(parsedDate.getTime())) {
+      return {
+        allowed: false,
+        reason: 'Data de vistoria inválida',
+        statusLabel: 'INVÁLIDA'
+      };
+    }
+
+    const refDate = referenceDateStr
+      ? new Date(referenceDateStr.length === 10 ? `${referenceDateStr}T12:00:00` : referenceDateStr)
+      : new Date();
+    const validRef = isNaN(refDate.getTime()) ? new Date() : refDate;
+    const diffDays = Math.floor((validRef.getTime() - parsedDate.getTime()) / (1000 * 60 * 60 * 24));
+
+    const formattedDate = `${String(parsedDate.getDate()).padStart(2, '0')}/${String(parsedDate.getMonth() + 1).padStart(2, '0')}/${parsedDate.getFullYear()}`;
+
+    if (diffDays > INSPECTION_VALIDITY_DAYS) {
+      return {
+        allowed: false,
+        reason: `Vistoria vencida há ${diffDays - INSPECTION_VALIDITY_DAYS} dia(s) (${formattedDate})`,
+        statusLabel: 'VENCIDA',
+        dateLabel: formattedDate
+      };
+    }
+
+    return {
+      allowed: true,
+      reason: 'Vistoria em dia',
+      statusLabel: latestStatus === 'RESTRICAO' || latestStatus === 'APROVADO_OBS' ? 'EM DIA (C/ OBS)' : 'EM DIA',
+      dateLabel: formattedDate
+    };
+  }, [inspections]);
+
   const modalVehicles = useMemo(() => {
     const targetCompanyId = formData.company_id || filterCompanyId;
     const shouldIgnore = formData.ignore_company_filter ?? ignoreCompanyFilter;
@@ -266,16 +337,23 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
       setErrors(new Set());
       setFormError(null);
 
-      // Trava de Vistoria
+      // Trava estrita de Vistoria em Dia
       if (formData.bus_number) {
           const vehObj = vehicles.find(v => v.prefix === formData.bus_number || v.bus_number === formData.bus_number);
-          if (vehObj && inspections.length > 0) {
-              const vehInspections = inspections.filter(i => i.vehicle_id === vehObj.id || (i as any).bus_number === vehObj.prefix);
-              const hasFailedInspection = vehInspections.some(i => (i as any).status === 'REPROVADO');
-              if (hasFailedInspection) {
-                  addToast(`BLOQUEIO DE SEGURANÇA: O veículo #${formData.bus_number} possui vistoria com status REPROVADO. Regularize a situação antes de escalar.`, "error");
-                  return;
-              }
+          if (!vehObj) {
+              const msg = `Veículo #${formData.bus_number} não localizado no cadastro da frota.`;
+              setErrors(new Set(['bus_number']));
+              setFormError(msg);
+              addToast(msg, "error");
+              return;
+          }
+          const inspCheck = getVehicleInspectionStatus(vehObj, formData.trip_date);
+          if (!inspCheck.allowed) {
+              const msg = `BLOQUEIO DE SEGURANÇA: O veículo #${formData.bus_number} não pode ser escalado (${inspCheck.reason}). Regularize a vistoria antes de prosseguir.`;
+              setErrors(new Set(['bus_number']));
+              setFormError(msg);
+              addToast(msg, "error");
+              return;
           }
       }
       
@@ -897,11 +975,13 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                             const matched = vehicles.find(v => 
                                                 (v.route_id === filterRouteId || (v as any).default_route_id === filterRouteId) &&
                                                 (v.company_id === filterCompanyId || (v.company_name && targetCompany && v.company_name === targetCompany.name)) &&
-                                                v.status === 'ATIVO'
+                                                v.status === 'ATIVO' &&
+                                                getVehicleInspectionStatus(v, filterDate).allowed
                                             ) || vehicles.find(v => 
                                                 (v.route_id === filterRouteId || (v as any).default_route_id === filterRouteId) &&
                                                 (v.company_id === filterCompanyId || (v.company_name && targetCompany && v.company_name === targetCompany.name)) &&
-                                                v.status !== 'INATIVO'
+                                                v.status !== 'INATIVO' &&
+                                                getVehicleInspectionStatus(v, filterDate).allowed
                                             );
                                             if (matched) {
                                                 autoBus = matched.prefix;
@@ -1395,7 +1475,9 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                                   <button 
                                                       key={r.id} 
                                                       onClick={() => { 
-                                                          const autoBus = associatedVehicle ? associatedVehicle.prefix : (formData.bus_number || '');
+                                                          const autoBus = associatedVehicle && getVehicleInspectionStatus(associatedVehicle, formData.trip_date).allowed
+                                                            ? associatedVehicle.prefix
+                                                            : (formData.bus_number || '');
                                                           const vehCobradorId = associatedVehicle?.conductor_id || (associatedVehicle as any)?.default_conductor_id;
                                                           const vehCobrador = vehCobradorId ? (drivers.find(d => d.id === vehCobradorId) || availableConductors.find(d => d.id === vehCobradorId)) : null;
                                                           setFormData({
@@ -1541,28 +1623,62 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                                 v.model,
                                                 v.company_name
                                               )
-                                          ).map(v => (
-                                              <button key={v.id} onClick={() => {
-                                                  const vehCobradorId = v.conductor_id || (v as any).default_conductor_id;
-                                                  const vehCobrador = vehCobradorId ? (drivers.find(d => d.id === vehCobradorId) || availableConductors.find(d => d.id === vehCobradorId)) : null;
-                                                  setFormData({
-                                                      ...formData, 
-                                                      bus_number: v.prefix, 
-                                                      bus_search: '',
-                                                      conductor_id: formData.conductor_id || vehCobradorId || '',
-                                                      conductor_name: formData.conductor_name || vehCobrador?.full_name || vehCobrador?.name || '',
-                                                      conductor_search: ''
-                                                  }); 
-                                                  setActiveDropdown(null); 
-                                              }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-zinc-800 border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between">
-                                                  <p className="text-xs font-black text-slate-900 dark:text-white uppercase">#{v.prefix} - {v.plate}</p>
-                                                  {formData.route_id && (v.route_id === formData.route_id || (v as any).default_route_id === formData.route_id) && (
-                                                      <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-700">
-                                                          Rota Vinculada
-                                                      </span>
-                                                  )}
-                                              </button>
-                                          ))}
+                                          ).map(v => {
+                                              const inspCheck = getVehicleInspectionStatus(v, formData.trip_date);
+                                              return (
+                                                  <button
+                                                      key={v.id}
+                                                      type="button"
+                                                      onClick={() => {
+                                                          if (!inspCheck.allowed) {
+                                                              addToast(`BLOQUEIO DE SEGURANÇA: Veículo #${v.prefix} indisponível — ${inspCheck.reason}.`, 'error');
+                                                              return;
+                                                          }
+                                                          const vehCobradorId = v.conductor_id || (v as any).default_conductor_id;
+                                                          const vehCobrador = vehCobradorId ? (drivers.find(d => d.id === vehCobradorId) || availableConductors.find(d => d.id === vehCobradorId)) : null;
+                                                          setErrors(prev => { const next = new Set(prev); next.delete('bus_number'); return next; });
+                                                          setFormError(null);
+                                                          setFormData({
+                                                              ...formData, 
+                                                              bus_number: v.prefix, 
+                                                              bus_search: '',
+                                                              conductor_id: formData.conductor_id || vehCobradorId || '',
+                                                              conductor_name: formData.conductor_name || vehCobrador?.full_name || vehCobrador?.name || '',
+                                                              conductor_search: ''
+                                                          }); 
+                                                          setActiveDropdown(null); 
+                                                      }}
+                                                      className={`w-full px-6 py-4 text-left border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors flex items-center justify-between gap-3 ${
+                                                          inspCheck.allowed
+                                                            ? 'hover:bg-yellow-50 dark:hover:bg-zinc-800 cursor-pointer'
+                                                            : 'bg-red-50/60 dark:bg-red-950/20 opacity-75 cursor-not-allowed'
+                                                      }`}
+                                                  >
+                                                      <div className="min-w-0">
+                                                          <p className={`text-xs font-black uppercase ${inspCheck.allowed ? 'text-slate-900 dark:text-white' : 'text-red-700 dark:text-red-300'}`}>
+                                                              #{v.prefix} - {v.plate}
+                                                          </p>
+                                                          <p className={`text-[10px] font-bold mt-0.5 ${inspCheck.allowed ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                                                              {inspCheck.reason}{inspCheck.dateLabel && inspCheck.allowed ? ` (${inspCheck.dateLabel})` : ''}
+                                                          </p>
+                                                      </div>
+                                                      <div className="flex items-center gap-1.5 shrink-0">
+                                                          <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-md border ${
+                                                              inspCheck.allowed
+                                                                ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-700'
+                                                                : 'text-red-700 dark:text-red-300 bg-red-100 dark:bg-red-950/60 border-red-300 dark:border-red-700'
+                                                          }`}>
+                                                              {inspCheck.allowed ? inspCheck.statusLabel : `BLOQUEADO: ${inspCheck.statusLabel}`}
+                                                          </span>
+                                                          {formData.route_id && (v.route_id === formData.route_id || (v as any).default_route_id === formData.route_id) && (
+                                                              <span className="text-[8px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-700">
+                                                                  Rota Vinculada
+                                                              </span>
+                                                          )}
+                                                      </div>
+                                                  </button>
+                                              );
+                                          })}
                                       </div>
                                   )}
                               </div>

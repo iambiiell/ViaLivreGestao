@@ -43,11 +43,14 @@ function createPgPool(connectionString: string): Pool | null {
     sslConfig = { rejectUnauthorized: false };
   }
 
+  const parsedMax = Number(process.env.PG_POOL_MAX);
+  const safeMax = Number.isFinite(parsedMax) && parsedMax >= 1 ? Math.min(Math.floor(parsedMax), 10) : 1;
+
   const baseConfig = {
     ssl: sslConfig,
-    max: isServerlessRuntime ? 3 : 5,
-    idleTimeoutMillis: isServerlessRuntime ? 3000 : 10000,
-    connectionTimeoutMillis: isServerlessRuntime ? 5000 : 15000,
+    max: safeMax,
+    idleTimeoutMillis: 1500,
+    connectionTimeoutMillis: isServerlessRuntime ? 5000 : 12000,
     statement_timeout: isServerlessRuntime ? 7000 : 15000,
     query_timeout: isServerlessRuntime ? 7000 : 15000,
     lock_timeout: isServerlessRuntime ? 4000 : 8000,
@@ -104,7 +107,41 @@ function isRetryablePgError(err: any): boolean {
 
 const waitMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const DEFAULT_QUERY_RETRIES = isServerlessRuntime ? 1 : 4;
+const DEFAULT_QUERY_RETRIES = isServerlessRuntime ? 2 : 4;
+
+const MAX_CONCURRENT_PG_QUERIES = (() => {
+  const parsed = Number(process.env.PG_POOL_MAX);
+  if (Number.isFinite(parsed) && parsed >= 1) return Math.min(Math.floor(parsed), 10);
+  return 1;
+})();
+
+let activePgQueries = 0;
+const pgQueryWaitQueue: Array<() => void> = [];
+
+async function acquirePgSlot(): Promise<void> {
+  if (activePgQueries < MAX_CONCURRENT_PG_QUERIES) {
+    activePgQueries++;
+    return;
+  }
+  await new Promise<void>((resolve) => pgQueryWaitQueue.push(resolve));
+  activePgQueries++;
+}
+
+function releasePgSlot(): void {
+  activePgQueries = Math.max(0, activePgQueries - 1);
+  const next = pgQueryWaitQueue.shift();
+  if (next) next();
+}
+
+function isConnectionSlotExhaustion(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === '53300' ||
+    msg.includes('remaining connection slots') ||
+    msg.includes('too many clients')
+  );
+}
 
 export async function runQuery<T = any>(
   sql: string,
@@ -117,17 +154,27 @@ export async function runQuery<T = any>(
 
   let lastErr: any;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    await acquirePgSlot();
+    let slotHeld = true;
     try {
       const res = await pool.query(sql, params);
       return { rows: res.rows as T[], rowCount: res.rowCount };
     } catch (err: any) {
       lastErr = err;
       if (attempt < maxRetries && isRetryablePgError(err)) {
-        const delay = 150 * Math.pow(2, attempt) + Math.floor(Math.random() * 120);
+        const baseDelay = isConnectionSlotExhaustion(err) ? 500 : 180;
+        const delay = Math.min(3000, baseDelay * Math.pow(2, attempt)) + Math.floor(Math.random() * 250);
+        slotHeld = false;
+        releasePgSlot();
         await waitMs(delay);
         continue;
       }
       throw err;
+    } finally {
+      if (slotHeld) {
+        slotHeld = false;
+        releasePgSlot();
+      }
     }
   }
   throw lastErr;
@@ -144,7 +191,8 @@ async function connectWithRetry(maxRetries = DEFAULT_QUERY_RETRIES): Promise<Poo
     } catch (err: any) {
       lastErr = err;
       if (attempt < maxRetries && isRetryablePgError(err)) {
-        const delay = 200 * Math.pow(2, attempt) + Math.floor(Math.random() * 150);
+        const baseDelay = isConnectionSlotExhaustion(err) ? 500 : 220;
+        const delay = baseDelay * Math.pow(2, attempt) + Math.floor(Math.random() * 250);
         await waitMs(delay);
         continue;
       }
@@ -283,6 +331,8 @@ export const PUBLIC_PASSENGER_TABLES = new Set<string>([
 
 let dbInitialized = false;
 let initPromise: Promise<boolean> | null = null;
+let lastInitFailureAt = 0;
+const INIT_RETRY_COOLDOWN_MS = 4000;
 const tableColumnsCache = new Map<string, Map<string, string>>();
 
 function sanitizeIdentifier(name: string): string {
@@ -299,6 +349,9 @@ export async function initDatabase(forceFull = false): Promise<boolean> {
   }
   if (dbInitialized && !forceFull) return true;
   if (initPromise && !forceFull) return initPromise;
+  if (!forceFull && lastInitFailureAt > 0 && Date.now() - lastInitFailureAt < INIT_RETRY_COOLDOWN_MS) {
+    return false;
+  }
 
   initPromise = (async () => {
     let client: PoolClient | null = null;
@@ -1550,6 +1603,7 @@ export async function initDatabase(forceFull = false): Promise<boolean> {
       return true;
     } catch (err: any) {
       console.error('[Aiven PostgreSQL] Falha ao executar initDatabase:', err?.message || err);
+      lastInitFailureAt = Date.now();
       initPromise = null;
       return false;
     } finally {
