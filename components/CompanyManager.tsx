@@ -2,11 +2,13 @@ import React, { useState, useMemo, useRef } from 'react';
 import { Company, User, TicketBooth } from '../types';
 import { Plus, Pencil, Trash2, X, Building2, Phone, Mail, Loader2, MapPin, Save, Search, Ticket, UserCheck, ShieldCheck, Upload, Image as ImageIcon, Copy } from 'lucide-react';
 import { fetchAddress } from '../services/cep';
-import { cnpjMask, phoneMask, cepMask, ieMask } from '../utils/masks';
+import { cnpjMask, phoneMask, cepMask, ieMask, BRAZIL_STATES_INFO, getIERuleByState, resolveBrazilianUF, validateIEByState } from '../utils/masks';
 import { collectMissingFields, isValidCEPDigits, isValidCNPJDigits, isValidEmail } from '../utils/validation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, isCompanyActive, isBoothActive, matchesQuickStatus } from '../utils/statusFilter';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface CompanyManagerProps {
   companies: Company[];
@@ -67,25 +69,48 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
 
   const filteredCompanies = useMemo(() => {
     return (companies || [])
-      .filter(c => 
-          matchesQuickStatus(isCompanyActive(c), statusFilter) && (
-            (c.nome_fantasia || c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-            (c.razao_social || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-            (c.cnpj || '').includes(searchTerm)
-          )
+      .filter(c =>
+        matchesQuickStatus(isCompanyActive(c), statusFilter) &&
+        matchesNormalizedSearch(
+          searchTerm,
+          c.nome_fantasia,
+          c.name,
+          c.razao_social,
+          c.cnpj,
+          c.ie,
+          c.address_city,
+          c.address_state,
+          c.contact_phone,
+          c.contact_email,
+          c.cep
+        )
       )
       .sort((a, b) => (a.nome_fantasia || a.name || '').localeCompare(b.nome_fantasia || b.name || ''));
   }, [companies, searchTerm, statusFilter]);
 
   const managerCollaborators = useMemo(() => {
-    return (users || []).filter(u => 
-      u.job_title && u.job_title.toLowerCase().includes('gerente')
+    return (users || []).filter(u =>
+      u.job_title && matchesNormalizedSearch('gerente', u.job_title)
     );
   }, [users]);
 
   const filteredBooths = useMemo(() => {
     return (ticketBooths || [])
-        .filter(b => matchesQuickStatus(isBoothActive(b), statusFilter) && ((b.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || (b.cnpj || '').includes(searchTerm)))
+        .filter(b =>
+          matchesQuickStatus(isBoothActive(b), statusFilter) &&
+          matchesNormalizedSearch(
+            searchTerm,
+            b.name,
+            b.cnpj,
+            b.address_city,
+            b.address_state,
+            b.address_street,
+            b.phone,
+            b.email,
+            b.booth_manager,
+            b.cep
+          )
+        )
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [ticketBooths, searchTerm, statusFilter]);
 
@@ -119,8 +144,15 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
     setFormError(null);
     if (activeTab === 'COMPANIES') {
         if (item) {
+            const comp = item as Company;
+            const resolvedUf = resolveBrazilianUF(comp.address_state || (comp as any).uf || (comp as any).state);
             setEditingId(item.id);
-            setFormData({ ...item as Company, logo_url: (item as Company).logo_url || '' });
+            setFormData({
+                ...comp,
+                address_state: resolvedUf || comp.address_state || '',
+                ie: comp.ie ? ieMask(comp.ie, resolvedUf || comp.address_state) : '',
+                logo_url: comp.logo_url || ''
+            });
         } else {
             setEditingId(null);
             setFormData({ 
@@ -220,14 +252,22 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
         try {
             const data = await fetchAddress(clean);
             if (data) {
+                const resolvedUf = resolveBrazilianUF(data.addressState) || data.addressState;
                 const updates = { 
                     address_street: data.addressStreet, 
                     address_neighborhood: data.addressNeighborhood, 
                     address_city: data.addressCity, 
-                    address_state: data.addressState 
+                    address_state: resolvedUf 
                 };
-                if (activeTab === 'COMPANIES') setFormData(prev => ({ ...prev, ...updates }));
-                else setBoothData(prev => ({ ...prev, ...updates }));
+                if (activeTab === 'COMPANIES') {
+                    setFormData(prev => ({
+                        ...prev,
+                        ...updates,
+                        ie: prev.ie ? ieMask(prev.ie, resolvedUf) : prev.ie
+                    }));
+                } else {
+                    setBoothData(prev => ({ ...prev, ...updates }));
+                }
             }
         } finally {
             setIsLoadingCep(false);
@@ -239,10 +279,12 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
     e.preventDefault();
 
     if (activeTab === 'COMPANIES') {
+        const ieValidation = validateIEByState(formData.ie, formData.address_state);
         const result = collectMissingFields([
             { key: 'razao_social', label: 'Razão Social', valid: !!formData.razao_social?.trim() },
             { key: 'nome_fantasia', label: 'Nome Fantasia', valid: !!formData.nome_fantasia?.trim() },
             { key: 'cnpj', label: 'CNPJ válido (14 dígitos)', valid: isValidCNPJDigits(formData.cnpj) },
+            ...(formData.ie?.trim() ? [{ key: 'ie', label: ieValidation.message || 'Inscrição Estadual inválida', valid: ieValidation.valid }] : []),
             { key: 'contact_phone', label: 'Telefone', valid: (formData.contact_phone || '').replace(/\D/g, '').length >= 8 },
             { key: 'contact_email', label: 'Email Operacional válido', valid: isValidEmail(formData.contact_email) },
             { key: 'cep', label: 'CEP válido (8 dígitos)', valid: isValidCEPDigits(formData.cep) },
@@ -531,8 +573,49 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                         <input className={inputClass('cnpj')} value={formData.cnpj || ''} onChange={e => setFormData({...formData, cnpj: cnpjMask(e.target.value)})} />
                     </div>
                     <div>
-                        <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Inscrição Estadual</label>
-                        <input className={inputClass('ie')} value={formData.ie || ''} onChange={e => setFormData({...formData, ie: ieMask(e.target.value)})} />
+                        <div className="flex items-center justify-between mb-1 ml-2 mr-1">
+                            <label className="block text-[10px] font-black text-slate-400 uppercase">
+                                Inscrição Estadual {(() => { const r = getIERuleByState(formData.address_state); return r ? `(${r.uf})` : ''; })()}
+                            </label>
+                            <button
+                                type="button"
+                                onClick={() => setFormData(prev => ({
+                                    ...prev,
+                                    ie: prev.ie?.toUpperCase() === 'ISENTO' ? '' : 'ISENTO'
+                                }))}
+                                className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md border transition-colors ${
+                                    formData.ie?.toUpperCase() === 'ISENTO'
+                                        ? 'bg-amber-400 border-amber-500 text-slate-900'
+                                        : 'bg-slate-100 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-500 dark:text-zinc-400 hover:border-amber-400'
+                                }`}
+                            >
+                                Isento
+                            </button>
+                        </div>
+                        <input
+                            className={inputClass('ie')}
+                            value={formData.ie || ''}
+                            placeholder={(() => {
+                                const rule = getIERuleByState(formData.address_state);
+                                return rule ? rule.pattern : 'Selecione o Estado ou digite ISENTO';
+                            })()}
+                            onChange={e => setFormData({ ...formData, ie: ieMask(e.target.value, formData.address_state) })}
+                        />
+                        {(() => {
+                            const rule = getIERuleByState(formData.address_state);
+                            if (rule) {
+                                return (
+                                    <p className="mt-1 ml-2 text-[9px] font-bold text-slate-400 dark:text-zinc-500">
+                                        Padrão {rule.uf}: {rule.pattern} ({rule.lengths.join(' ou ')} dígitos){rule.allowRuralPrefixP ? ' ou P-00000000.0/000' : ''}
+                                    </p>
+                                );
+                            }
+                            return (
+                                <p className="mt-1 ml-2 text-[9px] font-bold text-amber-600/80 dark:text-amber-400/80">
+                                    Informe o Estado (UF) abaixo para aplicar a máscara estadual automaticamente.
+                                </p>
+                            );
+                        })()}
                     </div>
                     <div>
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Telefone *</label>
@@ -567,7 +650,27 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Estado</label>
-                                <input className={inputClass('address_state')} value={formData.address_state || ''} onChange={e => setFormData({...formData, address_state: e.target.value})} />
+                                <SearchableSelect
+                                    value={resolveBrazilianUF(formData.address_state) || ''}
+                                    onChange={(uf) => {
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            address_state: uf,
+                                            ie: prev.ie ? ieMask(prev.ie, uf) : prev.ie
+                                        }));
+                                    }}
+                                    buttonClassName={inputClass('address_state')}
+                                    placeholder="Selecione o Estado (UF)"
+                                    emptyOptionLabel="Sem Estado selecionado"
+                                    searchPlaceholder="Pesquisar estado por UF ou nome..."
+                                    allowClear
+                                    options={BRAZIL_STATES_INFO.map(st => ({
+                                        value: st.uf,
+                                        label: `${st.uf} - ${st.name}`,
+                                        sublabel: `Padrão IE: ${getIERuleByState(st.uf)?.pattern || ''}`,
+                                        searchText: `${st.uf} ${st.name}`
+                                    }))}
+                                />
                             </div>
                             <div className="col-span-full hidden">
                                 <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Complemento</label>
@@ -604,10 +707,21 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                     </div>
                     <div className="col-span-full">
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Empresa Vinculada {companies.length > 0 ? '*' : ''}</label>
-                        <select className={inputClass('company_id')} value={boothData.company_id || ''} onChange={e => setBoothData({...boothData, company_id: e.target.value})}>
-                            <option value="">Selecione uma Empresa</option>
-                            {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>)}
-                        </select>
+                        <SearchableSelect
+                          value={boothData.company_id || ''}
+                          onChange={(val) => setBoothData({ ...boothData, company_id: val })}
+                          buttonClassName={inputClass('company_id')}
+                          placeholder="Selecione uma Empresa"
+                          emptyOptionLabel="Selecione uma Empresa"
+                          searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                          allowClear
+                          options={companies.map((c) => ({
+                            value: c.id,
+                            label: c.nome_fantasia || c.name || c.razao_social || 'Sem nome',
+                            sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                            searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj, c.address_city, c.address_state)
+                          }))}
+                        />
                     </div>
                     <div>
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">CNPJ do Guichê *</label>
@@ -615,18 +729,21 @@ const CompanyManager: React.FC<CompanyManagerProps> = ({
                     </div>
                     <div>
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Gerente Responsável</label>
-                        <select 
-                            className={inputClass('booth_manager')} 
-                            value={boothData.booth_manager || ''} 
-                            onChange={e => setBoothData({...boothData, booth_manager: e.target.value})}
-                        >
-                            <option value="">Selecione um Gerente...</option>
-                            {managerCollaborators.map(m => (
-                                <option key={m.id} value={m.full_name || m.name || ''}>
-                                    {m.full_name || m.name} ({m.job_title})
-                                </option>
-                            ))}
-                        </select>
+                        <SearchableSelect
+                          value={boothData.booth_manager || ''}
+                          onChange={(val) => setBoothData({ ...boothData, booth_manager: val })}
+                          buttonClassName={inputClass('booth_manager')}
+                          placeholder="Selecione um Gerente..."
+                          emptyOptionLabel="Nenhum gerente selecionado"
+                          searchPlaceholder="Pesquisar gerente por nome, CPF ou matrícula..."
+                          allowClear
+                          options={managerCollaborators.map((m) => ({
+                            value: m.full_name || m.name || '',
+                            label: `${m.full_name || m.name || ''}${m.job_title ? ` (${m.job_title})` : ''}`,
+                            sublabel: [m.cpf ? `CPF: ${m.cpf}` : '', m.registration_id ? `Mat: ${m.registration_id}` : '', m.email].filter(Boolean).join(' • ') || undefined,
+                            searchText: buildSearchText(m.full_name, m.name, m.job_title, m.cpf, m.registration_id, m.email, m.phone)
+                          }))}
+                        />
                     </div>
                     <div>
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Telefone *</label>

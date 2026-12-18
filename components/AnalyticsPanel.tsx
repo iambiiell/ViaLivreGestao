@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { Trip, BusRoute, Company } from '../types';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText } from '../utils/search';
 import { 
   ResponsiveContainer, 
   AreaChart, 
@@ -487,18 +489,24 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             </div>
 
             {/* Filtro de Empresa */}
-            <div className="bg-slate-50 dark:bg-zinc-800 p-2 rounded-2xl border border-slate-200 dark:border-zinc-700 flex items-center gap-2 h-11 shadow-sm flex-1 sm:flex-initial">
-              <Building2 size={16} className="text-yellow-600 ml-1 shrink-0" />
-              <select 
-                className="bg-transparent text-[10px] font-black uppercase outline-none dark:text-zinc-300 pr-2 cursor-pointer w-full"
-                value={filterCompanyId} 
-                onChange={e => setFilterCompanyId(e.target.value)}
-              >
-                <option value="">Todo o Grupo</option>
-                {companies.map(c => (
-                  <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>
-                ))}
-              </select>
+            <div className="bg-slate-50 dark:bg-zinc-800 px-3 py-1 rounded-2xl border-2 border-yellow-400/70 dark:border-zinc-700 flex items-center gap-2 h-11 shadow-sm flex-1 sm:flex-initial min-w-[200px]">
+              <Building2 size={16} className="text-yellow-600 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <SearchableSelect
+                  value={filterCompanyId}
+                  onChange={setFilterCompanyId}
+                  emptyOptionLabel="Todo o Grupo"
+                  placeholder="Todo o Grupo"
+                  searchPlaceholder="Pesquisar empresa ou CNPJ..."
+                  buttonClassName="w-full bg-transparent text-[10px] font-black uppercase outline-none dark:text-zinc-200 py-1.5"
+                  options={companies.map(c => ({
+                    value: c.id,
+                    label: c.nome_fantasia || c.name,
+                    sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                    searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj)
+                  }))}
+                />
+              </div>
             </div>
           </div>
         </div>

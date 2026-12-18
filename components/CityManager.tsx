@@ -3,6 +3,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { City, User } from '../types';
 import { Plus, Trash2, MapPin, AlertTriangle, Loader2, X, Pencil, Binary, Search, Save, Globe } from 'lucide-react';
 import { collectMissingFields, isPositiveNumber } from '../utils/validation';
+import { matchesNormalizedSearch } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface CityManagerProps {
   cities: City[];
@@ -31,10 +33,7 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
 
   const filteredCities = useMemo(() => {
     return (cities || [])
-      .filter(c =>
-        (c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (c.state || '').toLowerCase().includes(searchTerm.toLowerCase())
-      )
+      .filter(c => matchesNormalizedSearch(searchTerm, c.name, c.state, c.code))
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [cities, searchTerm]);
 
@@ -189,20 +188,35 @@ const CityManager: React.FC<CityManagerProps> = ({ cities = [], onAddCity, onUpd
                 </div>
                 <div>
                     <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-2 ml-2">Estado (UF) *</label>
-                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('state') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={newState} onChange={e => setNewState(e.target.value)}>
-                        <option value="">Selecione...</option>
-                        {BRAZIL_STATES.map(st => <option key={st} value={st}>{st}</option>)}
-                    </select>
+                    <SearchableSelect
+                      value={newState}
+                      onChange={(val) => {
+                        setNewState(val);
+                        setNewCityName('');
+                      }}
+                      buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('state') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`}
+                      placeholder="Selecione..."
+                      emptyOptionLabel="Selecione..."
+                      searchPlaceholder="Pesquisar estado (UF)..."
+                      allowClear
+                      options={BRAZIL_STATES.map(st => ({ value: st, label: st }))}
+                    />
                 </div>
                 {!isIntermunicipal && (
                   <div className="animate-in fade-in duration-300">
                       <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-2 ml-2">Cidade *</label>
                       <div className="relative">
-                          <select disabled={!newState || isLoadingCities} className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 appearance-none outline-none ${errors.has('city') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={newCityName} onChange={e => setNewCityName(e.target.value)}>
-                              <option value="">{isLoadingCities ? 'Carregando cidades...' : 'Selecione...'}</option>
-                              {availableCities.map(c => <option key={c} value={c}>{c}</option>)}
-                          </select>
-                          {isLoadingCities && <Loader2 className="absolute right-4 top-4 animate-spin text-blue-500" size={20}/>}
+                          <SearchableSelect
+                            value={newCityName}
+                            onChange={(val) => setNewCityName(val)}
+                            disabled={!newState || isLoadingCities}
+                            buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('city') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`}
+                            placeholder={isLoadingCities ? 'Carregando cidades...' : 'Selecione...'}
+                            searchPlaceholder="Pesquisar município (ignora acentos)..."
+                            allowClear
+                            options={availableCities.map(c => ({ value: c, label: c }))}
+                          />
+                          {isLoadingCities && <Loader2 className="absolute right-10 top-4 animate-spin text-blue-500 pointer-events-none" size={20}/>}
                       </div>
                   </div>
                 )}

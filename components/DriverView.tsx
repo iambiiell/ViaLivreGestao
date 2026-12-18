@@ -4,6 +4,7 @@ import { BusRoute, Trip, User, Vehicle, Company, TicketSale, TripStatus } from '
 import { motion, AnimatePresence } from 'framer-motion';
 import { db } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
+import { SearchableSelect } from './SearchableSelect';
 import { 
   BusFront, 
   Clock, 
@@ -835,50 +836,58 @@ const DriverView: React.FC<DriverViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="col-span-1">
                       <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Trecho da Viagem</label>
-                      <select 
-                        className="w-full px-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-xs text-slate-900 dark:text-white border-2 border-slate-100 dark:border-zinc-700 outline-none focus:border-yellow-400"
-                        value={activeTrip.current_section_index ?? -1}
-                        onChange={(e) => onUpdateTrip({...activeTrip, current_section_index: Number(e.target.value)})}
-                      >
-                          {routes.find(r => r.id === activeTrip.route_id) && (
-                              <option value={-1}>
-                                  {routes.find(r => r.id === activeTrip.route_id)?.origin} » {routes.find(r => r.id === activeTrip.route_id)?.destination} (INTEGRAL - R$ {formatFixed(routes.find(r => r.id === activeTrip.route_id)?.price)})
-                              </option>
-                          )}
-                          {routes.find(r => r.id === activeTrip.route_id)?.sections?.map((s, idx) => (
-                              <option key={idx} value={idx}>{s.origin} » {s.destination} (R$ {formatFixed(s.price)})</option>
-                          ))}
-                      </select>
+                      {(() => {
+                        const r = routes.find(rt => rt.id === activeTrip.route_id);
+                        const opts = [
+                          ...(r ? [{
+                            value: '-1',
+                            label: `${r.origin} » ${r.destination} (INTEGRAL - R$ ${formatFixed(r.price)})`
+                          }] : []),
+                          ...((r?.sections || []).map((s, idx) => ({
+                            value: String(idx),
+                            label: `${s.origin} » ${s.destination} (R$ ${formatFixed(s.price)})`
+                          })))
+                        ];
+                        return (
+                          <SearchableSelect
+                            value={String(activeTrip.current_section_index ?? -1)}
+                            onChange={(val) => onUpdateTrip({ ...activeTrip, current_section_index: Number(val) })}
+                            buttonClassName="w-full px-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-xs text-slate-900 dark:text-white border-2 border-yellow-400/70 dark:border-zinc-700 outline-none focus:border-yellow-400"
+                            searchPlaceholder="Pesquisar trecho..."
+                            options={opts}
+                          />
+                        );
+                      })()}
                   </div>
 
                   <div className="col-span-1">
                       <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Forma de Pagamento</label>
-                      <select 
-                        className="w-full px-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-xs text-slate-900 dark:text-white border-2 border-slate-100 dark:border-zinc-700 outline-none focus:border-yellow-400"
+                      <SearchableSelect
                         value={selectedPaymentMethod}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            setSelectedPaymentMethod(val);
-                            if (val === 'IMPCARD' || val === 'VALE_TRANSPORTE') {
-                                setVtInputTemp(paymentDetails.cardOrCpf || '');
-                                setShowVTPrompt(true);
-                            }
+                        onChange={(val) => {
+                          setSelectedPaymentMethod(val);
+                          if (val === 'IMPCARD' || val === 'VALE_TRANSPORTE') {
+                            setVtInputTemp(paymentDetails.cardOrCpf || '');
+                            setShowVTPrompt(true);
+                          }
                         }}
-                      >
-                          {ticketingConfig?.payment_methods?.map((m: string) => (
-                              <option key={m} value={m.toUpperCase().replace(/[ ]/g, '_')}>{m.toUpperCase().replace(/_/g, ' ')}</option>
-                          )) || (
-                              <>
-                                <option value="DINHEIRO">DINHEIRO</option>
-                                <option value="PIX">PIX</option>
-                                <option value="CREDITO">CARTÃO CRÉDITO</option>
-                                <option value="DEBITO">CARTÃO DÉBITO</option>
-                                <option value="VALE_TRANSPORTE">VALE TRANSPORTE</option>
-                                <option value="IMPCARD">IMPCARD (VT)</option>
-                                <option value="GRATUIDADE">GRATUIDADE</option>
-                              </>
-                          )}
-                      </select>
+                        buttonClassName="w-full px-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-xs text-slate-900 dark:text-white border-2 border-yellow-400/70 dark:border-zinc-700 outline-none focus:border-yellow-400"
+                        searchPlaceholder="Pesquisar forma de pagamento..."
+                        options={
+                          ticketingConfig?.payment_methods?.map((m: string) => ({
+                            value: m.toUpperCase().replace(/[ ]/g, '_'),
+                            label: m.toUpperCase().replace(/_/g, ' ')
+                          })) || [
+                            { value: 'DINHEIRO', label: 'DINHEIRO' },
+                            { value: 'PIX', label: 'PIX' },
+                            { value: 'CREDITO', label: 'CARTÃO CRÉDITO' },
+                            { value: 'DEBITO', label: 'CARTÃO DÉBITO' },
+                            { value: 'VALE_TRANSPORTE', label: 'VALE TRANSPORTE' },
+                            { value: 'IMPCARD', label: 'IMPCARD (VT)' },
+                            { value: 'GRATUIDADE', label: 'GRATUIDADE' }
+                          ]
+                        }
+                      />
                   </div>
 
                   {/* Seletor de Quantidade de Passagens */}
@@ -1303,17 +1312,20 @@ const DriverView: React.FC<DriverViewProps> = ({
                           <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Combustível</label>
                           <div className="relative">
                               <Droplets className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
-                              <select 
-                                className="w-full pl-12 pr-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-slate-900 dark:text-white border-2 border-transparent focus:border-yellow-400 outline-none"
+                              <SearchableSelect
                                 value={formData.fuel || ''}
-                                onChange={(e) => setFormData({...formData, fuel: e.target.value})}
-                              >
-                                  <option value="RESERVA">RESERVA</option>
-                                  <option value="1/4">1/4</option>
-                                  <option value="1/2">1/2</option>
-                                  <option value="3/4">3/4</option>
-                                  <option value="CHEIO">CHEIO</option>
-                              </select>
+                                onChange={(val) => setFormData({ ...formData, fuel: val })}
+                                buttonClassName="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-black text-slate-900 dark:text-white border-2 border-yellow-400/70 dark:border-zinc-700 focus:border-yellow-400 outline-none"
+                                placeholder="Selecione..."
+                                searchPlaceholder="Pesquisar nível..."
+                                options={[
+                                  { value: 'RESERVA', label: 'RESERVA' },
+                                  { value: '1/4', label: '1/4' },
+                                  { value: '1/2', label: '1/2' },
+                                  { value: '3/4', label: '3/4' },
+                                  { value: 'CHEIO', label: 'CHEIO' }
+                                ]}
+                              />
                           </div>
                       </div>
                     </>

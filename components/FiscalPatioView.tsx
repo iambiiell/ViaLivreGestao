@@ -27,6 +27,8 @@ import { Trip, BusRoute, Vehicle, Company, User, TicketSale } from '../types';
 import { db } from '../services/database';
 import TripSelectionModal from './TripSelectionModal';
 import { toNum, formatFixed } from '../utils/number';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 
 interface FiscalPatioViewProps {
   trips: Trip[];
@@ -121,18 +123,30 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
 
       // Search term filter
       if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
         const route = routes.find(r => r.id === t.route_id);
-        const matchRoute = route && (
-          route.prefixo_linha?.toLowerCase().includes(term) ||
-          route.origin?.toLowerCase().includes(term) ||
-          route.destination?.toLowerCase().includes(term)
-        );
-        const matchBus = t.bus_number?.toLowerCase().includes(term);
-        const matchDriver = t.driver_name?.toLowerCase().includes(term);
-        const matchConductor = t.conductor_name?.toLowerCase().includes(term);
-
-        if (!matchRoute && !matchBus && !matchDriver && !matchConductor) return false;
+        const veh = vehicles.find(v => v.prefix === t.bus_number);
+        const comp = companies.find(c => c.id === route?.company_id);
+        if (
+          !matchesNormalizedSearch(
+            searchTerm,
+            route?.prefixo_linha,
+            route?.code,
+            route?.name,
+            route?.origin,
+            route?.destination,
+            t.bus_number,
+            veh?.plate,
+            veh?.model,
+            t.driver_name,
+            t.conductor_name,
+            t.fiscal_name,
+            comp?.nome_fantasia,
+            comp?.name,
+            comp?.cnpj
+          )
+        ) {
+          return false;
+        }
       }
 
       return true;
@@ -425,18 +439,22 @@ export const FiscalPatioView: React.FC<FiscalPatioViewProps> = ({
             </div>
 
             {/* Filtro de Rota */}
-            <select
-              className="bg-slate-50 dark:bg-zinc-800 px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-zinc-700 font-black text-xs text-slate-900 dark:text-white outline-none"
-              value={selectedRouteFilter}
-              onChange={e => setSelectedRouteFilter(e.target.value)}
-            >
-              <option value="ALL">Todas as Linhas</option>
-              {routes.map(r => (
-                <option key={r.id} value={r.id}>
-                  {r.prefixo_linha} - {r.origin} » {r.destination}
-                </option>
-              ))}
-            </select>
+            <div className="min-w-[230px]">
+              <SearchableSelect
+                value={selectedRouteFilter === 'ALL' ? '' : selectedRouteFilter}
+                onChange={(val) => setSelectedRouteFilter(val || 'ALL')}
+                emptyOptionLabel="Todas as Linhas"
+                placeholder="Todas as Linhas"
+                searchPlaceholder="Pesquisar linha por prefixo, origem, destino..."
+                buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-zinc-700 font-black text-xs text-slate-900 dark:text-white outline-none"
+                options={routes.map(r => ({
+                  value: r.id,
+                  label: `${r.prefixo_linha || r.code || ''} - ${r.origin} » ${r.destination}`.trim(),
+                  sublabel: r.name || undefined,
+                  searchText: buildSearchText(r.prefixo_linha, r.code, r.name, r.origin, r.destination, r.via1, r.via2, r.via3, ...(r.stops || [])),
+                }))}
+              />
+            </div>
           </div>
         </div>
 

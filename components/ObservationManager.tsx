@@ -5,6 +5,8 @@ import { estimateMaintenanceCost } from '../services/geminiService';
 import { db } from '../services/database';
 import { formatDate, formatDateTime } from '../utils/dateFormatter';
 import { collectMissingFields, isBlank } from '../utils/validation';
+import { matchesNormalizedSearch } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface ObservationManagerProps {
   reports: IssueReport[];
@@ -164,12 +166,23 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
 
   const filteredReports = useMemo(() => {
     return reports.filter(r => {
-      const matchesSearch = r.description.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                           (r.type || '').toLowerCase().includes(searchTerm.toLowerCase());
+      const trip = trips.find(t => t.id === r.trip_id);
+      const veh = vehicles.find(v => v.prefix === trip?.bus_number);
+      const matchesSearch = !searchTerm.trim() || matchesNormalizedSearch(
+        searchTerm,
+        r.id,
+        r.description,
+        r.type,
+        r.category,
+        r.status,
+        trip?.bus_number,
+        veh?.plate,
+        trip?.driver_name
+      );
       const matchesCategory = isMechanic ? mechanicCategories.includes(r.category) : true;
       return matchesSearch && matchesCategory;
     });
-  }, [reports, searchTerm, isMechanic]);
+  }, [reports, trips, vehicles, searchTerm, isMechanic]);
 
   return (
     <div className="space-y-6 animate-in fade-in pb-32 md:pb-8 transition-all">
@@ -246,21 +259,35 @@ const ObservationManager: React.FC<ObservationManagerProps> = ({ reports = [], t
                       <div className="grid grid-cols-2 gap-4">
                           <div>
                               <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Categoria *</label>
-                              <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('category') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`} value={editingReport.category} onChange={e => { clearError('category'); setEditingReport({...editingReport, category: e.target.value as any}); }}>
-                                  <option value="MECANICA">MECÂNICA</option>
-                                  <option value="TRANSITO">TRÂNSITO</option>
-                                  <option value="PASSAGEIRO">PASSAGEIRO</option>
-                                  <option value="LIMPEZA">LIMPEZA</option>
-                                  <option value="OUTROS">OUTROS</option>
-                              </select>
+                              <SearchableSelect
+                                  value={editingReport.category || ''}
+                                  onChange={(val) => { clearError('category'); setEditingReport({ ...editingReport, category: val as any }); }}
+                                  buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('category') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                                  placeholder="Selecione..."
+                                  searchPlaceholder="Pesquisar categoria..."
+                                  options={[
+                                      { value: 'MECANICA', label: 'MECÂNICA' },
+                                      { value: 'TRANSITO', label: 'TRÂNSITO' },
+                                      { value: 'PASSAGEIRO', label: 'PASSAGEIRO' },
+                                      { value: 'LIMPEZA', label: 'LIMPEZA' },
+                                      { value: 'OUTROS', label: 'OUTROS' }
+                                  ]}
+                              />
                           </div>
                           <div>
                               <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Severidade *</label>
-                              <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('severity') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800'}`} value={editingReport.severity} onChange={e => { clearError('severity'); setEditingReport({...editingReport, severity: e.target.value as any}); }}>
-                                  <option value="BAIXA">BAIXA</option>
-                                  <option value="MEDIA">MÉDIA</option>
-                                  <option value="ALTA">ALTA</option>
-                              </select>
+                              <SearchableSelect
+                                  value={editingReport.severity || ''}
+                                  onChange={(val) => { clearError('severity'); setEditingReport({ ...editingReport, severity: val as any }); }}
+                                  buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('severity') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                                  placeholder="Selecione..."
+                                  searchPlaceholder="Pesquisar severidade..."
+                                  options={[
+                                      { value: 'BAIXA', label: 'BAIXA' },
+                                      { value: 'MEDIA', label: 'MÉDIA' },
+                                      { value: 'ALTA', label: 'ALTA' }
+                                  ]}
+                              />
                           </div>
                       </div>
                       <div>

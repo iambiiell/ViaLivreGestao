@@ -4,6 +4,7 @@ import { Bell, Send, Trash2, Users, ShieldCheck, Loader2, Plus, X, Globe, Truck,
 import { db } from '../services/database';
 import { Notice, UserRole, User } from '../types';
 import { collectMissingFields } from '../utils/validation';
+import { SearchableSelect } from './SearchableSelect';
 
 interface NotificationAdminProps {
   currentUser: User | null;
@@ -148,18 +149,22 @@ const NotificationAdmin: React.FC<NotificationAdminProps> = ({ currentUser, addT
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-2">Gestão de avisos e alertas inteligentes para a equipe</p>
         </div>
         <div className="flex items-center gap-4">
-          <select 
-            value={filterCategory}
-            onChange={(e) => setFilterCategory(e.target.value)}
-            className="bg-slate-50 dark:bg-zinc-800 border-2 border-slate-100 dark:border-zinc-700 rounded-xl px-4 py-3 text-[10px] font-black uppercase tracking-widest outline-none focus:border-yellow-400 transition-all"
-          >
-            <option value="ALL">Todos os Setores</option>
-            <option value="SISTEMA">Geral</option>
-            <option value="RH">RH</option>
-            <option value="OPERACIONAL">Operacional</option>
-            <option value="MANUTENCAO">Manutenção</option>
-            <option value="URGENTE">Urgente</option>
-          </select>
+          <div className="min-w-[200px]">
+            <SearchableSelect
+              value={filterCategory}
+              onChange={setFilterCategory}
+              buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl px-4 py-3 text-[10px] font-black uppercase tracking-widest outline-none focus:border-yellow-400 transition-all"
+              searchPlaceholder="Pesquisar setor..."
+              options={[
+                { value: 'ALL', label: 'Todos os Setores' },
+                { value: 'SISTEMA', label: 'Geral' },
+                { value: 'RH', label: 'RH' },
+                { value: 'OPERACIONAL', label: 'Operacional' },
+                { value: 'MANUTENCAO', label: 'Manutenção' },
+                { value: 'URGENTE', label: 'Urgente' }
+              ]}
+            />
+          </div>
           <button 
             onClick={() => { setErrors(new Set()); setFormError(null); setIsModalOpen(true); }}
             className="bg-yellow-400 text-slate-900 px-8 py-4 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl hover:bg-yellow-500 active:scale-95 transition-all border-2 border-slate-900"

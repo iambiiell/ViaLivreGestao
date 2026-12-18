@@ -16,6 +16,8 @@ import { safeLocalStorage, sanitizeCardForSession } from '../utils/storage';
 import { EmailService } from '../services/emailService';
 import VerificationCodeModal from './VerificationCodeModal';
 import { toNum, formatFixed } from '../utils/number';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText, matchesNormalizedSearch, normalizeSearchAlnum } from '../utils/search';
 
 interface PassengerInterfaceProps {
   routes: BusRoute[];
@@ -810,7 +812,16 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
         if (cleanQuery && (cleanCpf === cleanQuery || cleanCard === cleanQuery)) {
           return true;
         }
-        return `${c.name} ${c.surname}`.toLowerCase().includes(rechargeQuery.toLowerCase());
+        return matchesNormalizedSearch(
+          rechargeQuery,
+          c.name,
+          c.surname,
+          `${c.name || ''} ${c.surname || ''}`,
+          c.cpf,
+          c.rg,
+          c.card_number,
+          c.internal_code
+        );
       });
       if (found) {
         setRechargeCard(found);
@@ -1142,7 +1153,7 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
       scrollRef.current.scrollLeft = scrollLeft - walk;
   };
 
-  const normalize = (str: any) => String(str || '').normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const normalize = (str: any) => normalizeSearchAlnum(String(str || '')).toUpperCase();
 
   const filteredRoutes = useMemo(() => {
       if (!Array.isArray(routes)) return [];
@@ -1150,14 +1161,27 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
       if (showOnlyFavorites) {
         result = result.filter(r => r?.id && favoriteRouteIds.has(r.id));
       }
-      if (searchTerm) {
-        const nSearch = normalize(searchTerm);
-        result = result.filter(r => 
-          normalize(r?.prefixo_linha).includes(nSearch) || 
-          normalize(r?.destination).includes(nSearch) ||
-          normalize(r?.origin).includes(nSearch) ||
-          normalize(r?.empresa_autuante).includes(nSearch)
-        );
+      if (searchTerm.trim()) {
+        result = result.filter(r => {
+          const comp = companies.find(c => c?.id === r?.company_id || c?.id === r?.empresa_autuante_id);
+          return matchesNormalizedSearch(
+            searchTerm,
+            r?.prefixo_linha,
+            r?.code,
+            r?.name,
+            r?.destination,
+            r?.origin,
+            r?.via1,
+            r?.via2,
+            r?.via3,
+            ...(r?.stops || []),
+            r?.empresa_autuante,
+            comp?.name,
+            comp?.nome_fantasia,
+            comp?.razao_social,
+            comp?.cnpj
+          );
+        });
       }
       if (filterCompany) {
         const nComp = normalize(filterCompany);
@@ -1168,16 +1192,13 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
         );
       }
       const targetCity = cepCity || filterCity;
-      if (targetCity) {
-        const nCity = normalize(targetCity);
-        result = result.filter(r => 
-          normalize(r?.origin).includes(nCity) || 
-          normalize(r?.destination).includes(nCity) ||
-          (r?.city && normalize(r.city).includes(nCity))
+      if (targetCity.trim()) {
+        result = result.filter(r =>
+          matchesNormalizedSearch(targetCity, r?.origin, r?.destination, r?.city, r?.via1, r?.via2, r?.via3, ...(r?.stops || []))
         );
       }
       return result.sort((a, b) => (a?.prefixo_linha || '').localeCompare(b?.prefixo_linha || '', undefined, { numeric: true }));
-  }, [routes, searchTerm, filterCompany, filterCity, cepCity, showOnlyFavorites, favoriteRouteIds]);
+  }, [routes, companies, searchTerm, filterCompany, filterCity, cepCity, showOnlyFavorites, favoriteRouteIds]);
 
   const activeNotices = useMemo(() => {
       return (notices || []).filter(n => {
@@ -1273,17 +1294,19 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                               {authModalTab === 'CARD' && (
                                 <div>
                                     <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Categoria do Cartão *</label>
-                                    <select 
-                                      className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border border-slate-200 dark:border-zinc-700" 
-                                      value={registrationForm.type} 
-                                      onChange={e => setRegistrationForm({...registrationForm, type: e.target.value as any})}
-                                    >
-                                      <option value="Vale Transporte">Vale Transporte</option>
-                                      <option value="Estudante">Estudante</option>
-                                      <option value="Cidadão">Cidadão</option>
-                                      <option value="Sênior">Sênior (Melhor Idade)</option>
-                                      <option value="Especial">Especial</option>
-                                    </select>
+                                    <SearchableSelect
+                                      value={registrationForm.type || ''}
+                                      onChange={(val) => setRegistrationForm({ ...registrationForm, type: val as any })}
+                                      buttonClassName="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 border-yellow-400/70 dark:border-zinc-700"
+                                      searchPlaceholder="Pesquisar categoria..."
+                                      options={[
+                                        { value: 'Vale Transporte', label: 'Vale Transporte' },
+                                        { value: 'Estudante', label: 'Estudante' },
+                                        { value: 'Cidadão', label: 'Cidadão' },
+                                        { value: 'Sênior', label: 'Sênior (Melhor Idade)' },
+                                        { value: 'Especial', label: 'Especial' }
+                                      ]}
+                                    />
                                 </div>
                               )}
 
@@ -1945,10 +1968,20 @@ const PassengerInterfaceContent: React.FC<PassengerInterfaceProps> = ({
                             <div className="space-y-4">
                                 <div className="relative"><Search className="absolute left-4 top-4 text-slate-400" size={18}/><input type="text" placeholder="Pesquisar Linha..." className="w-full pl-12 pr-4 py-4 rounded-xl bg-slate-50 dark:bg-zinc-800 outline-none font-bold text-sm" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} /></div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                    <select value={filterCompany} onChange={e => setFilterCompany(e.target.value)} className="px-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-xl font-black uppercase text-[10px] outline-none">
-                                        <option value="">Todas Empresas</option>
-                                        {(companies || []).map(c => <option key={c?.id} value={c?.id}>{c?.name}</option>)}
-                                    </select>
+                                    <SearchableSelect
+                                      value={filterCompany}
+                                      onChange={setFilterCompany}
+                                      emptyOptionLabel="Todas Empresas"
+                                      placeholder="Todas Empresas"
+                                      searchPlaceholder="Pesquisar empresa..."
+                                      buttonClassName="w-full px-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-xl font-black uppercase text-[10px] outline-none"
+                                      options={(companies || []).filter(Boolean).map(c => ({
+                                        value: c.id,
+                                        label: c.nome_fantasia || c.name,
+                                        sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                                        searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj),
+                                      }))}
+                                    />
                                     <input type="text" placeholder="Cidade..." className="px-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-xl font-black uppercase text-[10px] outline-none" value={filterCity} onChange={e => setFilterCity(e.target.value)} />
                                 </div>
                                 <div className="flex gap-2">

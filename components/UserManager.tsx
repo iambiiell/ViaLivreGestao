@@ -8,6 +8,8 @@ import { db } from '../services/database';
 import { collectMissingFields, isValidEmail } from '../utils/validation';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, isUserActive, matchesQuickStatus } from '../utils/statusFilter';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface UserManagerProps {
   users: User[];
@@ -72,15 +74,27 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
 
   const filteredUsers = useMemo(() => {
     return (users || [])
-        .filter(u => 
-            matchesQuickStatus(isUserActive(u), statusFilter) && (
-              (u.full_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-              (u.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-              (u.login_acesso || '').toLowerCase().includes(searchTerm.toLowerCase())
-            )
-        )
+        .filter(u => {
+          if (!matchesQuickStatus(isUserActive(u), statusFilter)) return false;
+          const company = companies.find(c => c.id === u.company_id);
+          return matchesNormalizedSearch(
+            searchTerm,
+            u.full_name,
+            u.name,
+            u.email,
+            u.login_acesso,
+            u.cpf,
+            u.registration_id,
+            u.phone,
+            u.job_title,
+            u.unidade,
+            company?.nome_fantasia,
+            company?.name,
+            company?.cnpj
+          );
+        })
         .sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
-  }, [users, searchTerm, statusFilter]);
+  }, [users, companies, searchTerm, statusFilter]);
 
   const handleOpenModal = (user?: User) => {
     if (user) { 
@@ -385,23 +399,28 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                         <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Unidade operacional *</label>
-                        <select 
-                          className={inputClass('company_id')} 
-                          value={formData.company_id || ''} 
-                          onChange={e => {
-                            const company = companies.find(c => c.id === e.target.value);
+                        <SearchableSelect
+                          value={formData.company_id || ''}
+                          onChange={(val) => {
+                            const company = companies.find(c => c.id === val);
                             setFormData({
-                                ...formData, 
-                                company_id: e.target.value,
+                                ...formData,
+                                company_id: val,
                                 unidade: company?.nome_fantasia || company?.name || ''
                             });
                           }}
-                        >
-                            <option value="">SELECIONE A UNIDADE</option>
-                            {companies.map(c => (
-                              <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>
-                            ))}
-                        </select>
+                          buttonClassName={inputClass('company_id')}
+                          placeholder="SELECIONE A UNIDADE"
+                          emptyOptionLabel="SELECIONE A UNIDADE"
+                          searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                          allowClear
+                          options={companies.map(c => ({
+                            value: c.id,
+                            label: c.nome_fantasia || c.name || c.razao_social || '',
+                            sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                            searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj)
+                          }))}
+                        />
                     </div>
                     <div>
                         <label className="block text-[9px] font-black text-black dark:text-white uppercase mb-1 ml-2">Foto de Perfil (URL)</label>
@@ -446,28 +465,35 @@ const UserManager: React.FC<UserManagerProps> = ({ users = [], currentUser, role
 
                 <div className="col-span-full">
                     <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Nível de Acesso (Cargo) *</label>
-                    <select 
-                      className={inputClass('job_title')} 
-                      value={formData.job_title || ''} 
-                      onChange={e => {
-                        const selectedRole = roleConfigs.find(r => r.name === e.target.value);
+                    <SearchableSelect
+                      value={formData.job_title || ''}
+                      onChange={(val) => {
+                        const selectedRole = roleConfigs.find(r => r.name === val);
                         if (selectedRole) {
                           setFormData({
-                            ...formData, 
+                            ...formData,
                             job_title: selectedRole.name,
                             permissions: selectedRole.permissions,
                             role: selectedRole.base_role || 'ADMIN'
                           });
                         } else {
-                          setFormData({...formData, job_title: e.target.value});
+                          setFormData({ ...formData, job_title: val });
                         }
                       }}
-                    >
-                        <option value="">SELECIONE UM CARGO</option>
-                        {[...roleConfigs].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR')).map(rc => (
-                          <option key={rc.id} value={rc.name}>{rc.name}</option>
-                        ))}
-                    </select>
+                      buttonClassName={inputClass('job_title')}
+                      placeholder="SELECIONE UM CARGO"
+                      emptyOptionLabel="SELECIONE UM CARGO"
+                      searchPlaceholder="Pesquisar cargo cadastrado..."
+                      allowClear
+                      options={[...roleConfigs]
+                        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'))
+                        .map(rc => ({
+                          value: rc.name,
+                          label: rc.name,
+                          sublabel: rc.base_role ? `Perfil base: ${rc.base_role}` : undefined,
+                          searchText: buildSearchText(rc.name, rc.base_role)
+                        }))}
+                    />
                 </div>
                 {formData.permissions && formData.permissions.length > 0 && (
                   <div className="mt-4 p-5 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-900/30">

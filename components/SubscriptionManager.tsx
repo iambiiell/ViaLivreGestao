@@ -28,6 +28,8 @@ import {
   UserX
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { SearchableSelect } from './SearchableSelect';
+import { matchesNormalizedSearch } from '../utils/search';
 import { ActivationKey, Subscription, User, AppNotification } from '../types';
 import { db } from '../services/database';
 import { MockNotificationService } from '../services/MockNotificationService';
@@ -418,14 +420,14 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
 
   const filteredKeys = useMemo(() => {
     return keys.filter(k => {
-      const searchLower = searchTerm.toLowerCase();
-      const matchesSearch = 
-        k.key_code.toLowerCase().includes(searchLower) ||
-        k.plan_type.toLowerCase().includes(searchLower) ||
-        k.price.toString().includes(searchLower) ||
-        (k.activated_by_name || '').toLowerCase().includes(searchLower) ||
-        (k.owner_email || '').toLowerCase().includes(searchLower);
-        
+      const matchesSearch = !searchTerm.trim() || matchesNormalizedSearch(
+        searchTerm,
+        k.key_code,
+        k.plan_type,
+        k.price,
+        k.activated_by_name,
+        k.owner_email
+      );
       const matchesFilter = filterStatus === 'all' || 
                            (filterStatus === 'available' && !k.is_used) || 
                            (filterStatus === 'used' && k.is_used);
@@ -436,9 +438,17 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
   const filteredUsers = useMemo(() => {
     return allUsers.filter(u => {
       if (u.role !== 'ADMIN') return false;
-      return u.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-             u.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-             u.unidade?.toLowerCase().includes(searchTerm.toLowerCase());
+      if (!searchTerm.trim()) return true;
+      return matchesNormalizedSearch(
+        searchTerm,
+        u.full_name,
+        u.name,
+        u.email,
+        u.cpf,
+        u.registration_id,
+        u.unidade,
+        u.login_acesso
+      );
     }).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
   }, [allUsers, searchTerm]);
 
@@ -587,14 +597,17 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
               </div>
 
               <div className="flex items-center gap-2 bg-slate-100 dark:bg-zinc-800 p-1.5 rounded-2xl">
-                <select 
+                <SearchableSelect
                   value={customDurationType}
-                  onChange={e => setCustomDurationType(e.target.value as 'MONTHS' | 'DAYS')}
-                  className="bg-transparent text-[9px] font-black uppercase text-slate-400 px-2 border-none outline-none cursor-pointer"
-                >
-                  <option value="MONTHS">Meses:</option>
-                  <option value="DAYS">Dias:</option>
-                </select>
+                  onChange={(val) => setCustomDurationType(val as 'MONTHS' | 'DAYS')}
+                  searchPlaceholder="Pesquisar unidade..."
+                  className="w-28 shrink-0"
+                  buttonClassName="w-full px-3 py-2 bg-white dark:bg-zinc-900 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl text-[10px] font-black uppercase text-slate-700 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all"
+                  options={[
+                    { value: 'MONTHS', label: 'Meses' },
+                    { value: 'DAYS', label: 'Dias' }
+                  ]}
+                />
                 <input 
                   type="number"
                   value={customDurationType === 'MONTHS' ? customMonths : customDays}
@@ -928,12 +941,12 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                 <div className="grid grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Plano *</label>
-                    <select 
+                    <SearchableSelect
                       value={editingKey.plan_type}
-                      onChange={e => {
+                      onChange={(val) => {
                         clearEditError('plan_type');
                         clearEditError('duration');
-                        const type = e.target.value as ActivationKey['plan_type'];
+                        const type = val as ActivationKey['plan_type'];
                         const plan = PLANS.find(p => p.type === type);
                         setEditingKey({
                           ...editingKey, 
@@ -944,31 +957,31 @@ const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ currentUser, 
                           duration_days: type === 'TRIAL' ? 7 : undefined
                         });
                       }}
-                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-bold outline-none focus:ring-2 ring-blue-400 transition-all appearance-none border-2 ${editErrors.has('plan_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
-                    >
-                      {PLANS.map(p => (
-                        <option key={p.type} value={p.type}>{p.label}</option>
-                      ))}
-                    </select>
+                      searchPlaceholder="Pesquisar plano..."
+                      buttonClassName={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl font-bold text-sm outline-none focus:border-amber-400 transition-all border-2 dark:text-zinc-100 ${editErrors.has('plan_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                      options={PLANS.map(p => ({ value: p.type, label: p.label }))}
+                    />
                   </div>
                   <div className="space-y-2">
                     <label className="text-[10px] font-black uppercase text-slate-400 ml-2">Tipo Duração</label>
-                    <select 
+                    <SearchableSelect
                       value={editingKey.duration_type || 'MONTHS'}
-                      onChange={e => {
+                      onChange={(val) => {
                         clearEditError('duration');
-                        const type = e.target.value as 'MONTHS' | 'DAYS';
+                        const type = val as 'MONTHS' | 'DAYS';
                         setEditingKey({
                           ...editingKey, 
                           duration_type: type,
                           duration_days: type === 'DAYS' ? (editingKey.duration_days || 30) : undefined
                         });
                       }}
-                      className="w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 border-none rounded-2xl font-bold outline-none focus:ring-2 ring-blue-400 transition-all appearance-none"
-                    >
-                      <option value="MONTHS">Meses</option>
-                      <option value="DAYS">Dias</option>
-                    </select>
+                      searchPlaceholder="Pesquisar tipo..."
+                      buttonClassName="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-2xl font-bold text-sm outline-none focus:border-amber-400 transition-all dark:text-zinc-100"
+                      options={[
+                        { value: 'MONTHS', label: 'Meses' },
+                        { value: 'DAYS', label: 'Dias' }
+                      ]}
+                    />
                   </div>
                   <div className="space-y-2">
                     <label className="text-[10px] font-black uppercase text-slate-400 ml-2">

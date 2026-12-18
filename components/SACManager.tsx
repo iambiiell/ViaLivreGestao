@@ -12,6 +12,8 @@ import { formatDate } from '../utils/dateFormatter';
 import { useConfirmDialog, ConfirmDialogModal } from './ConfirmDialog';
 import { toNum, formatFixed } from '../utils/number';
 import { collectMissingFields, isBlank, isValidCEPDigits, isValidEmail } from '../utils/validation';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface SACManagerProps {
   addToast: (msg: string, type?: 'success' | 'error' | 'warning') => void;
@@ -304,9 +306,18 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
       if (cleanQuery && (cleanCpf === cleanQuery || cleanCard === cleanQuery)) {
         return true;
       }
-      return c.cpf === rechargeQuery || 
-        c.card_number === rechargeQuery || 
-        `${c.name} ${c.surname}`.toLowerCase().includes(rechargeQuery.toLowerCase());
+      return matchesNormalizedSearch(
+        rechargeQuery,
+        c.name,
+        c.surname,
+        `${c.name || ''} ${c.surname || ''}`,
+        c.cpf,
+        c.rg,
+        c.card_number,
+        c.internal_code,
+        c.email,
+        c.phone
+      );
     });
 
     if (found) {
@@ -442,21 +453,29 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
   };
 
   const filteredCards = useMemo(() => {
-    const cleanSearch = searchQuery.replace(/\D/g, '');
-    const searchLower = searchQuery.toLowerCase().trim();
     return cards.filter(c => {
-      if (!searchQuery) return true;
-      const cleanCpf = (c.cpf || '').replace(/\D/g, '');
-      const cleanCard = (c.card_number || '').replace(/\D/g, '');
-      const fullName = `${c.name || ''} ${c.surname || ''}`.toLowerCase();
-      
-      if (cleanSearch && (cleanCpf.includes(cleanSearch) || cleanCard.includes(cleanSearch))) {
-        return true;
-      }
-      return fullName.includes(searchLower) ||
-        (c.cpf || '').includes(searchQuery) ||
-        (c.card_number || '').includes(searchQuery) ||
-        (c.email && c.email.toLowerCase().includes(searchLower));
+      if (!searchQuery.trim()) return true;
+      return matchesNormalizedSearch(
+        searchQuery,
+        c.name,
+        c.surname,
+        `${c.name || ''} ${c.surname || ''}`,
+        c.abbreviation,
+        c.cpf,
+        c.rg,
+        c.card_number,
+        c.internal_code,
+        c.email,
+        c.phone,
+        c.cep,
+        c.address_city,
+        c.address_neighborhood,
+        c.type,
+        c.company_name,
+        c.guardian_name,
+        c.guardian_surname,
+        c.guardian_cpf
+      );
     }).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [cards, searchQuery]);
 
@@ -715,30 +734,29 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                         </button>
                       )}
                     </div>
-                    <select
+                    <SearchableSelect
                       value={formData.company_id || (companies.length > 0 ? companies[0].id : '')}
-                      onChange={(e) => {
+                      onChange={(val) => {
                         clearError('company_id');
-                        const comp = companies.find(c => c.id === e.target.value);
+                        const comp = companies.find(c => c.id === val);
                         setFormData(prev => ({
                           ...prev,
-                          company_id: e.target.value,
+                          company_id: val,
                           company_name: comp?.name || comp?.nome_fantasia || '',
                           company_logo: comp?.logo_url || ''
                         }));
                       }}
-                      className={`w-full px-3 py-2.5 bg-white dark:bg-zinc-900 border rounded-xl font-black text-xs text-slate-900 dark:text-white uppercase outline-none focus:ring-2 ring-yellow-400 ${errors.has('company_id') ? 'border-red-500' : 'border-slate-200 dark:border-zinc-700'}`}
-                    >
-                      {companies.length > 0 ? (
-                        companies.map(c => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} {c.nome_fantasia ? `(${c.nome_fantasia})` : ''}
-                          </option>
-                        ))
-                      ) : (
-                        <option value="">Empresa Padrão (Vialivre)</option>
-                      )}
-                    </select>
+                      buttonClassName={`w-full px-3 py-2.5 bg-white dark:bg-zinc-900 border rounded-xl font-black text-xs text-slate-900 dark:text-white uppercase outline-none focus:ring-2 ring-yellow-400 ${errors.has('company_id') ? 'border-red-500' : 'border-slate-200 dark:border-zinc-700'}`}
+                      placeholder="Empresa Padrão (Vialivre)"
+                      searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                      disabled={companies.length === 0}
+                      options={companies.map(c => ({
+                        value: c.id,
+                        label: `${c.name}${c.nome_fantasia ? ` (${c.nome_fantasia})` : ''}`,
+                        sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                        searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj)
+                      }))}
+                    />
                   </div>
 
                   <div className="scale-[0.70] origin-top-left -mr-32">
@@ -931,15 +949,18 @@ const SACManager: React.FC<SACManagerProps> = ({ addToast }) => {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-2">
                           <label className="text-[10px] font-black uppercase text-orange-400 ml-2">Tipo de Escola *</label>
-                          <select 
-                            className={`w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:ring-2 ring-orange-400 transition-all border-2 ${errors.has('school_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
+                          <SearchableSelect
                             value={formData.school_type || ''}
-                            onChange={(e) => { clearError('school_type'); setFormData({...formData, school_type: e.target.value as any}); }}
-                          >
-                            <option value="">Selecione...</option>
-                            <option value="Pública">Escola Pública (Gratuito)</option>
-                            <option value="Privada">Escola Privada (Meia Tarifa)</option>
-                          </select>
+                            onChange={(val) => { clearError('school_type'); setFormData({...formData, school_type: val as any}); }}
+                            placeholder="Selecione..."
+                            emptyOptionLabel="Selecione..."
+                            searchPlaceholder="Pesquisar tipo de escola..."
+                            buttonClassName={`w-full px-6 py-4 bg-white dark:bg-zinc-800 rounded-2xl text-xs font-black uppercase outline-none focus:border-amber-400 transition-all border-2 dark:text-zinc-100 ${errors.has('school_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                            options={[
+                              { value: 'Pública', label: 'Escola Pública (Gratuito)' },
+                              { value: 'Privada', label: 'Escola Privada (Meia Tarifa)' }
+                            ]}
+                          />
                         </div>
                         <div className="flex gap-4">
                           <button className="flex-1 p-4 bg-white dark:bg-zinc-800 rounded-2xl border-2 border-orange-100 dark:border-orange-800/30 flex flex-col items-center gap-2 text-orange-600">

@@ -5,6 +5,7 @@ import { BusFront, Ticket, DollarSign, Activity, PlayCircle, ShieldCheck } from 
 import { Trip, BusRoute, Vehicle, Company, User } from '../types';
 import DriverView from './DriverView';
 import FiscalPatioView from './FiscalPatioView';
+import { matchesNormalizedSearch } from '../utils/search';
 
 interface OperationTabsProps {
   trips: Trip[];
@@ -50,7 +51,7 @@ const OperationTabs: React.FC<OperationTabsProps> = (props) => {
     // 1. Viagens vinculadas ao motorista
     const myTrips = props.trips.filter(t => {
       const matchId = t.driver_id && t.driver_id === currentId;
-      const matchName = t.driver_name && currentName && t.driver_name.trim().toLowerCase().includes(currentName);
+      const matchName = Boolean(t.driver_name && currentName && matchesNormalizedSearch(currentName, t.driver_name));
       return matchId || matchName;
     });
 

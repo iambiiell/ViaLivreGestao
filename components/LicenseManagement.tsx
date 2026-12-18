@@ -20,6 +20,7 @@ import { ActivationKey, User, Subscription } from '../types';
 import { db } from '../services/database';
 import { formatDate } from '../utils/dateFormatter';
 import { KeyActivationHistoryModal } from './KeyActivationHistoryModal';
+import { matchesNormalizedSearch } from '../utils/search';
 
 interface LicenseManagementProps {
   currentUser: User | null;
@@ -74,11 +75,15 @@ const LicenseManagement: React.FC<LicenseManagementProps> = ({ currentUser, addT
   };
 
   const filteredKeys = useMemo(() => {
-    return keys.filter(k => 
-      k.key_code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      k.company_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      k.owner_email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      k.activated_by_system_id?.toLowerCase().includes(searchTerm.toLowerCase())
+    return keys.filter(k =>
+      !searchTerm.trim() || matchesNormalizedSearch(
+        searchTerm,
+        k.key_code,
+        k.company_name,
+        k.owner_email,
+        k.activated_by_system_id,
+        k.activated_by_name
+      )
     ).sort((a, b) => (a.key_code || '').localeCompare(b.key_code || ''));
   }, [keys, searchTerm]);
 

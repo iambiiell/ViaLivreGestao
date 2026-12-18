@@ -13,6 +13,8 @@ import SubscriptionExpirationAlert from './SubscriptionExpirationAlert';
 import { toNum, formatFixed } from '../utils/number';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { CorporatePdfExportModal } from './CorporatePdfExportModal';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 import {
   QuickStatusFilter,
   isRouteActive,
@@ -404,11 +406,6 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
     return { totalRev, totalTrips, totalPax, avgDailyRev, growthRate };
   }, [weeklyDailyRevenueData]);
 
-  // Normalized search query memoized for lightning-fast matching without GC overhead
-  const normalizedSearch = useMemo(() => {
-    return searchTerm.trim().toLowerCase();
-  }, [searchTerm]);
-
   // Memoized filtered trips list
   const activeTodayTrips = useMemo(() => {
     const today = new Date().toISOString().split('T')[0];
@@ -419,19 +416,31 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
       const matchesDate = t.trip_date.split('T')[0] === today;
       if (!matchesDate) return false;
 
-      if (!normalizedSearch) return true;
+      if (!searchTerm.trim()) return true;
 
       const r = routes.find(ro => ro.id === t.route_id);
-      const driverMatch = t.driver_name?.toLowerCase().includes(normalizedSearch);
-      const busMatch = t.bus_number?.includes(normalizedSearch);
-      const originMatch = r?.origin?.toLowerCase().includes(normalizedSearch);
-      const destinationMatch = r?.destination?.toLowerCase().includes(normalizedSearch);
-      const lineMatch = r?.prefixo_linha?.toLowerCase().includes(normalizedSearch);
-      const statusMatch = t.status?.toLowerCase().includes(normalizedSearch);
-
-      return Boolean(driverMatch || busMatch || originMatch || destinationMatch || lineMatch || statusMatch);
+      const v = vehicles.find((ve: any) => ve.prefix === t.bus_number);
+      const comp = companies.find(c => c.id === r?.company_id);
+      return matchesNormalizedSearch(
+        searchTerm,
+        t.driver_name,
+        t.conductor_name,
+        t.bus_number,
+        v?.plate,
+        v?.model,
+        r?.origin,
+        r?.destination,
+        r?.prefixo_linha,
+        r?.code,
+        r?.name,
+        t.status,
+        comp?.nome_fantasia,
+        comp?.name,
+        comp?.razao_social,
+        comp?.cnpj
+      );
     }).sort((a, b) => (a.departure_time || '').localeCompare(b.departure_time || ''));
-  }, [scopedTrips, normalizedSearch, routes]);
+  }, [scopedTrips, searchTerm, routes, vehicles, companies]);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-700">
@@ -458,21 +467,24 @@ const Dashboard: React.FC<DashboardProps> = ({ allTrips = [], routes = [], compa
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <div className="bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-2xl border border-slate-200 dark:border-zinc-700 flex items-center gap-2 h-11 shadow-sm">
+          <div className="bg-slate-50 dark:bg-zinc-800 px-3 py-1 rounded-2xl border border-slate-200 dark:border-zinc-700 flex items-center gap-2 h-11 shadow-sm min-w-[210px]">
             <Building2 size={16} className="text-yellow-600 shrink-0" />
-            <select
-              aria-label="Filtrar por empresa"
-              className="bg-transparent text-[10px] font-black uppercase outline-none text-slate-800 dark:text-zinc-200 pr-2 cursor-pointer w-full sm:w-auto"
-              value={filterCompanyId}
-              onChange={e => setFilterCompanyId(e.target.value)}
-            >
-              <option value="">Todo o Grupo</option>
-              {companies.map(c => (
-                <option key={c.id} value={c.id}>
-                  {c.nome_fantasia || c.name}
-                </option>
-              ))}
-            </select>
+            <div className="flex-1 min-w-0">
+              <SearchableSelect
+                value={filterCompanyId}
+                onChange={setFilterCompanyId}
+                emptyOptionLabel="Todo o Grupo"
+                placeholder="Todo o Grupo"
+                searchPlaceholder="Pesquisar empresa ou CNPJ..."
+                buttonClassName="w-full bg-transparent text-[10px] font-black uppercase outline-none text-slate-800 dark:text-zinc-200 py-1.5"
+                options={companies.map(c => ({
+                  value: c.id,
+                  label: c.nome_fantasia || c.name,
+                  sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                  searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj),
+                }))}
+              />
+            </div>
           </div>
 
           <button

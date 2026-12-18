@@ -4,6 +4,8 @@ import { Inspection, Vehicle, User, DriverLog } from '../types';
 import { ClipboardCheck, Plus, X, Bus, CheckCircle, AlertTriangle, Search, Save, Calendar, MapPin, Building2, FileText, User as UserIcon, Clock, ArrowRight } from 'lucide-react';
 import { db, generateUUID } from '../services/database';
 import { collectMissingFields } from '../utils/validation';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface InspectionManagerProps {
   inspections: Inspection[];
@@ -67,7 +69,17 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
   const filteredInspections = useMemo(() => {
     return inspections.filter(i => {
         const v = vehicles.find(veh => veh.id === i.vehicle_id);
-        return (v?.prefix || '').toLowerCase().includes(searchTerm.toLowerCase());
+        return matchesNormalizedSearch(
+          searchTerm,
+          v?.prefix,
+          v?.plate,
+          v?.model,
+          v?.chassis,
+          i.location,
+          i.agency,
+          i.status,
+          i.notes
+        );
     }).sort((a, b) => {
         const vA = vehicles.find(v => v.id === a.vehicle_id)?.prefix || '';
         const vB = vehicles.find(v => v.id === b.vehicle_id)?.prefix || '';
@@ -76,10 +88,16 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
   }, [inspections, vehicles, searchTerm]);
 
   const filteredGuides = useMemo(() => {
-    return driverGuides.filter(g => 
-        (g as any).driver_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (g as any).vehicle_number?.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    return driverGuides.filter(g => {
+      const raw = g as any;
+      return matchesNormalizedSearch(
+        searchTerm,
+        raw.driver_name,
+        raw.vehicle_number,
+        raw.fiscal_name,
+        raw.route_name
+      );
+    });
   }, [driverGuides, searchTerm]);
 
   const handleOpenCreateModal = () => {
@@ -340,10 +358,21 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo *</label>
-                            <select className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`} value={formData.vehicle_id || ''} onChange={e => { clearError('vehicle_id'); setFormData({...formData, vehicle_id: e.target.value}); }}>
-                                <option value="">Selecione...</option>
-                                {vehicles.map(v => <option key={v.id} value={v.id}>#{v.prefix} - {v.plate}</option>)}
-                            </select>
+                            <SearchableSelect
+                              value={formData.vehicle_id || ''}
+                              onChange={(val) => { clearError('vehicle_id'); setFormData({ ...formData, vehicle_id: val }); }}
+                              buttonClassName={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
+                              placeholder="Selecione..."
+                              emptyOptionLabel="Selecione..."
+                              searchPlaceholder="Pesquisar veículo por prefixo, placa, chassi ou modelo..."
+                              allowClear
+                              options={vehicles.map(v => ({
+                                value: v.id,
+                                label: `#${v.prefix} - ${v.plate}`,
+                                sublabel: [v.model, v.chassis].filter(Boolean).join(' • ') || undefined,
+                                searchText: buildSearchText(v.prefix, v.plate, v.model, v.chassis)
+                              }))}
+                            />
                         </div>
                         <div>
                             <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Data da Vistoria *</label>
@@ -368,11 +397,18 @@ const InspectionManager: React.FC<InspectionManagerProps> = ({ inspections = [],
                     </div>
                     <div>
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Parecer Técnico *</label>
-                        <select className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('status') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`} value={formData.status || ''} onChange={e => { clearError('status'); setFormData({...formData, status: e.target.value as any}); }}>
-                            <option value="APROVADO">APROVADO (LIBERADO)</option>
-                            <option value="RESTRICAO">APROVADO COM RESTRIÇÃO</option>
-                            <option value="REPROVADO">REPROVADO (BLOQUEADO)</option>
-                        </select>
+                        <SearchableSelect
+                            value={formData.status || ''}
+                            onChange={(val) => { clearError('status'); setFormData({ ...formData, status: val as any }); }}
+                            buttonClassName={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 rounded-2xl font-bold border-2 outline-none ${errors.has('status') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                            placeholder="Selecione..."
+                            searchPlaceholder="Pesquisar parecer..."
+                            options={[
+                                { value: 'APROVADO', label: 'APROVADO (LIBERADO)' },
+                                { value: 'RESTRICAO', label: 'APROVADO COM RESTRIÇÃO' },
+                                { value: 'REPROVADO', label: 'REPROVADO (BLOQUEADO)' }
+                            ]}
+                        />
                     </div>
                     <div className="flex gap-4 pt-4">
                         <button onClick={() => setIsModalOpen(false)} className="flex-1 py-4 text-slate-400 font-black uppercase text-[10px] tracking-widest border-none">Cancelar</button>

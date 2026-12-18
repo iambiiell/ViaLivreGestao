@@ -19,6 +19,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { cepMask } from '../utils/masks';
 import { fetchAddress } from '../services/cep';
 import { collectMissingFields, isValidCEPDigits } from '../utils/validation';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface BusStationManagerProps {
   busStations?: BusStation[];
@@ -138,11 +140,21 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
   const filteredStations = useMemo(() => {
     return (busStations || [])
       .filter(s => {
-        const platformsText = formatPlatformsList(s.platforms).toLowerCase();
-        return (
-          (s.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-          (s.address || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-          platformsText.includes(searchTerm.toLowerCase())
+        const raw = s as any;
+        const platformsText = formatPlatformsList(s.platforms);
+        return matchesNormalizedSearch(
+          searchTerm,
+          s.name,
+          s.address,
+          platformsText,
+          raw.city,
+          raw.cidade,
+          raw.state,
+          raw.uf,
+          raw.postal_code,
+          raw.cep,
+          raw.street,
+          raw.logradouro
         );
       })
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -581,13 +593,15 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                     <span>Copiar Endereço de um Guichê Cadastrado</span>
                   </label>
                   {sortedTicketBooths.length > 0 ? (
-                    <select
+                    <SearchableSelect
                       value={selectedBoothIdToCopy}
-                      onChange={(e) => handleCopyAddressFromBooth(e.target.value)}
-                      className="w-full px-4 py-3 border-2 border-amber-300/80 dark:border-amber-700/70 rounded-xl font-bold bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-100 outline-none focus:border-yellow-400 text-xs cursor-pointer"
-                    >
-                      <option value="">Selecione um guichê para copiar o endereço...</option>
-                      {sortedTicketBooths.map((booth) => {
+                      onChange={(val) => handleCopyAddressFromBooth(val)}
+                      buttonClassName="w-full px-4 py-3 border-2 border-amber-300/80 dark:border-amber-700/70 rounded-xl font-bold bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-100 outline-none focus:border-yellow-400 text-xs cursor-pointer"
+                      placeholder="Selecione um guichê para copiar o endereço..."
+                      emptyOptionLabel="Selecione um guichê para copiar o endereço..."
+                      searchPlaceholder="Pesquisar guichê por nome, CNPJ, cidade ou endereço..."
+                      allowClear
+                      options={sortedTicketBooths.map((booth) => {
                         const raw = booth as any;
                         const city = (booth.address_city || raw.city || raw.cidade || '').trim();
                         const uf = (booth.address_state || raw.state || raw.uf || '').trim();
@@ -597,13 +611,14 @@ const BusStationManager: React.FC<BusStationManagerProps> = ({
                           street ? `${street}${num ? `, ${num}` : ''}` : '',
                           city ? `${city}${uf ? `/${uf}` : ''}` : uf
                         ].filter(Boolean);
-                        return (
-                          <option key={booth.id} value={booth.id}>
-                            {booth.name}{previewParts.length > 0 ? ` — ${previewParts.join(' • ')}` : ''}
-                          </option>
-                        );
+                        return {
+                          value: booth.id,
+                          label: booth.name || '',
+                          sublabel: [previewParts.join(' • '), booth.cnpj].filter(Boolean).join(' • ') || undefined,
+                          searchText: buildSearchText(booth.name, booth.cnpj, street, city, uf, booth.cep, raw.postal_code)
+                        };
                       })}
-                    </select>
+                    />
                   ) : (
                     <p className="text-[11px] font-bold text-slate-500 dark:text-zinc-400">
                       Nenhum guichê cadastrado ainda para importar o endereço automaticamente.

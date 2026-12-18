@@ -5,6 +5,8 @@ import { Bus, CheckCircle2, AlertTriangle, Fuel, Gauge, FileText, DollarSign, Dr
 import { useTicketSales } from '../hooks/useTicketSales';
 import { formatFixed } from '../utils/number';
 import { collectMissingFields } from '../utils/validation';
+import { buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface DailyLogManagerProps {
   currentUser: User | null;
@@ -423,51 +425,69 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                 <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Motorista *</label>
                     <div className="relative">
-                        <FileText className="absolute left-4 top-4 text-slate-400" size={20}/>
-                        <select 
-                            value={selectedDriverId || ''} 
-                            onChange={e => { clearError('driver_id'); setSelectedDriverId(e.target.value); }}
-                            className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none ${errors.has('driver_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
-                        >
-                            <option value="">Selecione o Colaborador...</option>
-                            {drivers.filter(d => d.role === 'DRIVER' || d.role === 'CONDUCTOR' || d.job_title?.includes('Motorista') || d.job_title?.includes('Cobrador')).map(d => (
-                                <option key={d.id} value={d.id}>{d.full_name}</option>
-                            ))}
-                        </select>
+                        <FileText className="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10 text-slate-400" size={20}/>
+                        <SearchableSelect
+                            value={selectedDriverId || ''}
+                            onChange={(val) => { clearError('driver_id'); setSelectedDriverId(val); }}
+                            buttonClassName={`w-full pl-12 pr-3 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white ${errors.has('driver_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
+                            placeholder="Selecione o Colaborador..."
+                            emptyOptionLabel="Selecione o Colaborador..."
+                            searchPlaceholder="Pesquisar por nome, CPF ou matrícula..."
+                            allowClear
+                            options={drivers.filter(d => d.role === 'DRIVER' || d.role === 'CONDUCTOR' || d.job_title?.includes('Motorista') || d.job_title?.includes('Cobrador')).map(d => ({
+                                value: d.id,
+                                label: d.full_name || d.name || '',
+                                sublabel: [d.registration_id ? `Mat: ${d.registration_id}` : '', d.cpf ? `CPF: ${d.cpf}` : '', d.job_title].filter(Boolean).join(' • ') || undefined,
+                                searchText: buildSearchText(d.full_name, d.name, d.cpf, d.registration_id, d.phone, d.job_title)
+                            }))}
+                        />
                     </div>
                 </div>
 
                 <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo *</label>
                     <div className="relative">
-                        <Bus className="absolute left-4 top-4 text-slate-400" size={20}/>
-                        <select 
-                            value={selectedVehicleId || ''} 
-                            onChange={e => { clearError('vehicle_id'); setSelectedVehicleId(e.target.value); }}
-                            className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
-                        >
-                            <option value="">Selecione o Veículo...</option>
-                            {vehicles.map(v => (
-                                <option key={v.id} value={v.id}>{v.prefix} - {v.plate} ({allVehicleClasses.find(c => c.id === v.vehicle_class)?.label || v.vehicle_class})</option>
-                            ))}
-                        </select>
+                        <Bus className="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10 text-slate-400" size={20}/>
+                        <SearchableSelect
+                            value={selectedVehicleId || ''}
+                            onChange={(val) => { clearError('vehicle_id'); setSelectedVehicleId(val); }}
+                            buttonClassName={`w-full pl-12 pr-3 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
+                            placeholder="Selecione o Veículo..."
+                            emptyOptionLabel="Selecione o Veículo..."
+                            searchPlaceholder="Pesquisar veículo por prefixo, placa, modelo ou chassi..."
+                            allowClear
+                            options={vehicles.map(v => {
+                                const clsLabel = allVehicleClasses.find(c => c.id === v.vehicle_class)?.label || v.vehicle_class;
+                                return {
+                                    value: v.id,
+                                    label: `${v.prefix} - ${v.plate} (${clsLabel})`,
+                                    sublabel: [v.model, v.chassis].filter(Boolean).join(' • ') || undefined,
+                                    searchText: buildSearchText(v.prefix, v.plate, v.model, v.chassis, clsLabel)
+                                };
+                            })}
+                        />
                     </div>
                 </div>
 
                 <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Fiscal de Pátio *</label>
                     <div className="relative">
-                        <UserCheck className="absolute left-4 top-4 text-slate-400" size={20}/>
-                        <select 
-                            value={selectedFiscalId || ''} 
-                            onChange={e => { clearError('fiscal_id'); setSelectedFiscalId(e.target.value); }}
-                            className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none ${errors.has('fiscal_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
-                        >
-                            <option value="">Selecione o Fiscal...</option>
-                            {drivers.filter(d => d.role === 'FISCAL' || d.job_title?.includes('Fiscal')).map(d => (
-                                <option key={d.id} value={d.id}>{d.full_name}</option>
-                            ))}
-                        </select>
+                        <UserCheck className="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10 text-slate-400" size={20}/>
+                        <SearchableSelect
+                            value={selectedFiscalId || ''}
+                            onChange={(val) => { clearError('fiscal_id'); setSelectedFiscalId(val); }}
+                            buttonClassName={`w-full pl-12 pr-3 py-4 bg-slate-50 dark:bg-zinc-800 border-2 rounded-2xl font-bold uppercase text-xs outline-none focus:border-yellow-400 transition-all dark:text-white ${errors.has('fiscal_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
+                            placeholder="Selecione o Fiscal..."
+                            emptyOptionLabel="Selecione o Fiscal..."
+                            searchPlaceholder="Pesquisar fiscal por nome, CPF ou matrícula..."
+                            allowClear
+                            options={drivers.filter(d => d.role === 'FISCAL' || d.job_title?.includes('Fiscal')).map(d => ({
+                                value: d.id,
+                                label: d.full_name || d.name || '',
+                                sublabel: [d.registration_id ? `Mat: ${d.registration_id}` : '', d.cpf ? `CPF: ${d.cpf}` : ''].filter(Boolean).join(' • ') || undefined,
+                                searchText: buildSearchText(d.full_name, d.name, d.cpf, d.registration_id, d.phone, d.job_title)
+                            }))}
+                        />
                     </div>
                 </div>
             </div>
@@ -751,18 +771,21 @@ const DailyLogManager: React.FC<DailyLogManagerProps> = ({
                         <div>
                             <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Nível de Combustível</label>
                             <div className="relative">
-                                <Fuel className="absolute left-4 top-4 text-slate-400" size={20}/>
-                                <select 
-                                    value={fuelLevel || ''} 
-                                    onChange={e => setFuelLevel(e.target.value)}
-                                    className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-bold outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none"
-                                >
-                                    <option value="FULL">Cheio (100%)</option>
-                                    <option value="3/4">3/4</option>
-                                    <option value="1/2">1/2</option>
-                                    <option value="1/4">1/4</option>
-                                    <option value="RESERVE">Reserva</option>
-                                </select>
+                                <Fuel className="absolute left-4 top-4 text-slate-400 z-10 pointer-events-none" size={20}/>
+                                <SearchableSelect
+                                    value={fuelLevel || ''}
+                                    onChange={(val) => setFuelLevel(val)}
+                                    buttonClassName="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-2xl font-bold outline-none focus:border-yellow-400 transition-all dark:text-white"
+                                    placeholder="Selecione..."
+                                    searchPlaceholder="Pesquisar nível..."
+                                    options={[
+                                        { value: 'FULL', label: 'Cheio (100%)' },
+                                        { value: '3/4', label: '3/4' },
+                                        { value: '1/2', label: '1/2' },
+                                        { value: '1/4', label: '1/4' },
+                                        { value: 'RESERVE', label: 'Reserva' }
+                                    ]}
+                                />
                             </div>
                         </div>
                     </div>

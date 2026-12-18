@@ -83,6 +83,8 @@ import {
 import { formatDate } from '../utils/dateFormatter';
 import { db } from '../services/database';
 import { NotificationService } from '../services/NotificationService';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 import { SubscriptionExpirationAlert } from './SubscriptionExpirationAlert';
 import { ThemeDesignModal } from './ThemeDesignModal';
 import { startMobileGuidedTour, isTourCompleted } from '../services/guidedTour';
@@ -354,7 +356,7 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
     const hasTripWithoutConductor = isUrbanDriver && (
       trips.length === 0 ||
       trips.some(t => {
-        const isMy = (t.driver_id && t.driver_id === currentUser?.id) || (t.driver_name && currentUser?.name && t.driver_name.toLowerCase().includes(currentUser.name.toLowerCase()));
+        const isMy = (t.driver_id && t.driver_id === currentUser?.id) || Boolean(t.driver_name && currentUser?.name && matchesNormalizedSearch(currentUser.name, t.driver_name));
         const hasNoConductor = !t.conductor_id || !t.conductor_name || t.conductor_name === 'Não atribuído' || t.conductor_name === 'Nenhum' || !t.conductor_name.trim();
         return isMy && hasNoConductor;
       })
@@ -983,9 +985,8 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
         if (shortcutCategoryFilter === 'Pessoal' && tab.category !== 'Pessoal' && tab.category !== 'Comunicação') return false;
         if (shortcutCategoryFilter === 'Ajuda' && tab.category !== 'Ajuda' && tab.category !== 'Sistema') return false;
       }
-      if (shortcutSearchQuery) {
-        const q = shortcutSearchQuery.toLowerCase();
-        return tab.label.toLowerCase().includes(q) || tab.description.toLowerCase().includes(q);
+      if (shortcutSearchQuery.trim()) {
+        return matchesNormalizedSearch(shortcutSearchQuery, tab.label, tab.description);
       }
       return true;
     });
@@ -1701,35 +1702,41 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
             <div className="space-y-3 text-left">
               <div>
                 <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Linha / Rota *</label>
-                <select
+                <SearchableSelect
                   value={newTripRoute}
-                  onChange={(e) => { setTripErrors(prev => { const n = new Set(prev); n.delete('route'); return n; }); setNewTripRoute(e.target.value); }}
-                  className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${tripErrors.has('route') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400`}
-                >
-                  <option value="" className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">Selecione uma rota...</option>
-                  {routes.map(r => (
-                    <option key={r.id} value={r.id} className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">
-                      {r.code ? `[${r.code}] ` : ''}{r.origin} ➔ {r.destination}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => { setTripErrors(prev => { const n = new Set(prev); n.delete('route'); return n; }); setNewTripRoute(val); }}
+                  emptyOptionLabel="Selecione uma rota..."
+                  placeholder="Selecione uma rota..."
+                  searchPlaceholder="Pesquisar linha por código, origem ou destino..."
+                  allowClear
+                  buttonClassName={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${tripErrors.has('route') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400`}
+                  options={routes.map(r => ({
+                    value: r.id,
+                    label: `${r.code ? `[${r.code}] ` : ''}${r.origin} ➔ ${r.destination}`,
+                    sublabel: r.prefixo_linha || r.name || undefined,
+                    searchText: buildSearchText(r.prefixo_linha, r.code, r.name, r.origin, r.destination, r.via1, r.via2, r.via3, ...(r.stops || []))
+                  }))}
+                />
               </div>
 
               <div className="flex flex-col gap-3 w-full">
                 <div>
                   <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Carro / Prefixo *</label>
-                  <select
+                  <SearchableSelect
                     value={newTripBus}
-                    onChange={(e) => { setTripErrors(prev => { const n = new Set(prev); n.delete('bus'); return n; }); setNewTripBus(e.target.value); }}
-                    className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${tripErrors.has('bus') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400`}
-                  >
-                    <option value="" className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">Selecione...</option>
-                    {vehicles.map(v => (
-                      <option key={v.id} value={v.prefix || v.plate} className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">
-                        Carro {v.prefix || v.plate}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => { setTripErrors(prev => { const n = new Set(prev); n.delete('bus'); return n; }); setNewTripBus(val); }}
+                    emptyOptionLabel="Selecione..."
+                    placeholder="Selecione..."
+                    searchPlaceholder="Pesquisar veículo por prefixo, placa ou modelo..."
+                    allowClear
+                    buttonClassName={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${tripErrors.has('bus') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400`}
+                    options={vehicles.map(v => ({
+                      value: v.prefix || v.plate,
+                      label: `Carro ${v.prefix || v.plate}`,
+                      sublabel: [v.plate, v.model].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(v.prefix, v.plate, v.model, v.chassis)
+                    }))}
+                  />
                 </div>
                 <div>
                   <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Horário Partida *</label>
@@ -2330,17 +2337,19 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
                     <label className="text-xs font-black uppercase text-slate-600 dark:text-zinc-300 flex items-center gap-1.5 mb-1.5">
                       <Fuel size={14} /> Combustível
                     </label>
-                    <select
+                    <SearchableSelect
                       value={fuelSelection}
-                      onChange={(e) => setFuelSelection(e.target.value as any)}
-                      className="w-full h-11 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-black text-slate-900 dark:text-zinc-100 uppercase outline-none focus:border-yellow-400"
-                    >
-                      <option value="CHEIO">Cheio (4/4)</option>
-                      <option value="3/4">3/4 Tanque</option>
-                      <option value="1/2">1/2 Tanque</option>
-                      <option value="1/4">1/4 Tanque</option>
-                      <option value="RESERVA">Reserva !</option>
-                    </select>
+                      onChange={(val) => setFuelSelection(val as any)}
+                      buttonClassName="w-full h-11 px-3 bg-white dark:bg-zinc-900 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl text-xs font-black text-slate-900 dark:text-zinc-100 uppercase outline-none focus:border-yellow-400"
+                      searchPlaceholder="Pesquisar nível..."
+                      options={[
+                        { value: 'CHEIO', label: 'Cheio (4/4)' },
+                        { value: '3/4', label: '3/4 Tanque' },
+                        { value: '1/2', label: '1/2 Tanque' },
+                        { value: '1/4', label: '1/4 Tanque' },
+                        { value: 'RESERVA', label: 'Reserva !' }
+                      ]}
+                    />
                   </div>
 
                   <div className="bg-slate-50 dark:bg-zinc-800/70 p-3 rounded-2xl border border-slate-200/80 dark:border-zinc-700/80">
@@ -2511,17 +2520,19 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
               <div className="flex flex-col gap-3 w-full">
                 <div>
                   <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200 mb-1.5 block">Veículo *</label>
-                  <select
+                  <SearchableSelect
                     value={inspectionVehicle}
-                    onChange={(e) => { setInspectionErrors(prev => { const n = new Set(prev); n.delete('vehicle'); return n; }); setInspectionVehicle(e.target.value); }}
-                    className={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${inspectionErrors.has('vehicle') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-blue-400`}
-                  >
-                    {vehicles.map(v => (
-                      <option key={v.id} value={v.plate || v.id} className="bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100">
-                        Carro {v.prefix || v.plate}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => { setInspectionErrors(prev => { const n = new Set(prev); n.delete('vehicle'); return n; }); setInspectionVehicle(val); }}
+                    buttonClassName={`w-full h-12 px-3.5 bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 border-2 ${inspectionErrors.has('vehicle') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'} rounded-2xl text-xs font-bold outline-none uppercase focus:border-yellow-400`}
+                    placeholder="Selecione o veículo..."
+                    searchPlaceholder="Pesquisar veículo por prefixo, placa ou modelo..."
+                    options={vehicles.map(v => ({
+                      value: v.plate || v.id,
+                      label: `Carro ${v.prefix || v.plate}`,
+                      sublabel: [v.plate, v.model].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(v.prefix, v.plate, v.model, v.chassis)
+                    }))}
+                  />
                 </div>
 
                 <div>
@@ -2626,7 +2637,7 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
 
             <div className="max-h-64 overflow-y-auto space-y-2 custom-scrollbar pr-1">
               {routes
-                .filter(r => !routeSearch || (r.origin + r.destination + (r.code || '')).toLowerCase().includes(routeSearch.toLowerCase()))
+                .filter(r => !routeSearch.trim() || matchesNormalizedSearch(routeSearch, r.prefixo_linha, r.code, r.name, r.origin, r.destination, r.via1, r.via2, r.via3, ...(r.stops || [])))
                 .map(r => (
                   <div key={r.id} className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700">
                     <div className="flex items-center justify-between">
@@ -2971,9 +2982,8 @@ export const MobileSystemView: React.FC<MobileSystemViewProps> = ({
                   if (activeTabCategory !== 'TODAS' && (tab as any).category !== activeTabCategory) {
                     return false;
                   }
-                  if (!tabsSearchQuery) return true;
-                  const q = tabsSearchQuery.toLowerCase();
-                  return tab.label.toLowerCase().includes(q) || tab.description.toLowerCase().includes(q);
+                  if (!tabsSearchQuery.trim()) return true;
+                  return matchesNormalizedSearch(tabsSearchQuery, tab.label, tab.description);
                 })
                 .map((tab) => {
                   const Icon = tab.icon;

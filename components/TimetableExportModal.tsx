@@ -3,6 +3,7 @@ import jsPDF from 'jspdf';
 import { BusRoute, Company, SystemSettings } from '../types';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
+import { SearchableSelect } from './SearchableSelect';
 import { computePosterTypographyMetrics } from '../utils/timetableFit';
 import {
   captureElementToPngDataUrl,
@@ -3380,15 +3381,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     {/* Adicionar horário avulso para o dia ativo */}
                     <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center pt-1">
                       {!simultaneousDepartures && (
-                        <select
+                        <SearchableSelect
                           value={legendFormCustomDir}
-                          onChange={(e) => setLegendFormCustomDir(e.target.value as 'ida' | 'volta' | 'both')}
-                          className="px-2.5 py-2 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-500 shrink-0"
-                        >
-                          <option value="ida">Origem ({route.origin})</option>
-                          <option value="volta">Destino ({route.destination})</option>
-                          <option value="both">Origem e Destino</option>
-                        </select>
+                          onChange={(val) => setLegendFormCustomDir(val as 'ida' | 'volta' | 'both')}
+                          searchPlaceholder="Pesquisar sentido..."
+                          className="w-48 shrink-0"
+                          buttonClassName="w-full px-3 py-2 bg-white dark:bg-zinc-900 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all"
+                          options={[
+                            { value: 'ida', label: `Origem (${route.origin})` },
+                            { value: 'volta', label: `Destino (${route.destination})` },
+                            { value: 'both', label: 'Origem e Destino' }
+                          ]}
+                        />
                       )}
                       <input
                         type="text"

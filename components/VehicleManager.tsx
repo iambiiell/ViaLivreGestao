@@ -11,6 +11,8 @@ import { toNum } from '../utils/number';
 import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, isVehicleActive, matchesQuickStatus } from '../utils/statusFilter';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface VehicleManagerProps {
   vehicles: Vehicle[];
@@ -189,15 +191,26 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
   }, [vehicles]);
 
   const filteredVehicles = useMemo(() => {
-    return vehicles.filter(v =>
-      matchesQuickStatus(isVehicleActive(v), statusFilter) && (
-        (v.prefix || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (v.plate || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (v.chassis || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (v.model || '').toLowerCase().includes(searchTerm.toLowerCase())
-      )
-    ).sort((a, b) => (a.prefix || '').localeCompare(b.prefix || '', undefined, { numeric: true }));
-  }, [vehicles, searchTerm, statusFilter]);
+    return vehicles.filter(v => {
+      if (!matchesQuickStatus(isVehicleActive(v), statusFilter)) return false;
+      const company = companies.find(c => c.id === v.company_id);
+      return matchesNormalizedSearch(
+        searchTerm,
+        v.prefix,
+        v.plate,
+        v.chassis,
+        v.model,
+        v.base_city,
+        v.company_name,
+        v.vehicle_class,
+        v.vehicle_type,
+        v.conductor_name,
+        company?.nome_fantasia,
+        company?.name,
+        company?.cnpj
+      );
+    }).sort((a, b) => (a.prefix || '').localeCompare(b.prefix || '', undefined, { numeric: true }));
+  }, [vehicles, companies, searchTerm, statusFilter]);
 
   const getLastInspectionDate = (vehicleId: string) => {
       const vehicleInspections = inspections
@@ -597,38 +610,63 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
 
                     <div>
                         <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Empresa Operadora *</label>
-                        <select 
-                            className={fieldClass('company_id')} 
-                            value={formData.company_id || ''} 
-                            onChange={e => {
-                                const company = companies.find(c => c.id === e.target.value);
+                        <SearchableSelect
+                            value={formData.company_id || ''}
+                            onChange={(val) => {
+                                const company = companies.find(c => c.id === val);
                                 setFormData({
-                                    ...formData, 
-                                    company_id: e.target.value,
+                                    ...formData,
+                                    company_id: val,
                                     company_name: company?.nome_fantasia || company?.name || company?.razao_social || ''
                                 });
                             }}
-                        >
-                            <option value="">Selecione...</option>
-                            {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name || c.razao_social}</option>)}
-                        </select>
+                            buttonClassName={fieldClass('company_id')}
+                            placeholder="Selecione..."
+                            emptyOptionLabel="Selecione..."
+                            searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                            allowClear
+                            options={companies.map(c => ({
+                                value: c.id,
+                                label: c.nome_fantasia || c.name || c.razao_social || '',
+                                sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                                searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj)
+                            }))}
+                        />
                     </div>
 
                     <div>
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Cidade de Atuação</label>
-                        <select className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" value={formData.base_city || ''} onChange={e => setFormData({...formData, base_city: e.target.value})}>
-                            <option value="">Selecione a base...</option>
-                            {cities.map(c => <option key={c.id} value={c.name}>{c.name} - {c.state}</option>)}
-                        </select>
+                        <SearchableSelect
+                            value={formData.base_city || ''}
+                            onChange={(val) => setFormData({ ...formData, base_city: val })}
+                            buttonClassName="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold"
+                            placeholder="Selecione a base..."
+                            emptyOptionLabel="Selecione a base..."
+                            searchPlaceholder="Pesquisar cidade por nome, UF ou código..."
+                            allowClear
+                            options={cities.map(c => ({
+                                value: c.name,
+                                label: `${c.name} - ${c.state}`,
+                                sublabel: c.code ? `Cód: ${c.code}` : undefined,
+                                searchText: buildSearchText(c.name, c.state, c.code)
+                            }))}
+                        />
                     </div>
 
                     <div>
                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Classe do Veículo</label>
-                        <select className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" value={formData.vehicle_class || ''} onChange={e => handleClassChange(e.target.value)}>
-                            {allVehicleClasses.map(c => (
-                                <option key={c.id} value={c.id}>{c.label}</option>
-                            ))}
-                        </select>
+                        <SearchableSelect
+                            value={formData.vehicle_class || ''}
+                            onChange={(val) => handleClassChange(val)}
+                            buttonClassName="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold"
+                            placeholder="Selecione a classe..."
+                            searchPlaceholder="Pesquisar classe do veículo..."
+                            options={allVehicleClasses.map(c => ({
+                                value: c.id,
+                                label: c.label,
+                                searchText: buildSearchText(c.id, c.label)
+                            }))}
+                        />
                     </div>
 
                     <div>
@@ -641,18 +679,21 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                             <span>Itinerário / Rota Vinculada</span>
                             <span className="text-[9px] font-bold text-indigo-500 uppercase tracking-wider">Preenchimento automático na Escala</span>
                         </label>
-                        <select 
-                            className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" 
-                            value={formData.route_id || formData.default_route_id || ''} 
-                            onChange={e => setFormData({ ...formData, route_id: e.target.value, default_route_id: e.target.value })}
-                        >
-                            <option value="">Nenhum itinerário associado (Livre para qualquer rota)</option>
-                            {filteredModalRoutes.map(r => (
-                                <option key={r.id} value={r.id}>
-                                    {r.prefixo_linha ? `[${r.prefixo_linha}] ` : ''}{r.origin} ➔ {r.destination}
-                                </option>
-                            ))}
-                        </select>
+                        <SearchableSelect
+                            value={formData.route_id || formData.default_route_id || ''}
+                            onChange={(val) => setFormData({ ...formData, route_id: val, default_route_id: val })}
+                            buttonClassName="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold"
+                            placeholder="Nenhum itinerário associado (Livre para qualquer rota)"
+                            emptyOptionLabel="Nenhum itinerário associado (Livre para qualquer rota)"
+                            searchPlaceholder="Pesquisar linha por código, origem, destino ou cidade..."
+                            allowClear
+                            options={filteredModalRoutes.map(r => ({
+                                value: r.id,
+                                label: `${r.prefixo_linha ? `[${r.prefixo_linha}] ` : ''}${r.origin} ➔ ${r.destination}`,
+                                sublabel: [r.code, r.empresa_autuante, r.route_type].filter(Boolean).join(' • ') || undefined,
+                                searchText: buildSearchText(r.prefixo_linha, r.code, r.origin, r.destination, r.empresa_autuante, r.via1, r.via2, r.via3, ...(r.stops || []))
+                            }))}
+                        />
                     </div>
 
                     <div className="col-span-full">
@@ -660,26 +701,28 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                             <span>Cobrador Fixo / Vinculado ao Veículo (Opcional)</span>
                             <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">Identificação automática na Escala</span>
                         </label>
-                        <select 
-                            className="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold" 
-                            value={formData.conductor_id || ''} 
-                            onChange={e => {
-                              const selId = e.target.value;
-                              const selConductor = availableConductors.find(c => c.id === selId);
-                              setFormData({
-                                ...formData,
-                                conductor_id: selId,
-                                conductor_name: selConductor?.name || ''
-                              });
+                        <SearchableSelect
+                            value={formData.conductor_id || ''}
+                            onChange={(val) => {
+                                const selConductor = availableConductors.find(c => c.id === val);
+                                setFormData({
+                                    ...formData,
+                                    conductor_id: val,
+                                    conductor_name: selConductor?.name || selConductor?.full_name || ''
+                                });
                             }}
-                        >
-                            <option value="">Sem cobrador fixo (Livre / Operação pelo Motorista se não escalado)</option>
-                            {availableConductors.map(c => (
-                                <option key={c.id} value={c.id}>
-                                    {c.name} {c.registration_id ? `(Matrícula: ${c.registration_id})` : ''}
-                                </option>
-                            ))}
-                        </select>
+                            buttonClassName="w-full px-4 py-3 border-2 border-yellow-400 rounded-xl bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 font-bold"
+                            placeholder="Sem cobrador fixo (Livre / Operação pelo Motorista se não escalado)"
+                            emptyOptionLabel="Sem cobrador fixo (Livre / Operação pelo Motorista se não escalado)"
+                            searchPlaceholder="Pesquisar cobrador por nome, CPF ou matrícula..."
+                            allowClear
+                            options={availableConductors.map(c => ({
+                                value: c.id,
+                                label: `${c.full_name || c.name}${c.registration_id ? ` (Matrícula: ${c.registration_id})` : ''}`,
+                                sublabel: [c.cpf ? `CPF: ${c.cpf}` : '', c.phone].filter(Boolean).join(' • ') || undefined,
+                                searchText: buildSearchText(c.full_name, c.name, c.registration_id, c.cpf, c.phone, c.email)
+                            }))}
+                        />
                         <p className="mt-1 text-[9px] text-slate-500 dark:text-zinc-400 font-medium ml-2">
                           Se preenchido, este cobrador será puxado automaticamente ao escalar este veículo. Se não for preenchido, o Motorista Urbano escalado terá acesso automático à aba Cobrador na Central de Operações.
                         </p>
@@ -760,15 +803,18 @@ const VehicleManager: React.FC<VehicleManagerProps> = ({
                           </div>
                           <div>
                             <label className="block text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase mb-1 ml-2">Status da Vistoria *</label>
-                            <select 
-                              className={`w-full px-4 py-3 border-2 rounded-xl bg-white dark:bg-zinc-900 dark:text-zinc-100 font-bold outline-none transition-all ${errors.has('inspection_status') ? 'border-red-600 ring-2 ring-red-500/30' : 'border-red-500'}`} 
-                              value={formData.inspection_status || ''} 
-                              onChange={e => setFormData({...formData, inspection_status: e.target.value})}
-                            >
-                              <option value="">Selecione...</option>
-                              <option value="APROVADO">APROVADO INTEGRALMENTE</option>
-                              <option value="APROVADO_OBS">APROVADO COM RECOMENDAÇÕES</option>
-                            </select>
+                            <SearchableSelect
+                              value={formData.inspection_status || ''}
+                              onChange={(val) => setFormData({...formData, inspection_status: val})}
+                              placeholder="Selecione..."
+                              emptyOptionLabel="Selecione..."
+                              searchPlaceholder="Pesquisar status da vistoria..."
+                              buttonClassName={`w-full px-4 py-3 border-2 rounded-xl bg-white dark:bg-zinc-900 dark:text-zinc-100 font-bold text-sm outline-none focus:border-amber-400 transition-all ${errors.has('inspection_status') ? 'border-red-600 ring-2 ring-red-500/30' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                              options={[
+                                { value: 'APROVADO', label: 'APROVADO INTEGRALMENTE' },
+                                { value: 'APROVADO_OBS', label: 'APROVADO COM RECOMENDAÇÕES' }
+                              ]}
+                            />
                           </div>
                         </div>
                       </div>

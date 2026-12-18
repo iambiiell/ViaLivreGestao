@@ -11,6 +11,8 @@ import { exportElementWithCorporateHeaderToPDF } from '../utils/corporatePdfExpo
 import { CorporatePdfExportModal } from './CorporatePdfExportModal';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, getQuickStatusLabel, isTripActiveForStatusFilter, matchesQuickStatus } from '../utils/statusFilter';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 
 interface ReportManagerProps {
   trips: Trip[];
@@ -235,15 +237,32 @@ const ReportManager: React.FC<ReportManagerProps> = ({
           if (isFiscal && t.fiscal_id !== currentUser?.id) return false;
           if (!matchesQuickStatus(isTripActiveForStatusFilter(t), statusFilter)) return false;
           const route = routes.find(r => r.id === t.route_id);
+          const comp = companies.find(c => c.id === route?.company_id);
+          const veh = vehicles.find(v => v.prefix === t.bus_number);
           const matchesDate = !filterDate || t.trip_date === filterDate;
-          const matchesSearch = !searchTerm || 
-            t.driver_name?.toLowerCase().includes(searchTerm.toLowerCase()) || 
-            route?.destination.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            t.bus_number.includes(searchTerm);
+          const matchesSearch = !searchTerm.trim() ||
+            matchesNormalizedSearch(
+              searchTerm,
+              t.driver_name,
+              t.conductor_name,
+              t.bus_number,
+              veh?.plate,
+              veh?.model,
+              route?.prefixo_linha,
+              route?.code,
+              route?.name,
+              route?.origin,
+              route?.destination,
+              comp?.nome_fantasia,
+              comp?.name,
+              comp?.razao_social,
+              comp?.cnpj,
+              t.status
+            );
           
           return matchesDate && matchesSearch;
       }).sort((a,b) => a.trip_date.localeCompare(b.trip_date)); 
-  }, [trips, routes, isFiscal, currentUser, searchTerm, filterDate, statusFilter]);
+  }, [trips, routes, companies, vehicles, isFiscal, currentUser, searchTerm, filterDate, statusFilter]);
 
   const filteredLogs = useMemo(() => {
       return dailyLogs.filter(log => {
@@ -255,7 +274,14 @@ const ReportManager: React.FC<ReportManagerProps> = ({
   const filteredMaintenance = useMemo(() => {
       return maintenanceIssues.filter(issue => {
           const matchesDate = !filterDate || issue.timestamp.startsWith(filterDate);
-          const matchesSearch = !searchTerm || issue.description.toLowerCase().includes(searchTerm.toLowerCase());
+          const matchesSearch = !searchTerm.trim() || matchesNormalizedSearch(
+            searchTerm,
+            issue.description,
+            (issue as any).bus_number,
+            (issue as any).driver_name,
+            (issue as any).category,
+            (issue as any).status
+          );
           return matchesDate && matchesSearch;
       }).sort((a,b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [maintenanceIssues, filterDate, searchTerm]);
@@ -1050,16 +1076,25 @@ const ReportManager: React.FC<ReportManagerProps> = ({
           <div ref={tabSchedulesRef} className="space-y-6 sm:space-y-8 animate-in fade-in max-w-full">
              <div className="bg-white dark:bg-zinc-900 p-4 sm:p-8 rounded-2xl sm:rounded-[2.5rem] border dark:border-zinc-800 shadow-sm transition-colors">
                 <label className="block text-[10px] font-black text-slate-400 uppercase mb-3 sm:mb-4 ml-1 sm:ml-2">Selecione o Itinerário para Gerar o Poster</label>
-                <select 
-                  className="w-full max-w-md min-w-0 px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs transition-all dark:text-white"
-                  value={selectedRouteId}
-                  onChange={e => setSelectedRouteId(e.target.value)}
-                >
-                  <option value="">Selecione uma linha...</option>
-                  {routes.map(r => (
-                    <option key={r.id} value={r.id}>{r.prefixo_linha} - {r.origin} / {r.destination}</option>
-                  ))}
-                </select>
+                <div className="w-full max-w-md min-w-0">
+                  <SearchableSelect
+                    value={selectedRouteId}
+                    onChange={setSelectedRouteId}
+                    emptyOptionLabel="Selecione uma linha..."
+                    placeholder="Selecione uma linha..."
+                    searchPlaceholder="Pesquisar linha por prefixo, origem, destino..."
+                    buttonClassName="w-full px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs transition-all dark:text-white"
+                    options={routes.map(r => {
+                      const comp = companies.find(c => c.id === r.company_id);
+                      return {
+                        value: r.id,
+                        label: `${r.prefixo_linha || r.code || ''} - ${r.origin} / ${r.destination}`.trim(),
+                        sublabel: [r.name, comp?.nome_fantasia || comp?.name].filter(Boolean).join(' • ') || undefined,
+                        searchText: buildSearchText(r.prefixo_linha, r.code, r.name, r.origin, r.destination, r.via1, r.via2, r.via3, ...(r.stops || []), comp?.nome_fantasia, comp?.name, comp?.cnpj),
+                      };
+                    })}
+                  />
+                </div>
              </div>
 
              {selectedRouteId ? (

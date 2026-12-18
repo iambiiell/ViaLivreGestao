@@ -21,6 +21,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { formatDateTime } from '../utils/dateFormatter';
 import { toNum } from '../utils/number';
 import { collectMissingFields } from '../utils/validation';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface TrafficViolationManagerProps {
   userFines: UserFine[];
@@ -66,14 +68,19 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
       .filter(v => {
         const driver = drivers.find(d => d.id === v.user_id);
         const vehicle = vehicles.find(veh => veh.id === v.vehicle_id);
-        const driverName = driver?.full_name || driver?.name || '';
-        const vehiclePlate = vehicle?.plate || '';
-
-        const matchesSearch = 
-          driverName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          vehiclePlate.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          (v.description || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-          (v.infraction_notice || '').toLowerCase().includes(searchTerm.toLowerCase());
+        const matchesSearch = matchesNormalizedSearch(
+          searchTerm,
+          driver?.full_name,
+          driver?.name,
+          driver?.cpf,
+          driver?.registration_id,
+          vehicle?.prefix,
+          vehicle?.plate,
+          vehicle?.model,
+          v.description,
+          v.infraction_notice,
+          v.location
+        );
         const matchesStatus = statusFilter === 'TODOS' || v.status === statusFilter;
         return matchesSearch && matchesStatus;
       })
@@ -165,18 +172,21 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
             onChange={e => setSearchTerm(e.target.value)}
           />
         </div>
-        <div className="flex items-center gap-2 bg-white dark:bg-zinc-800 p-2 rounded-2xl shadow-sm">
-          <Filter size={18} className="text-slate-400 ml-2" />
-          <select 
-            className="flex-1 bg-transparent border-none text-[10px] font-black outline-none"
+        <div className="flex items-center gap-2 bg-white dark:bg-zinc-800 p-2 rounded-2xl shadow-sm border-2 border-yellow-400/70 dark:border-zinc-700">
+          <Filter size={18} className="text-slate-400 ml-2 shrink-0" />
+          <SearchableSelect
             value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value as any)}
-          >
-            <option value="TODOS">TODOS OS STATUS</option>
-            <option value="PENDENTE">PENDENTE</option>
-            <option value="PAGO">PAGO</option>
-            <option value="RECURSO">RECURSO</option>
-          </select>
+            onChange={(val) => setStatusFilter(val as any)}
+            searchPlaceholder="Pesquisar status..."
+            className="flex-1 min-w-0"
+            buttonClassName="w-full px-2 py-2 bg-transparent border-0 text-[10px] font-black uppercase text-slate-800 dark:text-zinc-100 outline-none"
+            options={[
+              { value: 'TODOS', label: 'TODOS OS STATUS' },
+              { value: 'PENDENTE', label: 'PENDENTE' },
+              { value: 'PAGO', label: 'PAGO' },
+              { value: 'RECURSO', label: 'RECURSO' }
+            ]}
+          />
         </div>
         <div className="bg-slate-900 rounded-2xl p-4 flex items-center justify-between text-white">
           <div>
@@ -314,29 +324,39 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
                 <div className="space-y-4">
                   <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Colaborador *</label>
-                    <select 
-                      className={`w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all ${errors.has('user_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
+                    <SearchableSelect
                       value={formData.user_id || ''}
-                      onChange={e => { clearError('user_id'); setFormData({...formData, user_id: e.target.value}); }}
-                    >
-                      <option value="">SELECIONE O COLABORADOR</option>
-                      {drivers.map(d => (
-                        <option key={d.id} value={d.id}>{d.full_name || d.name}</option>
-                      ))}
-                    </select>
+                      onChange={(val) => { clearError('user_id'); setFormData({ ...formData, user_id: val }); }}
+                      buttonClassName={`w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all ${errors.has('user_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
+                      placeholder="SELECIONE O COLABORADOR"
+                      emptyOptionLabel="SELECIONE O COLABORADOR"
+                      searchPlaceholder="Pesquisar colaborador por nome, CPF ou matrícula..."
+                      allowClear
+                      options={drivers.map(d => ({
+                        value: d.id,
+                        label: d.full_name || d.name || '',
+                        sublabel: [d.registration_id ? `Mat: ${d.registration_id}` : '', d.cpf ? `CPF: ${d.cpf}` : '', d.job_title].filter(Boolean).join(' • ') || undefined,
+                        searchText: buildSearchText(d.full_name, d.name, d.cpf, d.registration_id, d.phone, d.job_title)
+                      }))}
+                    />
                   </div>
                   <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo (Opcional)</label>
-                    <select 
-                      className="w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all"
+                    <SearchableSelect
                       value={formData.vehicle_id || ''}
-                      onChange={e => setFormData({...formData, vehicle_id: e.target.value})}
-                    >
-                      <option value="">SELECIONE O VEÍCULO</option>
-                      {vehicles.map(v => (
-                        <option key={v.id} value={v.id}>{v.prefix} - {v.plate}</option>
-                      ))}
-                    </select>
+                      onChange={(val) => setFormData({ ...formData, vehicle_id: val })}
+                      buttonClassName="w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all"
+                      placeholder="SELECIONE O VEÍCULO"
+                      emptyOptionLabel="SELECIONE O VEÍCULO"
+                      searchPlaceholder="Pesquisar veículo por prefixo, placa, chassi ou modelo..."
+                      allowClear
+                      options={vehicles.map(v => ({
+                        value: v.id,
+                        label: `${v.prefix} - ${v.plate}`,
+                        sublabel: [v.model, v.chassis].filter(Boolean).join(' • ') || undefined,
+                        searchText: buildSearchText(v.prefix, v.plate, v.model, v.chassis)
+                      }))}
+                    />
                   </div>
                   <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Auto de Infração *</label>
@@ -384,15 +404,17 @@ const TrafficViolationManager: React.FC<TrafficViolationManagerProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Status</label>
-                    <select 
-                      className="w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-none text-[11px] font-black outline-none focus:ring-2 ring-slate-900 transition-all"
+                    <SearchableSelect
                       value={formData.status || 'PENDENTE'}
-                      onChange={e => setFormData({...formData, status: e.target.value as any})}
-                    >
-                      <option value="PENDENTE">PENDENTE</option>
-                      <option value="PAGO">PAGO</option>
-                      <option value="RECURSO">RECURSO</option>
-                    </select>
+                      onChange={(val) => setFormData({...formData, status: val as any})}
+                      searchPlaceholder="Pesquisar status..."
+                      buttonClassName="w-full px-5 py-4 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400/70 dark:border-zinc-700 text-[11px] font-black uppercase outline-none focus:border-amber-400 dark:text-zinc-100 transition-all"
+                      options={[
+                        { value: 'PENDENTE', label: 'PENDENTE' },
+                        { value: 'PAGO', label: 'PAGO' },
+                        { value: 'RECURSO', label: 'RECURSO' }
+                      ]}
+                    />
                   </div>
                   <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Localização</label>

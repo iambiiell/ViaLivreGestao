@@ -10,6 +10,8 @@ import { formatFixed } from '../utils/number';
 import { collectMissingFields, isBlank, isValidEmail } from '../utils/validation';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, isUserActive, matchesQuickStatus } from '../utils/statusFilter';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface DriverManagerProps {
   drivers: User[];
@@ -289,16 +291,28 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
 
   const filteredDrivers = useMemo(() => {
     return (drivers || [])
-      .filter(d => 
-        matchesQuickStatus(isUserActive(d), statusFilter) && (
-          (d.full_name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-          (d.registration_id || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-          cleanCPF(d.cpf || '').includes(cleanCPF(searchTerm)) ||
-          (d.license_type || '').toLowerCase().includes(searchTerm.toLowerCase())
-        )
-      )
+      .filter(d => {
+        if (!matchesQuickStatus(isUserActive(d), statusFilter)) return false;
+        const company = companies.find(c => c.id === d.company_id);
+        return matchesNormalizedSearch(
+          searchTerm,
+          d.full_name,
+          d.name,
+          d.registration_id,
+          d.cpf,
+          d.pis,
+          d.email,
+          d.phone,
+          d.license_type,
+          d.job_title,
+          d.address_city,
+          company?.nome_fantasia,
+          company?.name,
+          company?.cnpj
+        );
+      })
       .sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
-  }, [drivers, searchTerm, statusFilter]);
+  }, [drivers, companies, searchTerm, statusFilter]);
 
   const handleFile = (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -663,27 +677,29 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                       <div>
                           <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Cargo *</label>
                           <div className="relative group">
-                            <Briefcase className="absolute left-4 top-4 text-slate-400 group-focus-within:text-yellow-500 transition-colors" size={18} />
-                            <select 
-                              className={`${inputClass('job_title')} pl-12 appearance-none cursor-pointer hover:bg-slate-100 dark:hover:bg-zinc-800/80 transition-all`} 
-                              value={formData.job_title || ''} 
-                              onChange={e => {
-                                const selectedRole = roleConfigs.find(r => r.name === e.target.value);
+                            <Briefcase className="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10 text-slate-400 group-focus-within:text-yellow-500 transition-colors" size={18} />
+                            <SearchableSelect
+                              value={formData.job_title || ''}
+                              onChange={(val) => {
+                                const selectedRole = roleConfigs.find(r => r.name === val);
                                 setFormData({
-                                  ...formData, 
-                                  job_title: e.target.value,
+                                  ...formData,
+                                  job_title: val,
                                   permissions: selectedRole?.permissions || []
                                 });
                               }}
-                            >
-                              <option value="">SELECIONE UM CARGO</option>
-                              {roleConfigs.map(role => (
-                                <option key={role.id} value={role.name}>{role.name}</option>
-                              ))}
-                            </select>
-                            <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 group-hover:text-yellow-500 transition-colors">
-                              <Plus size={14} className="rotate-45" />
-                            </div>
+                              buttonClassName={`${inputClass('job_title')} pl-12 cursor-pointer`}
+                              placeholder="SELECIONE UM CARGO"
+                              emptyOptionLabel="SELECIONE UM CARGO"
+                              searchPlaceholder="Pesquisar cargo cadastrado..."
+                              allowClear
+                              options={roleConfigs.map(role => ({
+                                value: role.name,
+                                label: role.name,
+                                sublabel: role.base_role ? `Base: ${role.base_role}` : undefined,
+                                searchText: buildSearchText(role.name, role.base_role)
+                              }))}
+                            />
                           </div>
                       </div>
                       <div>
@@ -732,10 +748,16 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                       </div>
                       <div>
                           <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Tipo Sanguíneo</label>
-                          <select className={inputClass('blood_type')} value={formData.blood_type || ''} onChange={e => setFormData({...formData, blood_type: e.target.value})}>
-                              <option value="">Selecione...</option>
-                              {BLOOD_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                          </select>
+                          <SearchableSelect
+                              value={formData.blood_type || ''}
+                              onChange={(val) => setFormData({ ...formData, blood_type: val })}
+                              buttonClassName={inputClass('blood_type')}
+                              placeholder="Selecione..."
+                              emptyOptionLabel="Selecione..."
+                              searchPlaceholder="Pesquisar tipo sanguíneo..."
+                              allowClear
+                              options={BLOOD_TYPES.map(t => ({ value: t, label: t }))}
+                          />
                       </div>
                       <div>
                           <label className="block text-[9px] font-black text-black uppercase mb-1 ml-2">Data de Admissão</label>
@@ -747,36 +769,46 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                       </div>
                       <div>
                           <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Empresa Atuante *</label>
-                          <select 
-                            className={inputClass('company_id')} 
-                            value={formData.company_id || ''} 
-                            onChange={e => {
-                              const company = companies.find(c => c.id === e.target.value);
+                          <SearchableSelect
+                            value={formData.company_id || ''}
+                            onChange={(val) => {
+                              const company = companies.find(c => c.id === val);
                               setFormData({
-                                ...formData, 
-                                company_id: e.target.value,
+                                ...formData,
+                                company_id: val,
                                 unidade: company?.nome_fantasia || company?.name || ''
                               });
                             }}
-                          >
-                              <option value="">SELECIONE A EMPRESA</option>
-                              {companies.map(c => (
-                                <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>
-                              ))}
-                          </select>
+                            buttonClassName={inputClass('company_id')}
+                            placeholder="SELECIONE A EMPRESA"
+                            emptyOptionLabel="SELECIONE A EMPRESA"
+                            searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                            allowClear
+                            options={companies.map(c => ({
+                              value: c.id,
+                              label: c.nome_fantasia || c.name || c.razao_social || '',
+                              sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                              searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj)
+                            }))}
+                          />
                       </div>
                       <div>
                           <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">Cidade de Atuação *</label>
-                          <select 
-                            className={inputClass('work_municipality_id')} 
-                            value={formData.work_municipality_id || ''} 
-                            onChange={e => setFormData({...formData, work_municipality_id: e.target.value})}
-                          >
-                              <option value="">SELECIONE A CIDADE</option>
-                              {cities.map(city => (
-                                <option key={city.id} value={city.id}>{city.name}</option>
-                              ))}
-                          </select>
+                          <SearchableSelect
+                            value={formData.work_municipality_id || ''}
+                            onChange={(val) => setFormData({ ...formData, work_municipality_id: val })}
+                            buttonClassName={inputClass('work_municipality_id')}
+                            placeholder="SELECIONE A CIDADE"
+                            emptyOptionLabel="SELECIONE A CIDADE"
+                            searchPlaceholder="Pesquisar cidade por nome, UF ou código..."
+                            allowClear
+                            options={cities.map(city => ({
+                              value: city.id,
+                              label: `${city.name}${city.state ? ` - ${city.state}` : ''}`,
+                              sublabel: city.code ? `Cód: ${city.code}` : undefined,
+                              searchText: buildSearchText(city.name, city.state, city.code)
+                            }))}
+                          />
                       </div>
                       <div>
                           <label className="block text-[9px] font-black text-black dark:text-zinc-300 uppercase mb-1 ml-2">E-mail Corporativo *</label>
@@ -834,10 +866,16 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                         <>
                           <div className="animate-in slide-in-from-left-4 duration-300">
                               <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Categoria CNH *</label>
-                              <select className={inputClass('license_type')} value={formData.license_type || ''} onChange={e => setFormData({...formData, license_type: e.target.value})}>
-                                  <option value="">SELECIONE...</option>
-                                  {LICENSE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                              </select>
+                              <SearchableSelect
+                                  value={formData.license_type || ''}
+                                  onChange={(val) => setFormData({ ...formData, license_type: val })}
+                                  buttonClassName={inputClass('license_type')}
+                                  placeholder="SELECIONE..."
+                                  emptyOptionLabel="SELECIONE..."
+                                  searchPlaceholder="Pesquisar categoria..."
+                                  allowClear
+                                  options={LICENSE_TYPES.map(t => ({ value: t, label: t }))}
+                              />
                           </div>
                           <div className="animate-in slide-in-from-left-4 duration-300">
                               <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Validade CNH *</label>
@@ -1012,18 +1050,20 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                       <div>
                         <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Tipo *</label>
-                        <select 
-                          className="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 border-slate-100 dark:border-zinc-700 focus:border-yellow-400"
+                        <SearchableSelect
                           value={newOccurrence.type}
-                          onChange={e => setNewOccurrence({...newOccurrence, type: e.target.value})}
-                        >
-                          <option value="ADVERTENCIA">ADVERTÊNCIA</option>
-                          <option value="ATESTADO">ATESTADO MÉDICO</option>
-                          <option value="FALTA">FALTA</option>
-                          <option value="ATRASO">ATRASO</option>
-                          <option value="SUSPENSAO">SUSPENSÃO</option>
-                          <option value="OUTROS">OUTROS</option>
-                        </select>
+                          onChange={(val) => setNewOccurrence({ ...newOccurrence, type: val })}
+                          buttonClassName="w-full px-4 py-3 bg-white dark:bg-zinc-800 rounded-xl text-[10px] font-black outline-none border-2 border-yellow-400/70 dark:border-zinc-700 focus:border-yellow-400"
+                          searchPlaceholder="Pesquisar tipo..."
+                          options={[
+                            { value: 'ADVERTENCIA', label: 'ADVERTÊNCIA' },
+                            { value: 'ATESTADO', label: 'ATESTADO MÉDICO' },
+                            { value: 'FALTA', label: 'FALTA' },
+                            { value: 'ATRASO', label: 'ATRASO' },
+                            { value: 'SUSPENSAO', label: 'SUSPENSÃO' },
+                            { value: 'OUTROS', label: 'OUTROS' }
+                          ]}
+                        />
                       </div>
                       <div>
                         <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Data *</label>
@@ -1212,29 +1252,39 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                             </div>
                             <div>
                                 <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Veículo (Automático se houver viagem)</label>
-                                <select 
-                                    className="w-full px-5 py-4 bg-white dark:bg-zinc-800 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-white dark:border-zinc-700 focus:border-yellow-400"
+                                <SearchableSelect
                                     value={fineFormData.vehicle_id || ''}
-                                    onChange={e => setFineFormData({...fineFormData, vehicle_id: e.target.value})}
-                                >
-                                    <option value="">Selecione...</option>
-                                    {vehicles.map(v => (
-                                        <option key={v.id} value={v.id}>{v.prefix} - {v.plate}</option>
-                                    ))}
-                                </select>
+                                    onChange={(val) => setFineFormData({ ...fineFormData, vehicle_id: val })}
+                                    buttonClassName="w-full px-5 py-4 bg-white dark:bg-zinc-800 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-white dark:border-zinc-700 focus:border-yellow-400 text-xs"
+                                    placeholder="Selecione..."
+                                    emptyOptionLabel="Selecione..."
+                                    searchPlaceholder="Pesquisar veículo por prefixo, placa, chassi ou modelo..."
+                                    allowClear
+                                    options={vehicles.map(v => ({
+                                      value: v.id,
+                                      label: `${v.prefix} - ${v.plate}`,
+                                      sublabel: [v.model, v.chassis].filter(Boolean).join(' • ') || undefined,
+                                      searchText: buildSearchText(v.prefix, v.plate, v.model, v.chassis)
+                                    }))}
+                                />
                             </div>
                             <div className="md:col-span-2 lg:col-span-1">
                                 <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Viagem Associada</label>
-                                <select 
-                                    className="w-full px-5 py-4 bg-white dark:bg-zinc-800 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-white dark:border-zinc-700 focus:border-yellow-400"
+                                <SearchableSelect
                                     value={fineFormData.trip_id || ''}
-                                    onChange={e => setFineFormData({...fineFormData, trip_id: e.target.value})}
-                                >
-                                    <option value="">Selecione...</option>
-                                    {trips.filter(t => t.driver_id === editingId).map(t => (
-                                        <option key={t.id} value={t.id}>{t.trip_date} - {t.departure_time} ({t.bus_number})</option>
-                                    ))}
-                                </select>
+                                    onChange={(val) => setFineFormData({ ...fineFormData, trip_id: val })}
+                                    buttonClassName="w-full px-5 py-4 bg-white dark:bg-zinc-800 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-white dark:border-zinc-700 focus:border-yellow-400 text-xs"
+                                    placeholder="Selecione..."
+                                    emptyOptionLabel="Selecione..."
+                                    searchPlaceholder="Pesquisar viagem por data, horário, prefixo ou linha..."
+                                    allowClear
+                                    options={trips.filter(t => t.driver_id === editingId).map(t => ({
+                                      value: t.id,
+                                      label: `${t.trip_date} - ${t.departure_time} (${t.bus_number})`,
+                                      sublabel: [t.direction, t.status].filter(Boolean).join(' • ') || undefined,
+                                      searchText: buildSearchText(t.trip_date, t.departure_time, t.bus_number, t.driver_name, t.conductor_name, t.direction, t.status)
+                                    }))}
+                                />
                             </div>
                             <div>
                                 <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Valor da Multa (R$)</label>
@@ -1265,15 +1315,17 @@ const DriverManager: React.FC<DriverManagerProps> = ({ drivers = [], cities = []
                             </div>
                             <div>
                                 <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Status</label>
-                                <select 
-                                    className="w-full px-5 py-4 bg-white dark:bg-zinc-800 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-white dark:border-zinc-700 focus:border-yellow-400"
+                                <SearchableSelect
                                     value={fineFormData.status || 'PENDENTE'}
-                                    onChange={e => setFineFormData({...fineFormData, status: e.target.value as any})}
-                                >
-                                    <option value="PENDENTE">PENDENTE</option>
-                                    <option value="PAGO">PAGO</option>
-                                    <option value="RECURSO">EM RECURSO</option>
-                                </select>
+                                    onChange={(val) => setFineFormData({ ...fineFormData, status: val as any })}
+                                    buttonClassName="w-full px-5 py-4 bg-white dark:bg-zinc-800 rounded-2xl font-bold dark:text-zinc-100 outline-none border-2 border-yellow-400/70 dark:border-zinc-700 focus:border-yellow-400"
+                                    searchPlaceholder="Pesquisar status..."
+                                    options={[
+                                        { value: 'PENDENTE', label: 'PENDENTE' },
+                                        { value: 'PAGO', label: 'PAGO' },
+                                        { value: 'RECURSO', label: 'EM RECURSO' }
+                                    ]}
+                                />
                             </div>
                             <div className="md:col-span-2 lg:col-span-3">
                                 <label className="block text-[8px] font-black text-slate-400 uppercase mb-1 ml-2">Descrição / Enquadramento</label>

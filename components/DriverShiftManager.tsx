@@ -5,6 +5,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { exportElementToPDF } from '../utils/pdfExport';
 import { db, generateUUID } from '../services/database';
 import { collectMissingFields } from '../utils/validation';
+import { buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface DriverShiftManagerProps {
   shifts: Shift[];
@@ -314,26 +316,40 @@ const DriverShiftManager: React.FC<DriverShiftManagerProps> = ({
               <div className="grid grid-cols-1 gap-4">
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase ml-2 mb-1 block">Motorista *</label>
-                  <select 
-                    className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('driver_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
+                  <SearchableSelect
                     value={editingShift?.driver_id || ''}
-                    onChange={e => setEditingShift({...editingShift, driver_id: e.target.value})}
-                  >
-                    <option value="">Selecione o motorista</option>
-                    {availableDrivers.map(d => <option key={d.id} value={d.id}>{d.full_name || d.name}</option>)}
-                  </select>
+                    onChange={(val) => setEditingShift({ ...editingShift, driver_id: val })}
+                    buttonClassName={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('driver_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
+                    placeholder="Selecione o motorista"
+                    emptyOptionLabel="Selecione o motorista"
+                    searchPlaceholder="Pesquisar motorista por nome, CPF ou matrícula..."
+                    allowClear
+                    options={availableDrivers.map(d => ({
+                      value: d.id,
+                      label: d.full_name || d.name || '',
+                      sublabel: [d.registration_id ? `Mat: ${d.registration_id}` : '', d.cpf ? `CPF: ${d.cpf}` : ''].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(d.full_name, d.name, d.cpf, d.registration_id, d.phone, d.email)
+                    }))}
+                  />
                 </div>
 
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase ml-2 mb-1 block">Itinerário *</label>
-                  <select 
-                    className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('route_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
+                  <SearchableSelect
                     value={editingShift?.route_id || ''}
-                    onChange={e => setEditingShift({...editingShift, route_id: e.target.value})}
-                  >
-                    <option value="">Selecione a rota</option>
-                    {routes.map(r => <option key={r.id} value={r.id}>{r.prefixo_linha} - {r.origin} / {r.destination}</option>)}
-                  </select>
+                    onChange={(val) => setEditingShift({ ...editingShift, route_id: val })}
+                    buttonClassName={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-bold outline-none dark:text-white transition-all ${errors.has('route_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-100 dark:border-zinc-800 focus:border-yellow-400'}`}
+                    placeholder="Selecione a rota"
+                    emptyOptionLabel="Selecione a rota"
+                    searchPlaceholder="Pesquisar linha por código, origem ou destino..."
+                    allowClear
+                    options={routes.map(r => ({
+                      value: r.id,
+                      label: `${r.prefixo_linha} - ${r.origin} / ${r.destination}`,
+                      sublabel: r.empresa_autuante || undefined,
+                      searchText: buildSearchText(r.prefixo_linha, r.code, r.origin, r.destination, r.empresa_autuante, r.via1, r.via2, r.via3, ...(r.stops || []))
+                    }))}
+                  />
                 </div>
 
                 <div>

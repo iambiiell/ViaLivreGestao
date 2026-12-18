@@ -26,6 +26,8 @@ import {
 import { AuditLog, AuditActionType, AuditSeverity, User } from '../types';
 import { AuditLogService } from '../services/auditLogService';
 import { isBlank } from '../utils/validation';
+import { matchesNormalizedSearch } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface AuditLogManagerProps {
   currentUser: User | null;
@@ -85,13 +87,18 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
 
     return logs.filter(log => {
       // Search query
-      if (q) {
-        const matchUser = (log.user_name || '').toLowerCase().includes(q);
-        const matchRole = (log.user_role || '').toLowerCase().includes(q);
-        const matchDesc = (log.description || '').toLowerCase().includes(q);
-        const matchLabel = (log.entity_label || '').toLowerCase().includes(q);
-        const matchId = (log.entity_id || '').toLowerCase().includes(q);
-        if (!matchUser && !matchRole && !matchDesc && !matchLabel && !matchId) {
+      if (searchQuery.trim()) {
+        if (
+          !matchesNormalizedSearch(
+            searchQuery,
+            log.user_name,
+            log.user_role,
+            log.description,
+            log.entity_label,
+            log.entity_id,
+            log.action_type
+          )
+        ) {
           return false;
         }
       }
@@ -367,46 +374,52 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
 
           {/* Filtro de Categoria */}
           <div className="md:col-span-3">
-            <select
+            <SearchableSelect
               value={selectedActionType}
-              onChange={(e) => setSelectedActionType(e.target.value)}
-              className="w-full px-4 py-3.5 bg-slate-50 dark:bg-zinc-800 rounded-2xl border border-slate-200 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white transition-all cursor-pointer"
-            >
-              <option value="ALL">Todas as Ações</option>
-              <option value="TRIPS">Viagens (Exclusão & Alteração)</option>
-              <option value="SHIFTS">Escalas de Motoristas/Cobradores</option>
-              <option value="ROUTES">Itinerários & Rotas</option>
-              <option value="SYSTEM">Sistema & Backups</option>
-              <option value="CRITICAL_ONLY">Apenas Críticas (Vermelho)</option>
-            </select>
+              onChange={setSelectedActionType}
+              buttonClassName="w-full px-4 py-3.5 bg-slate-50 dark:bg-zinc-800 rounded-2xl border-2 border-yellow-400/70 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white transition-all"
+              searchPlaceholder="Pesquisar ação..."
+              options={[
+                { value: 'ALL', label: 'Todas as Ações' },
+                { value: 'TRIPS', label: 'Viagens (Exclusão & Alteração)' },
+                { value: 'SHIFTS', label: 'Escalas de Motoristas/Cobradores' },
+                { value: 'ROUTES', label: 'Itinerários & Rotas' },
+                { value: 'SYSTEM', label: 'Sistema & Backups' },
+                { value: 'CRITICAL_ONLY', label: 'Apenas Críticas (Vermelho)' }
+              ]}
+            />
           </div>
 
           {/* Filtro de Severidade */}
           <div className="md:col-span-2">
-            <select
+            <SearchableSelect
               value={selectedSeverity}
-              onChange={(e) => setSelectedSeverity(e.target.value as any)}
-              className="w-full px-4 py-3.5 bg-slate-50 dark:bg-zinc-800 rounded-2xl border border-slate-200 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white transition-all cursor-pointer"
-            >
-              <option value="ALL">Severidade: Todas</option>
-              <option value="CRITICAL">🔴 Apenas Críticas</option>
-              <option value="WARNING">🟡 Apenas Atenção</option>
-              <option value="INFO">🔵 Apenas Informativo</option>
-            </select>
+              onChange={(val) => setSelectedSeverity(val as any)}
+              buttonClassName="w-full px-4 py-3.5 bg-slate-50 dark:bg-zinc-800 rounded-2xl border-2 border-yellow-400/70 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white transition-all"
+              searchPlaceholder="Pesquisar severidade..."
+              options={[
+                { value: 'ALL', label: 'Severidade: Todas' },
+                { value: 'CRITICAL', label: 'Apenas Críticas' },
+                { value: 'WARNING', label: 'Apenas Atenção' },
+                { value: 'INFO', label: 'Apenas Informativo' }
+              ]}
+            />
           </div>
 
           {/* Filtro de Tempo */}
           <div className="md:col-span-2">
-            <select
+            <SearchableSelect
               value={timeFilter}
-              onChange={(e) => setTimeFilter(e.target.value as any)}
-              className="w-full px-4 py-3.5 bg-slate-50 dark:bg-zinc-800 rounded-2xl border border-slate-200 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white transition-all cursor-pointer"
-            >
-              <option value="ALL">Período: Todo</option>
-              <option value="TODAY">Últimas 24h</option>
-              <option value="WEEK">Últimos 7 dias</option>
-              <option value="MONTH">Últimos 30 dias</option>
-            </select>
+              onChange={(val) => setTimeFilter(val as any)}
+              buttonClassName="w-full px-4 py-3.5 bg-slate-50 dark:bg-zinc-800 rounded-2xl border-2 border-yellow-400/70 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white transition-all"
+              searchPlaceholder="Pesquisar período..."
+              options={[
+                { value: 'ALL', label: 'Período: Todo' },
+                { value: 'TODAY', label: 'Últimas 24h' },
+                { value: 'WEEK', label: 'Últimos 7 dias' },
+                { value: 'MONTH', label: 'Últimos 30 dias' }
+              ]}
+            />
           </div>
         </div>
 
@@ -730,17 +743,19 @@ export const AuditLogManager: React.FC<AuditLogManagerProps> = ({ currentUser, a
                 <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest block mb-1.5">
                   Tipo de Intervenção
                 </label>
-                <select
+                <SearchableSelect
                   value={manualActionType}
-                  onChange={(e) => setManualActionType(e.target.value as any)}
-                  className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white"
-                >
-                  <option value="OPERATIONAL_OVERRIDE">Intervenção Operacional de Turno</option>
-                  <option value="TRIP_DELETED">Exclusão Manual de Viagem</option>
-                  <option value="SHIFT_MODIFIED">Alteração Manual de Escala</option>
-                  <option value="ROUTE_UPDATED">Ajuste de Itinerário Emergencial</option>
-                  <option value="SYSTEM_CONFIG_UPDATED">Configuração Crítica Alterada</option>
-                </select>
+                  onChange={(val) => setManualActionType(val as any)}
+                  buttonClassName="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 rounded-xl border-2 border-yellow-400/70 dark:border-zinc-700 text-xs font-black uppercase outline-none focus:ring-2 ring-yellow-400 text-slate-800 dark:text-white"
+                  searchPlaceholder="Pesquisar tipo de intervenção..."
+                  options={[
+                    { value: 'OPERATIONAL_OVERRIDE', label: 'Intervenção Operacional de Turno' },
+                    { value: 'TRIP_DELETED', label: 'Exclusão Manual de Viagem' },
+                    { value: 'SHIFT_MODIFIED', label: 'Alteração Manual de Escala' },
+                    { value: 'ROUTE_UPDATED', label: 'Ajuste de Itinerário Emergencial' },
+                    { value: 'SYSTEM_CONFIG_UPDATED', label: 'Configuração Crítica Alterada' }
+                  ]}
+                />
               </div>
 
               <div>

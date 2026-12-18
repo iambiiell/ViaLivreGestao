@@ -14,6 +14,8 @@ import { BusRoute, Company } from '../types';
 import { compareRoutesLikeMainScreen } from '../utils/routeSort';
 import { QuickStatusFilter, isRouteActive, matchesQuickStatus } from '../utils/statusFilter';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 
 interface BatchObservationsModalProps {
   isOpen: boolean;
@@ -111,7 +113,6 @@ export const BatchObservationsModal: React.FC<BatchObservationsModalProps> = ({
   }, [companies]);
 
   const filteredRoutes = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
     return routes
       .filter(r => {
         if (!matchesQuickStatus(isRouteActive(r), statusFilter)) return false;
@@ -134,13 +135,26 @@ export const BatchObservationsModal: React.FC<BatchObservationsModalProps> = ({
           if (!matchesId && !matchesName) return false;
         }
 
-        if (q) {
-          const matchesPrefix = (r.prefixo_linha || '').toLowerCase().includes(q);
-          const matchesOrigin = (r.origin || '').toLowerCase().includes(q);
-          const matchesDest = (r.destination || '').toLowerCase().includes(q);
-          const matchesComp = autuanteName.toLowerCase().includes(q);
-          const matchesObs = getResolvedObservation(r).toLowerCase().includes(q);
-          if (!matchesPrefix && !matchesOrigin && !matchesDest && !matchesComp && !matchesObs) {
+        if (searchTerm.trim()) {
+          const linkedComp = companies.find(c => c.id === r.empresa_autuante_id || c.id === r.company_id);
+          if (
+            !matchesNormalizedSearch(
+              searchTerm,
+              r.prefixo_linha,
+              r.code,
+              r.name,
+              r.origin,
+              r.destination,
+              r.via1,
+              r.via2,
+              r.via3,
+              ...(r.stops || []),
+              autuanteName,
+              linkedComp?.cnpj,
+              linkedComp?.razao_social,
+              getResolvedObservation(r)
+            )
+          ) {
             return false;
           }
         }
@@ -321,20 +335,27 @@ export const BatchObservationsModal: React.FC<BatchObservationsModalProps> = ({
               />
             </div>
 
-            <div className="relative min-w-[200px]">
-              <Building2 size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-amber-500 pointer-events-none" />
-              <select
-                value={companyFilter}
-                onChange={e => setCompanyFilter(e.target.value)}
-                className="w-full pl-8 pr-4 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-amber-400 cursor-pointer"
-              >
-                <option value="">Todas as Empresas</option>
-                {companyFilterOptions.map(opt => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+            <div className="relative min-w-[220px] flex items-center">
+              <Building2 size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-amber-500 pointer-events-none z-10" />
+              <div className="w-full">
+                <SearchableSelect
+                  value={companyFilter}
+                  onChange={setCompanyFilter}
+                  emptyOptionLabel="Todas as Empresas"
+                  placeholder="Todas as Empresas"
+                  searchPlaceholder="Pesquisar empresa ou CNPJ..."
+                  buttonClassName="w-full pl-8 pr-4 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-800 dark:text-zinc-100 outline-none focus:border-amber-400 cursor-pointer"
+                  options={companyFilterOptions.map(opt => {
+                    const comp = companies.find(c => c.id === opt.value);
+                    return {
+                      value: opt.value,
+                      label: opt.label,
+                      sublabel: [comp?.razao_social, comp?.cnpj].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(opt.label, comp?.name, comp?.nome_fantasia, comp?.razao_social, comp?.cnpj),
+                    };
+                  })}
+                />
+              </div>
             </div>
 
             <QuickStatusFilterBar

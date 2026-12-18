@@ -22,6 +22,7 @@ import {
   createEmptyDirectionalDayTimes,
   sortLegendsAlphabetically,
 } from '../utils/legendUtils';
+import { SearchableSelect } from './SearchableSelect';
 
 export interface LegendOption {
   symbol: string;
@@ -955,15 +956,18 @@ export const LegendSymbolSelectorModal: React.FC<LegendSymbolSelectorModalProps>
               {/* Inclusão rápida de horários avulsos */}
               <div className="flex flex-wrap sm:flex-nowrap gap-2 pt-1 border-t border-slate-100 dark:border-zinc-800">
                 {hasDirectionalMode && (
-                  <select
+                  <SearchableSelect
                     value={customInputDir}
-                    onChange={e => setCustomInputDir(e.target.value as 'ida' | 'volta' | 'both')}
-                    className="px-2.5 py-1.5 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-xs font-bold text-slate-700 dark:text-zinc-200 outline-none focus:border-amber-400 shrink-0"
-                  >
-                    <option value="ida">Origem ({originLabel})</option>
-                    <option value="volta">Destino ({destinationLabel})</option>
-                    <option value="both">Origem e Destino</option>
-                  </select>
+                    onChange={(val) => setCustomInputDir(val as 'ida' | 'volta' | 'both')}
+                    className="shrink-0 min-w-[180px]"
+                    buttonClassName="w-full px-3 py-2 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-700 dark:text-zinc-200 outline-none focus:border-amber-400"
+                    searchPlaceholder="Pesquisar sentido..."
+                    options={[
+                      { value: 'ida', label: `Origem (${originLabel})` },
+                      { value: 'volta', label: `Destino (${destinationLabel})` },
+                      { value: 'both', label: 'Origem e Destino' }
+                    ]}
+                  />
                 )}
                 <input
                   type="text"

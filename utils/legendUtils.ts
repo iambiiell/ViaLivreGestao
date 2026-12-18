@@ -1,3 +1,5 @@
+import { matchesNormalizedSearch } from './search';
+
 export type LegendDayKey = 'weekdays' | 'saturday' | 'sunday';
 export type LegendDirectionKey = 'ida' | 'volta';
 
@@ -61,13 +63,12 @@ export function legendMatchesQuery(
   exactSymbol = ''
 ): boolean {
   const sym = (legend.symbol || '').trim().toLowerCase();
-  const txt = (legend.text || '').trim().toLowerCase();
-  const q = (query || '').trim().toLowerCase();
+  const q = (query || '').trim();
   const exact = (exactSymbol || '').trim().toLowerCase();
 
   if (exact && sym !== exact) return false;
   if (q) {
-    return sym.includes(q) || txt.includes(q);
+    return matchesNormalizedSearch(q, legend.symbol, legend.text);
   }
   return true;
 }

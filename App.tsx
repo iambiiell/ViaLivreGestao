@@ -43,6 +43,7 @@ import { APP_VERSION, isNewerVersion } from './utils/versionHelper';
 import { useBodyScrollLock } from './hooks/useBodyScrollLock';
 import SubscriptionManager from './components/SubscriptionManager';
 import LicenseManagement from './components/LicenseManagement';
+import { matchesNormalizedSearch } from './utils/search';
 import UserSubscription from './components/UserSubscription';
 import SubscriptionExpired from './components/SubscriptionExpired';
 import { SystemLoadingScreen } from './components/SystemLoadingScreen';
@@ -941,7 +942,7 @@ const App: React.FC = () => {
     const hasTripWithoutConductor = isUrbanDriver && (
       trips.length === 0 ||
       trips.some(t => {
-        const isMy = (t.driver_id && t.driver_id === user.id) || (t.driver_name && user.name && t.driver_name.toLowerCase().includes(user.name.toLowerCase()));
+        const isMy = (t.driver_id && t.driver_id === user.id) || Boolean(t.driver_name && user.name && matchesNormalizedSearch(user.name, t.driver_name));
         const hasNoConductor = !t.conductor_id || !t.conductor_name || t.conductor_name === 'Não atribuído' || t.conductor_name === 'Nenhum' || !t.conductor_name.trim();
         return isMy && hasNoConductor;
       })

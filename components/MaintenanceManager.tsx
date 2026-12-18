@@ -7,6 +7,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { toNum, formatFixed } from '../utils/number';
 import { collectMissingFields, isPositiveNumber } from '../utils/validation';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface MaintenanceManagerProps {
   vehicles: Vehicle[];
@@ -97,8 +99,16 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
   const filteredLogs = useMemo(() => {
     return logs.filter(log => {
         const v = vehicles.find(veh => veh.id === log.vehicle_id);
-        return (log.description || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-               (v?.prefix || '').toLowerCase().includes(searchTerm.toLowerCase());
+        return matchesNormalizedSearch(
+          searchTerm,
+          log.description,
+          log.service_type,
+          log.performed_by,
+          v?.prefix,
+          v?.plate,
+          v?.model,
+          v?.chassis
+        );
     }).sort((a, b) => (a.description || '').localeCompare(b.description || ''));
   }, [logs, searchTerm, vehicles]);
 
@@ -539,21 +549,39 @@ const MaintenanceManager: React.FC<MaintenanceManagerProps> = ({ vehicles = [], 
                 )}
                 <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Veículo (Prefixo) *</label>
-                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={formData.vehicle_id || ''} onChange={e => { clearError('vehicle_id'); setFormData({...formData, vehicle_id: e.target.value}); }}>
-                        <option value="">Selecione...</option>
-                        {vehicles.map(v => <option key={v.id} value={v.id}>#{v.prefix} - {v.plate}</option>)}
-                    </select>
+                    <SearchableSelect
+                      value={formData.vehicle_id || ''}
+                      onChange={(val) => { clearError('vehicle_id'); setFormData({ ...formData, vehicle_id: val }); }}
+                      buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('vehicle_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`}
+                      placeholder="Selecione..."
+                      emptyOptionLabel="Selecione..."
+                      searchPlaceholder="Pesquisar veículo por prefixo, placa, chassi ou modelo..."
+                      allowClear
+                      options={vehicles.map(v => ({
+                        value: v.id,
+                        label: `#${v.prefix} - ${v.plate}`,
+                        sublabel: [v.model, v.chassis].filter(Boolean).join(' • ') || undefined,
+                        searchText: buildSearchText(v.prefix, v.plate, v.model, v.chassis)
+                      }))}
+                    />
                 </div>
                 <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Tipo de Serviço *</label>
-                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('service_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-50 dark:border-zinc-800'}`} value={formData.service_type || ''} onChange={e => { clearError('service_type'); setFormData({...formData, service_type: e.target.value as any}); }}>
-                        <option value="CORRETIVA">CORRETIVA</option>
-                        <option value="PREVENTIVA">PREVENTIVA</option>
-                        <option value="PNEUS">PNEUS</option>
-                        <option value="OLEO">OLEO</option>
-                        <option value="ELETRICA">ELETRICA</option>
-                        <option value="OUTROS">OUTROS</option>
-                    </select>
+                    <SearchableSelect
+                        value={formData.service_type || ''}
+                        onChange={(val) => { clearError('service_type'); setFormData({ ...formData, service_type: val as any }); }}
+                        buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('service_type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                        placeholder="Selecione..."
+                        searchPlaceholder="Pesquisar tipo de serviço..."
+                        options={[
+                            { value: 'CORRETIVA', label: 'CORRETIVA' },
+                            { value: 'PREVENTIVA', label: 'PREVENTIVA' },
+                            { value: 'PNEUS', label: 'PNEUS' },
+                            { value: 'OLEO', label: 'ÓLEO' },
+                            { value: 'ELETRICA', label: 'ELÉTRICA' },
+                            { value: 'OUTROS', label: 'OUTROS' }
+                        ]}
+                    />
                 </div>
                 <div>
                     <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Data do Serviço *</label>

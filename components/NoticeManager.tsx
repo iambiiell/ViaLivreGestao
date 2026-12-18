@@ -7,6 +7,7 @@ import { MockNotificationService } from '../services/MockNotificationService';
 import { NotificationService } from '../services/NotificationService';
 import { formatDate } from '../utils/dateFormatter';
 import { collectMissingFields } from '../utils/validation';
+import { SearchableSelect } from './SearchableSelect';
 
 interface NoticeManagerProps {
   notices: Notice[];
@@ -226,22 +227,34 @@ const NoticeManager: React.FC<NoticeManagerProps> = ({ notices = [], currentUser
                 </div>
                 <div>
                     <label className="block text-[10px] font-black text-black dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Categoria *</label>
-                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('category') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`} value={formData.category} onChange={e => { clearError('category'); setFormData({...formData, category: e.target.value}); }}>
-                        {CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
-                    </select>
+                    <SearchableSelect
+                        value={formData.category || ''}
+                        onChange={(val) => { clearError('category'); setFormData({ ...formData, category: val }); }}
+                        buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('category') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
+                        placeholder="Selecione..."
+                        searchPlaceholder="Pesquisar categoria..."
+                        options={CATEGORIES.map(c => ({ value: c.id, label: c.label }))}
+                    />
                 </div>
                 <div>
                     <label className="block text-[10px] font-black text-black dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Público-Alvo *</label>
-                    <select className={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('target_role') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`} value={formData.target_role} onChange={e => { clearError('target_role'); setFormData({...formData, target_role: e.target.value}); }}>
-                        <option value="ALL">Todos os Usuários</option>
-                        <option value="PASSENGER">Passageiro</option>
-                        <option value="DRIVER">Motoristas</option>
-                        <option value="CONDUCTOR">Cobradores</option>
-                        <option value="FISCAL">Fiscais</option>
-                        <option value="AGENTE">Agentes de Vendas</option>
-                        <option value="DESPACHANTE">Despachantes</option>
-                        <option value="ADMIN">Administradores</option>
-                    </select>
+                    <SearchableSelect
+                        value={formData.target_role || ''}
+                        onChange={(val) => { clearError('target_role'); setFormData({ ...formData, target_role: val }); }}
+                        buttonClassName={`w-full px-5 py-4 border-2 rounded-2xl font-bold bg-slate-50 dark:bg-zinc-900 dark:text-zinc-100 outline-none ${errors.has('target_role') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400'}`}
+                        placeholder="Selecione..."
+                        searchPlaceholder="Pesquisar público-alvo..."
+                        options={[
+                            { value: 'ALL', label: 'Todos os Usuários' },
+                            { value: 'PASSENGER', label: 'Passageiro' },
+                            { value: 'DRIVER', label: 'Motoristas' },
+                            { value: 'CONDUCTOR', label: 'Cobradores' },
+                            { value: 'FISCAL', label: 'Fiscais' },
+                            { value: 'AGENTE', label: 'Agentes de Vendas' },
+                            { value: 'DESPACHANTE', label: 'Despachantes' },
+                            { value: 'ADMIN', label: 'Administradores' }
+                        ]}
+                    />
                 </div>
                 <div>
                     <label className="block text-[10px] font-black text-black dark:text-zinc-300 uppercase mb-2 ml-2 transition-colors">Mensagem Completa *</label>

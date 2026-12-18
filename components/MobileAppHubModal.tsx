@@ -27,6 +27,8 @@ import JSZip from 'jszip';
 import { db } from '../services/database';
 import TransportCard from './TransportCard';
 import { SystemSettings, Company } from '../types';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText } from '../utils/search';
 
 interface MobileAppHubModalProps {
   isOpen: boolean;
@@ -1004,17 +1006,19 @@ const styles = StyleSheet.create({
                             <label className="text-[9px] font-black text-yellow-400 uppercase tracking-wider block mb-1">
                               Empresa Concessionária (Multi-tenant):
                             </label>
-                            <select 
-                              className="w-full px-3 py-2 bg-slate-800 text-white rounded-xl text-xs font-bold border border-slate-700 outline-none focus:ring-1 ring-yellow-400"
+                            <SearchableSelect
                               value={selectedPreviewCompanyId || companies[0]?.id || ''}
-                              onChange={e => setSelectedPreviewCompanyId(e.target.value)}
-                            >
-                              {companies.map(c => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name} {c.nome_fantasia ? `(${c.nome_fantasia})` : ''}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={setSelectedPreviewCompanyId}
+                              buttonClassName="w-full px-3 py-2 bg-slate-800 text-white rounded-xl text-xs font-bold border-2 border-yellow-400/60 outline-none"
+                              placeholder="Selecione a empresa..."
+                              searchPlaceholder="Pesquisar empresa ou CNPJ..."
+                              options={companies.map(c => ({
+                                value: c.id,
+                                label: `${c.name}${c.nome_fantasia ? ` (${c.nome_fantasia})` : ''}`,
+                                sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                                searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj)
+                              }))}
+                            />
                           </div>
                         )}
                         <div className="w-full flex justify-center overflow-hidden py-1">

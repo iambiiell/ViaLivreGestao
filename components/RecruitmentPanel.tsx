@@ -28,6 +28,8 @@ import { JobApplication, JobVacancy, Company, User } from '../types';
 import { db } from '../services/database';
 import { formatDate } from '../utils/dateFormatter';
 import { collectMissingFields, isBlank } from '../utils/validation';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText } from '../utils/search';
 
 interface RecruitmentPanelProps {
   addToast: (message: string, type: 'success' | 'error' | 'warning') => void;
@@ -563,16 +565,20 @@ const RecruitmentPanel: React.FC<RecruitmentPanelProps> = ({ addToast, initialAp
 
                   <div className="space-y-4">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Empresa Contratante *</label>
-                    <select 
-                      className={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 appearance-none border-2 ${vacancyErrors.has('company_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
+                    <SearchableSelect
                       value={vacancyForm.company_name}
-                      onChange={e => { clearVacancyError('company_name'); setVacancyForm({...vacancyForm, company_name: e.target.value}); }}
-                    >
-                      <option value="">Selecione a Empresa</option>
-                      {companies.map(c => (
-                        <option key={c.id} value={c.name}>{c.name}</option>
-                      ))}
-                    </select>
+                      onChange={(val) => { clearVacancyError('company_name'); setVacancyForm({...vacancyForm, company_name: val}); }}
+                      emptyOptionLabel="Selecione a Empresa"
+                      placeholder="Selecione a Empresa"
+                      searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                      buttonClassName={`w-full px-6 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-xs font-black outline-none focus:ring-2 ring-yellow-400 border-2 ${vacancyErrors.has('company_name') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-transparent'}`}
+                      options={companies.map(c => ({
+                        value: c.name,
+                        label: c.nome_fantasia || c.name,
+                        sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                        searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj),
+                      }))}
+                    />
                   </div>
                 </div>
 

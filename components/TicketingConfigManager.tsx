@@ -4,6 +4,7 @@ import { TicketingConfig, VehicleClass } from '../types';
 import { Settings2, Save, Tag, Box, Plus, X, ShieldAlert, DollarSign, Wallet, RefreshCcw, AlertTriangle, Loader2, Percent, Ticket, Pencil, Sparkles, Hash, Info } from 'lucide-react';
 import { db } from '../services/database';
 import { isBlank } from '../utils/validation';
+import { SearchableSelect } from './SearchableSelect';
 
 interface TicketingConfigManagerProps {
     initialConfig: TicketingConfig | null;
@@ -540,14 +541,17 @@ const TicketingConfigManager: React.FC<TicketingConfigManagerProps> = ({ initial
                                       setNewCouponValue(Number(val) || 0);
                                     }} 
                                   />
-                                  <select 
-                                    className="px-4 py-3 bg-white dark:bg-zinc-900 border-2 border-indigo-400/20 rounded-xl font-black text-[10px] dark:text-white outline-none"
+                                  <SearchableSelect
                                     value={newCouponType}
-                                    onChange={e => setNewCouponType(e.target.value as any)}
-                                  >
-                                      <option value="PERCENT">%</option>
-                                      <option value="FIXED">R$</option>
-                                  </select>
+                                    onChange={(val) => setNewCouponType(val as any)}
+                                    searchPlaceholder="Tipo..."
+                                    className="w-24 shrink-0"
+                                    buttonClassName="w-full px-3 py-3 bg-white dark:bg-zinc-900 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl font-black text-[10px] dark:text-white outline-none focus:border-amber-400 transition-all"
+                                    options={[
+                                      { value: 'PERCENT', label: '%', sublabel: 'Percentual' },
+                                      { value: 'FIXED', label: 'R$', sublabel: 'Valor Fixo' }
+                                    ]}
+                                  />
                               </div>
                           </div>
                           <div className="sm:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">

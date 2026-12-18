@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { DriverLog } from '../types';
 import { CheckCircle2, AlertTriangle, Fuel, Disc, Lightbulb, FileText, Trash2 } from 'lucide-react';
 import { collectMissingFields, RequiredFieldRule } from '../utils/validation';
+import { SearchableSelect } from './SearchableSelect';
 
 interface DailyLogTabProps {
   log?: DriverLog;
@@ -100,13 +101,19 @@ const DailyLogTab: React.FC<DailyLogTabProps> = ({ log, onSave, addToast }) => {
           </div>
           <div>
             <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Nível de Combustível *</label>
-            <select className={`w-full px-5 py-4 bg-white dark:bg-zinc-800 border-2 rounded-2xl font-bold outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none ${errors.has('fuel_level_start') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`} value={formData.fuel_level_start || 'FULL'} onChange={e => handleChange('fuel_level_start', e.target.value)}>
-              <option value="FULL">Cheio</option>
-              <option value="3/4">3/4</option>
-              <option value="1/2">1/2</option>
-              <option value="1/4">1/4</option>
-              <option value="RESERVE">Reserva</option>
-            </select>
+            <SearchableSelect
+              value={formData.fuel_level_start || 'FULL'}
+              onChange={(val) => handleChange('fuel_level_start', val)}
+              buttonClassName={`w-full px-5 py-4 bg-white dark:bg-zinc-800 border-2 rounded-2xl font-bold outline-none focus:border-yellow-400 transition-all dark:text-white ${errors.has('fuel_level_start') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+              searchPlaceholder="Pesquisar nível..."
+              options={[
+                { value: 'FULL', label: 'Cheio' },
+                { value: '3/4', label: '3/4' },
+                { value: '1/2', label: '1/2' },
+                { value: '1/4', label: '1/4' },
+                { value: 'RESERVE', label: 'Reserva' }
+              ]}
+            />
           </div>
           <div className="flex items-center gap-4 p-4 bg-white dark:bg-zinc-800 rounded-2xl border-2 border-slate-100 dark:border-zinc-700">
             <input type="checkbox" checked={formData.tire_condition_ok || false} onChange={e => handleChange('tire_condition_ok', e.target.checked)} className="w-6 h-6 accent-emerald-500 rounded-lg cursor-pointer" />

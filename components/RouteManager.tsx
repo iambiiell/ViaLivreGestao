@@ -22,6 +22,8 @@ import { compareRoutesLikeMainScreen } from '../utils/routeSort';
 import BatchObservationsModal from './BatchObservationsModal';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, isRouteActive, matchesQuickStatus } from '../utils/statusFilter';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -1140,27 +1142,33 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         }
       }
 
-      // 3. Busca por termo (linha, destino, origem, empresa atuante, observação ou legenda)
+      // 3. Busca por termo (linha, destino, origem, empresa atuante, CNPJ, observação ou legenda — ignora acentos e pontuação)
       if (search) {
-        const matchesPrefix = (r.prefixo_linha || '').toLowerCase().includes(search);
-        const matchesDest = (r.destination || '').toLowerCase().includes(search);
-        const matchesOrigin = (r.origin || '').toLowerCase().includes(search);
-        const matchesObs = getResolvedRouteObservation(r).toLowerCase().includes(search);
-        const matchesAutuante =
-          resolvedAutuanteName.toLowerCase().includes(search) ||
-          (r.empresa_autuante || '').toLowerCase().includes(search);
-
         const comp = companies.find(c => c.id === r.company_id || c.id === r.empresa_autuante_id);
-        const matchesComp = comp && (
-          (comp.name || '').toLowerCase().includes(search) || 
-          (comp.nome_fantasia || '').toLowerCase().includes(search) ||
-          (comp.razao_social || '').toLowerCase().includes(search)
+        const matchesFields = matchesNormalizedSearch(
+          search,
+          r.prefixo_linha,
+          r.code,
+          r.name,
+          r.destination,
+          r.origin,
+          r.via1,
+          r.via2,
+          r.via3,
+          ...(r.stops || []),
+          getResolvedRouteObservation(r),
+          resolvedAutuanteName,
+          r.empresa_autuante,
+          comp?.name,
+          comp?.nome_fantasia,
+          comp?.razao_social,
+          comp?.cnpj
         );
         const matchesRouteLegend = getRouteLegendEntriesForAudit(r).some(leg =>
           legendMatchesQuery(leg, search)
         );
 
-        if (!matchesPrefix && !matchesDest && !matchesOrigin && !matchesAutuante && !matchesComp && !matchesRouteLegend && !matchesObs) {
+        if (!matchesFields && !matchesRouteLegend) {
           return false;
         }
       }
@@ -2036,21 +2044,25 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
               {/* Seletor de Consulta por Empresa Atuante */}
               <div className="relative min-w-[240px] sm:max-w-xs">
-                <Building2 className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-500 pointer-events-none" size={18} />
-                <select
+                <Building2 className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-500 pointer-events-none z-10" size={18} />
+                <SearchableSelect
                   value={selectedAutuanteFilter}
-                  onChange={e => setSelectedAutuanteFilter(e.target.value)}
-                  className="w-full pl-10 pr-8 py-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 text-xs font-bold outline-none text-slate-800 dark:text-zinc-100 shadow-inner appearance-none cursor-pointer"
-                  title="Consultar itinerários cadastrados por empresa atuante"
-                >
-                  <option value="">Todas as Empresas Atuantes ({routes.length})</option>
-                  {distinctAutuanteCompanies.map(item => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 text-xs">▼</div>
+                  onChange={(val) => setSelectedAutuanteFilter(val)}
+                  buttonClassName="w-full pl-10 pr-3 py-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400 text-xs font-bold outline-none text-slate-800 dark:text-zinc-100 shadow-inner cursor-pointer"
+                  placeholder={`Todas as Empresas Atuantes (${routes.length})`}
+                  emptyOptionLabel={`Todas as Empresas Atuantes (${routes.length})`}
+                  searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                  allowClear
+                  options={distinctAutuanteCompanies.map(item => {
+                    const comp = companies.find(c => c.id === item.value);
+                    return {
+                      value: item.value,
+                      label: item.label,
+                      sublabel: [comp?.razao_social, comp?.cnpj].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(item.label, comp?.nome_fantasia, comp?.name, comp?.razao_social, comp?.cnpj)
+                    };
+                  })}
+                />
               </div>
             </div>
 
@@ -2552,24 +2564,30 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Empresa Operadora *</label>
-                                <select 
-                                    className={fieldClass('company_id')} 
-                                    value={formData.company_id || ''} 
-                                    onChange={e => {
-                                        const cId = e.target.value;
+                                <SearchableSelect
+                                    value={formData.company_id || ''}
+                                    onChange={(cId) => {
                                         const comp = companies.find(c => c.id === cId);
                                         const autuanteIsSameOrEmpty = !formData.empresa_autuante_id || formData.empresa_autuante_id === formData.company_id;
                                         setFormData({
-                                            ...formData, 
+                                            ...formData,
                                             company_id: cId,
                                             empresa_autuante_id: autuanteIsSameOrEmpty ? cId : formData.empresa_autuante_id,
                                             empresa_autuante: autuanteIsSameOrEmpty ? (comp?.nome_fantasia || comp?.name || comp?.razao_social || '') : formData.empresa_autuante
                                         });
                                     }}
-                                >
-                                    <option value="">Selecione a empresa operadora...</option>
-                                    {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name || c.razao_social}</option>)}
-                                </select>
+                                    buttonClassName={fieldClass('company_id')}
+                                    placeholder="Selecione a empresa operadora..."
+                                    emptyOptionLabel="Selecione a empresa operadora..."
+                                    searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                                    allowClear
+                                    options={companies.map(c => ({
+                                        value: c.id,
+                                        label: c.nome_fantasia || c.name || c.razao_social || '',
+                                        sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                                        searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj)
+                                    }))}
+                                />
                             </div>
 
                             <div>
@@ -2577,26 +2595,28 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     <label className="text-[10px] font-black text-black dark:text-white uppercase">Empresa Autuante na Rota *</label>
                                     <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-tight">Fiscalização / Responsável</span>
                                 </div>
-                                <select 
-                                    className={fieldClass('empresa_autuante_id')} 
-                                    value={formData.empresa_autuante_id || formData.company_id || ''} 
-                                    onChange={e => {
-                                        const autuanteId = e.target.value;
+                                <SearchableSelect
+                                    value={formData.empresa_autuante_id || formData.company_id || ''}
+                                    onChange={(autuanteId) => {
                                         const comp = companies.find(c => c.id === autuanteId);
                                         setFormData({
-                                            ...formData, 
+                                            ...formData,
                                             empresa_autuante_id: autuanteId,
                                             empresa_autuante: comp?.nome_fantasia || comp?.name || comp?.razao_social || ''
                                         });
                                     }}
-                                >
-                                    <option value="">Selecione a empresa autuante...</option>
-                                    {companies.map(c => (
-                                        <option key={c.id} value={c.id}>
-                                            {c.nome_fantasia || c.name || c.razao_social} {c.id === formData.company_id ? '(Mesma da Operadora)' : ''}
-                                        </option>
-                                    ))}
-                                </select>
+                                    buttonClassName={fieldClass('empresa_autuante_id')}
+                                    placeholder="Selecione a empresa autuante..."
+                                    emptyOptionLabel="Selecione a empresa autuante..."
+                                    searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                                    allowClear
+                                    options={companies.map(c => ({
+                                        value: c.id,
+                                        label: `${c.nome_fantasia || c.name || c.razao_social}${c.id === formData.company_id ? ' (Mesma da Operadora)' : ''}`,
+                                        sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                                        searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj)
+                                    }))}
+                                />
                             </div>
                         </div>
 
@@ -2608,22 +2628,25 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Tipo de Estrada/Serviço *</label>
-                                <select 
-                                    className={fieldClass('route_type')} 
-                                    value={formData.route_type || 'URBANO'} 
-                                    onChange={e => setFormData({
-                                        ...formData, 
-                                        route_type: e.target.value as any,
+                                <SearchableSelect
+                                    value={formData.route_type || 'URBANO'}
+                                    onChange={(val) => setFormData({
+                                        ...formData,
+                                        route_type: val as any,
                                         origin_station_id: undefined,
                                         origin_station_platform: undefined,
                                         destination_station_id: undefined,
                                         destination_station_platform: undefined
                                     })}
-                                >
-                                    <option value="URBANO">Urbano / Municipal</option>
-                                    <option value="RODOVIARIA">Rodoviário</option>
-                                    <option value="INTERMUNICIPAL">Intermunicipal / Linha</option>
-                                </select>
+                                    buttonClassName={fieldClass('route_type')}
+                                    placeholder="Selecione..."
+                                    searchPlaceholder="Pesquisar tipo de serviço..."
+                                    options={[
+                                        { value: 'URBANO', label: 'Urbano / Municipal' },
+                                        { value: 'RODOVIARIA', label: 'Rodoviário' },
+                                        { value: 'INTERMUNICIPAL', label: 'Intermunicipal / Linha' }
+                                    ]}
+                                />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Tempo de Viagem</label>
@@ -2636,16 +2659,19 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-black dark:text-white uppercase mb-1 ml-2">Status da Linha *</label>
-                                <select
-                                    className={fieldClass('status')}
+                                <SearchableSelect
                                     value={formData.status || RouteStatus.ACTIVE}
-                                    onChange={e => setFormData({ ...formData, status: e.target.value as RouteStatus })}
-                                >
-                                    <option value={RouteStatus.ACTIVE}>Ativa</option>
-                                    <option value={RouteStatus.INACTIVE}>Inativa</option>
-                                    <option value={RouteStatus.PLANNING}>Planejamento</option>
-                                    <option value={RouteStatus.MAINTENANCE}>Manutenção</option>
-                                </select>
+                                    onChange={(val) => setFormData({ ...formData, status: val as RouteStatus })}
+                                    buttonClassName={fieldClass('status')}
+                                    placeholder="Selecione..."
+                                    searchPlaceholder="Pesquisar status..."
+                                    options={[
+                                        { value: RouteStatus.ACTIVE, label: 'Ativa' },
+                                        { value: RouteStatus.INACTIVE, label: 'Inativa' },
+                                        { value: RouteStatus.PLANNING, label: 'Planejamento' },
+                                        { value: RouteStatus.MAINTENANCE, label: 'Manutenção' }
+                                    ]}
+                                />
                             </div>
                         </div>
 
@@ -2659,38 +2685,46 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 <label className="block text-[10px] font-black text-yellow-500 uppercase mb-1 ml-2">
                                   Rodoviária de Origem {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
-                                <select 
-                                    className={fieldClass('origin_station_id', 'border-yellow-500')} 
-                                    value={formData.origin_station_id || ''} 
-                                    onChange={e => {
-                                        const statId = e.target.value;
+                                <SearchableSelect
+                                    value={formData.origin_station_id || ''}
+                                    onChange={(statId) => {
                                         setFormData({
-                                            ...formData, 
+                                            ...formData,
                                             origin_station_id: statId,
                                             origin_station_platform: ''
                                         });
                                     }}
-                                >
-                                    <option value="">Selecione...</option>
-                                    {busStations.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                                </select>
+                                    buttonClassName={fieldClass('origin_station_id', 'border-yellow-500')}
+                                    placeholder="Selecione..."
+                                    emptyOptionLabel="Selecione..."
+                                    searchPlaceholder="Pesquisar rodoviária por nome, endereço ou cidade..."
+                                    allowClear
+                                    options={busStations.map(s => ({
+                                        value: s.id,
+                                        label: s.name,
+                                        sublabel: s.address || undefined,
+                                        searchText: buildSearchText(s.name, s.address, s.platforms)
+                                    }))}
+                                />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-yellow-500 uppercase mb-1 ml-2">
                                   Plataforma Origem {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
-                                <select 
-                                    className={`${fieldClass('origin_station_platform', 'border-yellow-500')} pb-3`} 
-                                    value={formData.origin_station_platform || ''} 
-                                    onChange={e => setFormData({...formData, origin_station_platform: e.target.value})}
-                                >
-                                    <option value="">Selecione...</option>
-                                    {(busStations.find(x => x.id === formData.origin_station_id)?.platforms || '')
+                                <SearchableSelect
+                                    value={formData.origin_station_platform || ''}
+                                    onChange={(val) => setFormData({ ...formData, origin_station_platform: val })}
+                                    buttonClassName={fieldClass('origin_station_platform', 'border-yellow-500')}
+                                    placeholder="Selecione..."
+                                    emptyOptionLabel="Selecione..."
+                                    searchPlaceholder="Pesquisar plataforma..."
+                                    allowClear
+                                    options={(busStations.find(x => x.id === formData.origin_station_id)?.platforms || '')
                                       .split(',')
                                       .map(p => p.trim())
                                       .filter(Boolean)
-                                      .map((p, idx) => <option key={`origin-platform-${p}-${idx}`} value={p}>{p}</option>)}
-                                </select>
+                                      .map(p => ({ value: p, label: p }))}
+                                />
                             </div>
                         </div>
 
@@ -2704,38 +2738,46 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 <label className="block text-[10px] font-black text-yellow-500 uppercase mb-1 ml-2">
                                   Rodoviária de Destino {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
-                                <select 
-                                    className={fieldClass('destination_station_id', 'border-yellow-500')} 
-                                    value={formData.destination_station_id || ''} 
-                                    onChange={e => {
-                                        const statId = e.target.value;
+                                <SearchableSelect
+                                    value={formData.destination_station_id || ''}
+                                    onChange={(statId) => {
                                         setFormData({
-                                            ...formData, 
+                                            ...formData,
                                             destination_station_id: statId,
                                             destination_station_platform: ''
                                         });
                                     }}
-                                >
-                                    <option value="">Selecione...</option>
-                                    {busStations.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                                </select>
+                                    buttonClassName={fieldClass('destination_station_id', 'border-yellow-500')}
+                                    placeholder="Selecione..."
+                                    emptyOptionLabel="Selecione..."
+                                    searchPlaceholder="Pesquisar rodoviária por nome, endereço ou cidade..."
+                                    allowClear
+                                    options={busStations.map(s => ({
+                                        value: s.id,
+                                        label: s.name,
+                                        sublabel: s.address || undefined,
+                                        searchText: buildSearchText(s.name, s.address, s.platforms)
+                                    }))}
+                                />
                             </div>
                             <div>
                                 <label className="block text-[10px] font-black text-yellow-500 uppercase mb-1 ml-2">
                                   Plataforma Destino {formData.route_type === 'RODOVIARIA' || formData.route_type === 'INTERMUNICIPAL' ? '*' : '(Opcional)'}
                                 </label>
-                                <select 
-                                    className={`${fieldClass('destination_station_platform', 'border-yellow-500')} pb-3`} 
-                                    value={formData.destination_station_platform || ''} 
-                                    onChange={e => setFormData({...formData, destination_station_platform: e.target.value})}
-                                >
-                                    <option value="">Selecione...</option>
-                                    {(busStations.find(x => x.id === formData.destination_station_id)?.platforms || '')
+                                <SearchableSelect
+                                    value={formData.destination_station_platform || ''}
+                                    onChange={(val) => setFormData({ ...formData, destination_station_platform: val })}
+                                    buttonClassName={fieldClass('destination_station_platform', 'border-yellow-500')}
+                                    placeholder="Selecione..."
+                                    emptyOptionLabel="Selecione..."
+                                    searchPlaceholder="Pesquisar plataforma..."
+                                    allowClear
+                                    options={(busStations.find(x => x.id === formData.destination_station_id)?.platforms || '')
                                       .split(',')
                                       .map(p => p.trim())
                                       .filter(Boolean)
-                                      .map((p, idx) => <option key={`dest-platform-${p}-${idx}`} value={p}>{p}</option>)}
-                                </select>
+                                      .map(p => ({ value: p, label: p }))}
+                                />
                             </div>
                         </div>
 
@@ -2810,18 +2852,20 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   />
                                   <span className="text-xs uppercase tracking-tight">Paradas Simultâneas</span>
                                 </label>
-                                <select 
-                                    className="px-4 sm:px-6 py-3.5 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs uppercase text-slate-900 dark:text-white shadow-md outline-none cursor-pointer flex-1 md:flex-none w-full sm:w-auto sm:min-w-[240px]"
+                                <SearchableSelect
                                     value={selectedScope}
-                                    onChange={e => setSelectedScope(e.target.value)}
-                                >
-                                    <option value="">🎯 Rota Integral</option>
-                                    {formData.sections && formData.sections.map((sec, idx) => (
-                                        <option key={`opt-sec-${idx}`} value={sec.name}>
-                                            📍 Seção {String(idx + 1).padStart(2, '0')}: {sec.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                    onChange={setSelectedScope}
+                                    className="flex-1 md:flex-none w-full sm:w-auto sm:min-w-[240px]"
+                                    buttonClassName="w-full px-4 sm:px-6 py-3.5 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs uppercase text-slate-900 dark:text-white shadow-md outline-none cursor-pointer"
+                                    emptyOptionLabel="Rota Integral"
+                                    placeholder="Rota Integral"
+                                    searchPlaceholder="Pesquisar seção..."
+                                    options={(formData.sections || []).map((sec, idx) => ({
+                                        value: sec.name,
+                                        label: `Seção ${String(idx + 1).padStart(2, '0')}: ${sec.name}`,
+                                        searchText: buildSearchText(sec.name, sec.origin, sec.destination)
+                                    }))}
+                                />
                                 <div className="flex flex-wrap items-center gap-2 max-w-full">
                                     <button 
                                         type="button"
@@ -2982,15 +3026,16 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                   <span className="text-[8px] font-black uppercase text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]" title={selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}>
                                                       {selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}
                                                   </span>
-                                                  <select 
-                                                      className="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-0"
+                                                  <SearchableSelect
                                                       value={selectedDirection}
-                                                      onChange={e => setSelectedDirection(e.target.value as 'IDA' | 'VOLTA')}
-                                                      title="Selecione o sentido de partida"
-                                                  >
-                                                      <option value="IDA">IDA (Saída: {formData.origin || 'Ponto de Origem'})</option>
-                                                      <option value="VOLTA">VOLTA (Saída: {formData.destination || 'Ponto de Destino'})</option>
-                                                  </select>
+                                                      onChange={(val) => setSelectedDirection(val as 'IDA' | 'VOLTA')}
+                                                      buttonClassName="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-yellow-400 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-[210px]"
+                                                      searchPlaceholder="Pesquisar sentido..."
+                                                      options={[
+                                                          { value: 'IDA', label: `IDA (Saída: ${formData.origin || 'Ponto de Origem'})` },
+                                                          { value: 'VOLTA', label: `VOLTA (Saída: ${formData.destination || 'Ponto de Destino'})` }
+                                                      ]}
+                                                  />
                                               </div>
                                             )}
                                             <input 
@@ -3795,10 +3840,16 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     </div>
                                     <div className="lg:col-span-3">
                                         <label className="block text-[10px] font-black text-slate-400 uppercase mb-1 ml-2">Efeito</label>
-                                        <select className="w-full px-5 py-4 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-bold bg-white dark:bg-zinc-800 dark:text-zinc-100" value={formData.letreiro_principal_modo} onChange={e => setFormData({...formData, letreiro_principal_modo: e.target.value as any})}>
-                                            <option value="FIXO">FIXO</option>
-                                            <option value="ROLANTE">ROLANTE</option>
-                                        </select>
+                                        <SearchableSelect
+                                            value={formData.letreiro_principal_modo || 'FIXO'}
+                                            onChange={(val) => setFormData({ ...formData, letreiro_principal_modo: val as any })}
+                                            buttonClassName="w-full px-5 py-4 border-2 border-yellow-400 dark:border-zinc-700 rounded-2xl font-bold bg-white dark:bg-zinc-800 dark:text-zinc-100"
+                                            searchPlaceholder="Pesquisar efeito..."
+                                            options={[
+                                                { value: 'FIXO', label: 'FIXO' },
+                                                { value: 'ROLANTE', label: 'ROLANTE' }
+                                            ]}
+                                        />
                                     </div>
                                 </div>
                             </div>
@@ -3816,10 +3867,16 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             placeholder={`FRASE VIA ${i}`}
                                         />
                                         <div className="flex flex-col gap-2">
-                                            <select className="w-full px-5 py-3 border-2 border-slate-100 dark:border-zinc-700 rounded-xl font-bold bg-white dark:bg-zinc-800 dark:text-zinc-100 text-[10px]" value={(formData as any)[`via${i}_modo`]} onChange={e => setFormData({...formData, [`via${i}_modo`]: e.target.value})}>
-                                                <option value="FIXO">FIXO</option>
-                                                <option value="ROLANTE">ROLANTE</option>
-                                            </select>
+                                            <SearchableSelect
+                                                value={(formData as any)[`via${i}_modo`] || 'FIXO'}
+                                                onChange={(val) => setFormData({ ...formData, [`via${i}_modo`]: val })}
+                                                buttonClassName="w-full px-5 py-3 border-2 border-yellow-400 dark:border-zinc-700 rounded-xl font-bold bg-white dark:bg-zinc-800 dark:text-zinc-100 text-[10px]"
+                                                searchPlaceholder="Pesquisar efeito..."
+                                                options={[
+                                                    { value: 'FIXO', label: 'FIXO' },
+                                                    { value: 'ROLANTE', label: 'ROLANTE' }
+                                                ]}
+                                            />
                                         </div>
                                     </div>
                                 </div>

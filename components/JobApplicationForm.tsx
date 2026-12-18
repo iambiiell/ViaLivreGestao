@@ -23,6 +23,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { db, postgresClient } from '../services/database';
+import { SearchableSelect } from './SearchableSelect';
 import { JobApplication, AppNotification, User as AppUser, JobVacancy } from '../types';
 import { cpfMask, phoneMask, currencyMask, cepMask } from '../utils/masks';
 import VacanciesView from './VacanciesView';
@@ -687,29 +688,31 @@ const JobApplicationForm: React.FC<JobApplicationFormProps> = ({ onSuccess, addT
           <div className="space-y-6">
             <div>
               <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Cargo Desejado *</label>
-              <select 
-                className={inputClass('desired_position')} 
-                value={formData.desired_position || ''} 
-                onChange={e => setFormData({...formData, desired_position: e.target.value})}
-              >
-                <option value="">Selecione um cargo...</option>
-                {vacancies.length > 0 ? (
-                  vacancies.map(vacancy => (
-                    <option key={vacancy.id} value={vacancy.job_title}>
-                      {vacancy.job_title}
-                    </option>
-                  ))
-                ) : (
-                  <>
-                    <option value="Motorista">Motorista</option>
-                    <option value="Cobrador">Cobrador</option>
-                    <option value="Fiscal">Fiscal</option>
-                    <option value="Mecânico">Mecânico</option>
-                    <option value="Auxiliar de Limpeza">Auxiliar de Limpeza</option>
-                    <option value="Administrativo">Administrativo</option>
-                  </>
-                )}
-              </select>
+              <SearchableSelect
+                value={formData.desired_position || ''}
+                onChange={(val) => setFormData({ ...formData, desired_position: val })}
+                buttonClassName={inputClass('desired_position')}
+                placeholder="Selecione um cargo..."
+                emptyOptionLabel="Selecione um cargo..."
+                searchPlaceholder="Pesquisar cargo..."
+                allowClear
+                options={
+                  vacancies.length > 0
+                    ? vacancies.map(vacancy => ({
+                        value: vacancy.job_title,
+                        label: vacancy.job_title,
+                        sublabel: vacancy.company_name || undefined
+                      }))
+                    : [
+                        { value: 'Motorista', label: 'Motorista' },
+                        { value: 'Cobrador', label: 'Cobrador' },
+                        { value: 'Fiscal', label: 'Fiscal' },
+                        { value: 'Mecânico', label: 'Mecânico' },
+                        { value: 'Auxiliar de Limpeza', label: 'Auxiliar de Limpeza' },
+                        { value: 'Administrativo', label: 'Administrativo' }
+                      ]
+                }
+              />
             </div>
             
             <div>

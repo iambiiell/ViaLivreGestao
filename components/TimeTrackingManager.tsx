@@ -12,6 +12,8 @@ import { NotificationService } from '../services/NotificationService';
 import { pontoIndexedDB } from '../services/pontoIndexedDB';
 import { formatFixed } from '../utils/number';
 import { collectMissingFields } from '../utils/validation';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface TimeTrackingManagerProps {
   currentUser: User | null;
@@ -797,12 +799,10 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
 
       // Filtro de Busca (por data, dia ou observação)
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
         const formattedDate = item.dateStr.split('-').reverse().join('/');
-        const noteMatch = (item.entry?.notes || '').toLowerCase().includes(q);
-        const dayMatch = item.dayOfWeek.toLowerCase().includes(q);
-        const dateMatch = item.dateStr.includes(q) || formattedDate.includes(q);
-        if (!noteMatch && !dayMatch && !dateMatch) return false;
+        if (!matchesNormalizedSearch(searchQuery, item.entry?.notes, item.dayOfWeek, item.dateStr, formattedDate)) {
+          return false;
+        }
       }
 
       return true;
@@ -858,23 +858,30 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
           </div>
 
           <div className="flex items-center gap-3 w-full md:w-auto flex-wrap">
-            <div className="flex-1 min-w-[240px]">
-              <select
+            <div className="flex-1 min-w-[260px]">
+              <SearchableSelect
                 value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none focus:border-yellow-400"
-              >
-                <option value={currentUser?.id || ''}>Meu Ponto ({currentUser?.full_name || currentUser?.name})</option>
-                <optgroup label="Colaboradores Cadastrados">
-                  {users
+                onChange={(val) => setSelectedUserId(val)}
+                buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border border-slate-200 dark:border-zinc-700 outline-none focus:border-yellow-400"
+                placeholder="Selecione o colaborador..."
+                searchPlaceholder="Pesquisar por nome, CPF, matrícula ou cargo..."
+                options={[
+                  ...(currentUser ? [{
+                    value: currentUser.id,
+                    label: `Meu Ponto (${currentUser.full_name || currentUser.name})`,
+                    sublabel: [currentUser.job_title || currentUser.role, currentUser.registration_id ? `Mat: ${currentUser.registration_id}` : ''].filter(Boolean).join(' • ') || undefined,
+                    searchText: buildSearchText('meu ponto', currentUser.full_name, currentUser.name, currentUser.cpf, currentUser.registration_id, currentUser.job_title, currentUser.email)
+                  }] : []),
+                  ...users
                     .filter(u => u.id !== currentUser?.id)
-                    .map(u => (
-                      <option key={u.id} value={u.id}>
-                        {u.full_name || u.name} - {u.job_title || u.role} {u.registration_id ? `(Mat: ${u.registration_id})` : ''}
-                      </option>
-                    ))}
-                </optgroup>
-              </select>
+                    .map(u => ({
+                      value: u.id,
+                      label: `${u.full_name || u.name} - ${u.job_title || u.role}`,
+                      sublabel: [u.registration_id ? `Mat: ${u.registration_id}` : '', u.cpf ? `CPF: ${u.cpf}` : ''].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(u.full_name, u.name, u.cpf, u.registration_id, u.job_title, u.role, u.email, u.phone)
+                    }))
+                ]}
+              />
             </div>
 
             <button
@@ -1236,27 +1243,29 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
               <div className="flex items-center gap-2 flex-wrap">
                 {periodPreset === 'month' && (
                   <div className="flex items-center gap-2">
-                    <select 
-                      className="bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-xl text-xs font-black uppercase border border-slate-200 dark:border-zinc-700 outline-none dark:text-white" 
-                      value={filterMonth} 
-                      onChange={e => setFilterMonth(Number(e.target.value))}
-                    >
-                      {Array.from({ length: 12 }).map((_, i) => (
-                        <option key={i + 1} value={i + 1}>
-                          {new Date(2025, i).toLocaleString('pt-BR', { month: 'long' }).toUpperCase()}
-                        </option>
-                      ))}
-                    </select>
+                    <SearchableSelect
+                      value={String(filterMonth)}
+                      onChange={(val) => setFilterMonth(Number(val))}
+                      searchPlaceholder="Pesquisar mês..."
+                      className="w-40"
+                      buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-xl text-xs font-black uppercase border-2 border-yellow-400/70 dark:border-zinc-700 outline-none focus:border-amber-400 dark:text-white transition-all"
+                      options={Array.from({ length: 12 }).map((_, i) => ({
+                        value: String(i + 1),
+                        label: new Date(2025, i).toLocaleString('pt-BR', { month: 'long' }).toUpperCase()
+                      }))}
+                    />
                     
-                    <select 
-                      className="bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-xl text-xs font-black uppercase border border-slate-200 dark:border-zinc-700 outline-none dark:text-white" 
-                      value={filterYear} 
-                      onChange={e => setFilterYear(Number(e.target.value))}
-                    >
-                      {[2024, 2025, 2026, 2027].map(y => (
-                        <option key={y} value={y}>{y}</option>
-                      ))}
-                    </select>
+                    <SearchableSelect
+                      value={String(filterYear)}
+                      onChange={(val) => setFilterYear(Number(val))}
+                      searchPlaceholder="Ano..."
+                      className="w-28"
+                      buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-xl text-xs font-black uppercase border-2 border-yellow-400/70 dark:border-zinc-700 outline-none focus:border-amber-400 dark:text-white transition-all"
+                      options={[2024, 2025, 2026, 2027].map(y => ({
+                        value: String(y),
+                        label: String(y)
+                      }))}
+                    />
                   </div>
                 )}
 
@@ -1634,19 +1643,21 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
 
               <div>
                 <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Motivo Principal *</label>
-                <select
+                <SearchableSelect
                   value={justificationReason}
-                  onChange={e => { clearJustError('reason'); setJustificationReason(e.target.value); }}
-                  className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border outline-none ${justErrors.has('reason') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
-                >
-                  <option value="Esquecimento de Ponto">Esquecimento de Registro</option>
-                  <option value="Falha no Sistema / Dispositivo">Problema Técnico no Dispositivo / Sistema</option>
-                  <option value="Atestado Médico / Consulta">Atestado Médico / Declaração de Saúde</option>
-                  <option value="Serviço Externo / Viagem">Trabalho Externo / Viagem a Serviço</option>
-                  <option value="Atraso Justificado / Trânsito">Atraso Justificado / Trânsito</option>
-                  <option value="Compensação de Horas">Compensação de Horas / Troca de Turno</option>
-                  <option value="Outros Motivos">Outros Motivos</option>
-                </select>
+                  onChange={(val) => { clearJustError('reason'); setJustificationReason(val); }}
+                  searchPlaceholder="Pesquisar motivo..."
+                  buttonClassName={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs px-4 py-3 rounded-2xl border-2 outline-none focus:border-amber-400 transition-all ${justErrors.has('reason') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                  options={[
+                    { value: 'Esquecimento de Ponto', label: 'Esquecimento de Registro' },
+                    { value: 'Falha no Sistema / Dispositivo', label: 'Problema Técnico no Dispositivo / Sistema' },
+                    { value: 'Atestado Médico / Consulta', label: 'Atestado Médico / Declaração de Saúde' },
+                    { value: 'Serviço Externo / Viagem', label: 'Trabalho Externo / Viagem a Serviço' },
+                    { value: 'Atraso Justificado / Trânsito', label: 'Atraso Justificado / Trânsito' },
+                    { value: 'Compensação de Horas', label: 'Compensação de Horas / Troca de Turno' },
+                    { value: 'Outros Motivos', label: 'Outros Motivos' }
+                  ]}
+                />
               </div>
 
               <div>
@@ -1756,19 +1767,22 @@ const TimeTrackingManager: React.FC<TimeTrackingManagerProps> = ({ currentUser, 
               )}
               <div>
                 <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Colaborador *</label>
-                <select
+                <SearchableSelect
                   disabled={!!editingEntry.id}
                   value={editingEntry.user_id || ''}
-                  onChange={e => { clearManualError('user_id'); setEditingEntry({ ...editingEntry, user_id: e.target.value }); }}
-                  className={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border outline-none ${manualErrors.has('user_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
-                >
-                  <option value="">Selecione o colaborador...</option>
-                  {users.map(u => (
-                    <option key={u.id} value={u.id}>
-                      {u.full_name || u.name} ({u.job_title || u.role})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => { clearManualError('user_id'); setEditingEntry({ ...editingEntry, user_id: val }); }}
+                  buttonClassName={`w-full bg-slate-50 dark:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs p-3 rounded-2xl border outline-none ${manualErrors.has('user_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-zinc-700'}`}
+                  placeholder="Selecione o colaborador..."
+                  emptyOptionLabel="Selecione o colaborador..."
+                  searchPlaceholder="Pesquisar por nome, CPF, matrícula ou cargo..."
+                  allowClear={!editingEntry.id}
+                  options={users.map(u => ({
+                    value: u.id,
+                    label: `${u.full_name || u.name} (${u.job_title || u.role})`,
+                    sublabel: [u.registration_id ? `Mat: ${u.registration_id}` : '', u.cpf ? `CPF: ${u.cpf}` : ''].filter(Boolean).join(' • ') || undefined,
+                    searchText: buildSearchText(u.full_name, u.name, u.cpf, u.registration_id, u.job_title, u.role, u.email, u.phone)
+                  }))}
+                />
               </div>
 
               <div>

@@ -4,6 +4,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { db, postgresClient } from '../services/database';
 import { Skin, Company, User } from '../types';
 import { collectMissingFields, isBlank } from '../utils/validation';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 
 interface SkinRepositoryProps {
   currentUser: User | null;
@@ -236,10 +238,19 @@ export default function SkinRepository({ currentUser, companies, skins, addToast
     setTimeout(() => setNotification(null), 3000);
   };
 
-  const filteredSkins = (skins || []).filter(skin => 
-    skin.skin_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    skin.bus_model.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredSkins = (skins || []).filter(skin => {
+    if (!searchTerm.trim()) return true;
+    const comp = companies.find(c => c.id === skin.company_id);
+    return matchesNormalizedSearch(
+      searchTerm,
+      skin.skin_name,
+      skin.bus_model,
+      comp?.name,
+      comp?.nome_fantasia,
+      comp?.razao_social,
+      comp?.cnpj
+    );
+  });
 
   return (
     <div className="p-6 bg-white dark:bg-zinc-950 min-h-screen text-slate-900 dark:text-white transition-colors">
@@ -396,16 +407,20 @@ export default function SkinRepository({ currentUser, companies, skins, addToast
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Empresa *</label>
-                  <select
+                  <SearchableSelect
                     value={newSkin.company_id}
-                    onChange={(e) => { clearUploadError('company_id'); setNewSkin({ ...newSkin, company_id: e.target.value }); }}
-                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${uploadErrors.has('company_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
-                  >
-                    <option value="">Selecione uma empresa</option>
-                    {companies.map(company => (
-                      <option key={company.id} value={company.id}>{company.name}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => { clearUploadError('company_id'); setNewSkin({ ...newSkin, company_id: val }); }}
+                    emptyOptionLabel="Selecione uma empresa"
+                    placeholder="Selecione uma empresa"
+                    searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                    buttonClassName={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-lg px-4 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${uploadErrors.has('company_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
+                    options={companies.map(company => ({
+                      value: company.id,
+                      label: company.nome_fantasia || company.name,
+                      sublabel: [company.razao_social, company.cnpj].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(company.name, company.nome_fantasia, company.razao_social, company.cnpj),
+                    }))}
+                  />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-500 dark:text-gray-400 mb-1">Arquivo (.png ou .dds) *</label>
@@ -488,16 +503,20 @@ export default function SkinRepository({ currentUser, companies, skins, addToast
                 </div>
                 <div>
                   <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Empresa *</label>
-                  <select
+                  <SearchableSelect
                     value={editingSkin.company_id}
-                    onChange={(e) => { clearEditError('company_id'); setEditingSkin({ ...editingSkin, company_id: e.target.value }); }}
-                    className={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${editErrors.has('company_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
-                  >
-                    <option value="">Selecione uma empresa</option>
-                    {companies.map(company => (
-                      <option key={company.id} value={company.id}>{company.name}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => { clearEditError('company_id'); setEditingSkin({ ...editingSkin, company_id: val }); }}
+                    emptyOptionLabel="Selecione uma empresa"
+                    placeholder="Selecione uma empresa"
+                    searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                    buttonClassName={`w-full bg-slate-50 dark:bg-[#2a2a2a] border rounded-xl px-4 py-3 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 ${editErrors.has('company_id') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-200 dark:border-gray-700'}`}
+                    options={companies.map(company => ({
+                      value: company.id,
+                      label: company.nome_fantasia || company.name,
+                      sublabel: [company.razao_social, company.cnpj].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(company.name, company.nome_fantasia, company.razao_social, company.cnpj),
+                    }))}
+                  />
                 </div>
                 <div>
                   <label className="block text-[10px] font-black uppercase text-slate-400 mb-1 ml-2">Nova Imagem (Opcional)</label>

@@ -25,6 +25,8 @@ import {
   matchesQuickStatus,
 } from '../utils/statusFilter';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText } from '../utils/search';
 
 interface CorporatePdfExportModalProps {
   isOpen: boolean;
@@ -288,23 +290,27 @@ export const CorporatePdfExportModal: React.FC<CorporatePdfExportModalProps> = (
               <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                 Empresa / Escopo Corporativo
               </label>
-              <div className="relative">
+              <div className="relative flex items-center">
                 <Building2
                   size={16}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-yellow-600 pointer-events-none"
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-yellow-600 pointer-events-none z-10"
                 />
-                <select
-                  value={companyId}
-                  onChange={e => setCompanyId(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs font-black uppercase text-slate-900 dark:text-zinc-100 outline-none focus:border-yellow-400"
-                >
-                  <option value="">Todo o Grupo ({companies.length} empresas)</option>
-                  {companies.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.nome_fantasia || c.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="w-full">
+                  <SearchableSelect
+                    value={companyId}
+                    onChange={setCompanyId}
+                    emptyOptionLabel={`Todo o Grupo (${companies.length} empresas)`}
+                    placeholder={`Todo o Grupo (${companies.length} empresas)`}
+                    searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                    buttonClassName="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs font-black uppercase text-slate-900 dark:text-zinc-100 outline-none focus:border-yellow-400"
+                    options={companies.map(c => ({
+                      value: c.id,
+                      label: c.nome_fantasia || c.name,
+                      sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj),
+                    }))}
+                  />
+                </div>
               </div>
             </div>
 

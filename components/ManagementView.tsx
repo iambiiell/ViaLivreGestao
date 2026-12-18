@@ -11,6 +11,8 @@ import TransportCard from './TransportCard';
 import { formatFixed } from '../utils/number';
 import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 import { runCascadeSyncForUpdate } from '../utils/cascadeSync';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 const SHIFTS = ['6x1', '5x1', '5x2', '12x36'];
 
@@ -573,12 +575,9 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
   };
 
   const filteredRubrics = useMemo(() => {
-    const cleanSearch = searchTerm.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    return rubrics.filter(r => {
-      const codeClean = String(r.code || '').toLowerCase();
-      const nameClean = String(r.name || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-      return codeClean.includes(cleanSearch) || nameClean.includes(cleanSearch);
-    }).sort((a,b) => a.name.localeCompare(b.name));
+    return rubrics.filter(r =>
+      matchesNormalizedSearch(searchTerm, r.code, r.name, r.type)
+    ).sort((a,b) => a.name.localeCompare(b.name));
   }, [rubrics, searchTerm]);
 
   return (
@@ -773,21 +772,20 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
               <div className="flex-1 sm:w-64">
                 <label className="text-[9px] font-black text-slate-400 uppercase ml-2 mb-1 block">Empresa a Customizar:</label>
-                <select
+                <SearchableSelect
                   value={selectedVtCompanyId}
-                  onChange={e => setSelectedVtCompanyId(e.target.value)}
-                  className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:ring-2 ring-yellow-400"
-                >
-                  {companies.length > 0 ? (
-                    companies.map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} {c.nome_fantasia ? `(${c.nome_fantasia})` : ''}
-                      </option>
-                    ))
-                  ) : (
-                    <option value="">Nenhuma empresa cadastrada</option>
-                  )}
-                </select>
+                  onChange={(val) => setSelectedVtCompanyId(val)}
+                  buttonClassName="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:ring-2 ring-yellow-400"
+                  placeholder="Nenhuma empresa cadastrada"
+                  searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                  disabled={companies.length === 0}
+                  options={companies.map(c => ({
+                    value: c.id,
+                    label: `${c.name}${c.nome_fantasia ? ` (${c.nome_fantasia})` : ''}`,
+                    sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                    searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj)
+                  }))}
+                />
               </div>
 
               <div className="sm:pt-5">
@@ -1473,13 +1471,14 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                           </div>
                           <div>
                               <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Escala Padrão *</label>
-                              <select 
-                                className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white ${roleErrors.has('standard_shift') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
-                                value={editingRole?.standard_shift} 
-                                onChange={e => { clearRoleError('standard_shift'); setEditingRole({...editingRole, standard_shift: e.target.value}); }}
-                              >
-                                  {SHIFTS.map(s => <option key={s} value={s}>{s}</option>)}
-                              </select>
+                              <SearchableSelect
+                                value={editingRole?.standard_shift || ''}
+                                onChange={(val) => { clearRoleError('standard_shift'); setEditingRole({ ...editingRole, standard_shift: val }); }}
+                                buttonClassName={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white ${roleErrors.has('standard_shift') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                                placeholder="Selecione..."
+                                searchPlaceholder="Pesquisar escala..."
+                                options={SHIFTS.map(s => ({ value: s, label: s }))}
+                              />
                           </div>
                       </div>
 
@@ -1577,15 +1576,18 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                           </div>
                           <div>
                               <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Classificação *</label>
-                              <select 
-                                className={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white ${rubricErrors.has('type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/20'}`} 
-                                value={editingRubric?.type} 
-                                onChange={e => { clearRubricError('type'); setEditingRubric({...editingRubric, type: e.target.value as any}); }}
-                              >
-                                  <option value="EARNING">PROVENTO</option>
-                                  <option value="DEDUCTION">DESCONTO</option>
-                                  <option value="INFO">INFORMATIVO / BASE</option>
-                              </select>
+                              <SearchableSelect
+                                value={editingRubric?.type || ''}
+                                onChange={(val) => { clearRubricError('type'); setEditingRubric({ ...editingRubric, type: val as any }); }}
+                                buttonClassName={`w-full px-5 py-4 bg-slate-50 dark:bg-zinc-900 border-2 rounded-2xl font-black outline-none focus:border-yellow-400 dark:text-white ${rubricErrors.has('type') ? 'border-red-500 ring-2 ring-red-500/20' : 'border-yellow-400/70 dark:border-zinc-700'}`}
+                                placeholder="Selecione..."
+                                searchPlaceholder="Pesquisar classificação..."
+                                options={[
+                                  { value: 'EARNING', label: 'PROVENTO' },
+                                  { value: 'DEDUCTION', label: 'DESCONTO' },
+                                  { value: 'INFO', label: 'INFORMATIVO / BASE' }
+                                ]}
+                              />
                           </div>
                       </div>
                       <div>
@@ -1634,21 +1636,23 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                             </div>
                             <div className="col-span-2">
                               <label className="block text-[9px] font-black text-slate-400 uppercase mb-1 ml-2">Calcular Condição sobre Qual Rubrica?</label>
-                              <select 
-                                className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-xl font-black outline-none focus:border-yellow-400 dark:text-white" 
-                                value={editingRubric?.condition_base_rubric_id || ''} 
-                                onChange={e => setEditingRubric({...editingRubric, condition_base_rubric_id: e.target.value || undefined})}
-                              >
-                                <option value="">[SALÁRIO BASE DO COLABORADOR]</option>
-                                {rubrics
+                              <SearchableSelect
+                                value={editingRubric?.condition_base_rubric_id || ''}
+                                onChange={(val) => setEditingRubric({ ...editingRubric, condition_base_rubric_id: val || undefined })}
+                                buttonClassName="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-900 border-2 border-yellow-400/20 rounded-xl font-black outline-none focus:border-yellow-400 dark:text-white text-xs"
+                                placeholder="[SALÁRIO BASE DO COLABORADOR]"
+                                emptyOptionLabel="[SALÁRIO BASE DO COLABORADOR]"
+                                searchPlaceholder="Pesquisar rubrica por código ou nome..."
+                                allowClear
+                                options={rubrics
                                   .filter(r => r.id !== editingRubric?.id)
-                                  .map(rub => (
-                                    <option key={rub.id} value={rub.id}>
-                                      [{rub.code}] {rub.name} ({rub.type === 'EARNING' ? 'Provento' : rub.type === 'DEDUCTION' ? 'Desconto' : 'Informativo'})
-                                    </option>
-                                  ))
-                                }
-                              </select>
+                                  .map(rub => ({
+                                    value: rub.id,
+                                    label: `[${rub.code}] ${rub.name}`,
+                                    sublabel: rub.type === 'EARNING' ? 'Provento' : rub.type === 'DEDUCTION' ? 'Desconto' : 'Informativo',
+                                    searchText: buildSearchText(rub.code, rub.name, rub.type)
+                                  }))}
+                              />
                             </div>
                           </div>
                         )}

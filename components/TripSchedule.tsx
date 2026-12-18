@@ -4,6 +4,8 @@ import { Clock, User as UserIcon, Bus, ArrowRight, Pencil, Plus, X, Save, Trash2
 import { db, generateUUID } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
 import { collectMissingFields } from '../utils/validation';
+import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface TripScheduleProps {
   trips: Trip[];
@@ -519,7 +521,24 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
       if (!t.trip_date) return false;
       const tDateOnly = t.trip_date.split('T')[0];
       const matchesDate = tDateOnly === filterDate;
-      const matchesSearch = !searchTerm || (t.driver_name || '').toLowerCase().includes(searchTerm.toLowerCase());
+      const driverObj = drivers.find(d => d.id === t.driver_id);
+      const vehicleObj = vehicles.find(v => v.prefix === t.bus_number);
+      const routeObj = routes.find(r => r.id === t.route_id);
+      const matchesSearch = !searchTerm || matchesNormalizedSearch(
+        searchTerm,
+        t.driver_name,
+        driverObj?.full_name,
+        driverObj?.name,
+        driverObj?.cpf,
+        driverObj?.registration_id,
+        t.conductor_name,
+        t.bus_number,
+        vehicleObj?.plate,
+        routeObj?.prefixo_linha,
+        routeObj?.origin,
+        routeObj?.destination,
+        routeObj?.name
+      );
       const matchesRoute = !filterRouteId || t.route_id === filterRouteId;
       const matchesDirection = !filterDirection || t.direction === filterDirection;
       return matchesDate && matchesSearch && matchesRoute && matchesDirection;
@@ -529,7 +548,7 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
       if (dirA !== dirB) return dirA.localeCompare(dirB);
       return (a.departure_time || '').localeCompare(b.departure_time || '');
     });
-  }, [trips, filterDate, searchTerm, filterRouteId, filterDirection]);
+  }, [trips, drivers, vehicles, routes, filterDate, searchTerm, filterRouteId, filterDirection]);
 
   const displayItems = useMemo(() => {
     if (!filterRouteId) return filteredTrips.map(t => ({ type: 'trip', data: t }));
@@ -740,14 +759,21 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                   <div className="col-span-full bg-slate-50 dark:bg-zinc-800/70 p-4 rounded-3xl border border-slate-200 dark:border-zinc-700/80 flex flex-col sm:flex-row gap-4 items-center">
                     <div className="flex-1 w-full">
                       <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider mb-1.5 ml-1">Filtrar por Empresa</label>
-                      <select 
-                        value={filterCompanyId || ''} 
-                        onChange={e => setFilterCompanyId(e.target.value)}
-                        className="w-full pl-4 pr-8 py-3 bg-white dark:bg-zinc-900 rounded-2xl text-xs font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-sm outline-none"
-                      >
-                        <option value="">Todas as Empresas</option>
-                        {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>)}
-                      </select>
+                      <SearchableSelect
+                        value={filterCompanyId || ''}
+                        onChange={(val) => setFilterCompanyId(val)}
+                        buttonClassName="w-full pl-4 pr-3 py-3 bg-white dark:bg-zinc-900 rounded-2xl text-xs font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-sm outline-none"
+                        placeholder="Todas as Empresas"
+                        emptyOptionLabel="Todas as Empresas"
+                        searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                        allowClear
+                        options={companies.map(c => ({
+                          value: c.id,
+                          label: c.nome_fantasia || c.name || c.razao_social || '',
+                          sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                          searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj)
+                        }))}
+                      />
                     </div>
                     <div className="flex items-center gap-3 px-4 py-3 bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-700 shadow-sm self-stretch sm:self-end">
                       <input 
@@ -762,25 +788,36 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                   </div>
                   <div className="relative">
                       <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-400" size={18} />
-                      <input type="text" placeholder="Buscar motorista..." value={searchTerm || ''} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold outline-none text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner" />
+                      <input type="text" placeholder="Buscar motorista, veículo ou linha..." value={searchTerm || ''} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold outline-none text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner" />
                   </div>
-                  <select 
-                    value={filterRouteId || ''} 
-                    onChange={e => setFilterRouteId(e.target.value)}
-                    className="pl-4 pr-8 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner outline-none"
-                  >
-                    <option value="">Todas as Rotas</option>
-                    {(filterCompanyId && !ignoreCompanyFilter ? routes.filter(r => r.company_id === filterCompanyId) : routes).map(r => <option key={r.id} value={r.id}>{r.prefixo_linha} - {r.origin} x {r.destination}</option>)}
-                  </select>
-                  <select 
-                    value={filterDirection || ''} 
-                    onChange={e => setFilterDirection(e.target.value as any)}
-                    className="pl-4 pr-8 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner outline-none"
-                  >
-                    <option value="">Todos Sentidos</option>
-                    <option value="IDA">IDA</option>
-                    <option value="VOLTA">VOLTA</option>
-                  </select>
+                  <SearchableSelect
+                    value={filterRouteId || ''}
+                    onChange={(val) => setFilterRouteId(val)}
+                    buttonClassName="w-full h-full pl-4 pr-3 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner outline-none"
+                    placeholder="Todas as Rotas"
+                    emptyOptionLabel="Todas as Rotas"
+                    searchPlaceholder="Pesquisar linha por código, origem ou destino..."
+                    allowClear
+                    options={(filterCompanyId && !ignoreCompanyFilter ? routes.filter(r => r.company_id === filterCompanyId) : routes).map(r => ({
+                      value: r.id,
+                      label: `${r.prefixo_linha} - ${r.origin} x ${r.destination}`,
+                      sublabel: r.empresa_autuante || undefined,
+                      searchText: buildSearchText(r.prefixo_linha, r.code, r.origin, r.destination, r.empresa_autuante, r.via1, r.via2, r.via3, ...(r.stops || []))
+                    }))}
+                  />
+                  <SearchableSelect
+                    value={filterDirection || ''}
+                    onChange={(val) => setFilterDirection(val as any)}
+                    buttonClassName="w-full h-full pl-4 pr-3 py-4 bg-slate-50 dark:bg-zinc-800 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border-2 border-yellow-400/70 dark:border-zinc-700 shadow-inner outline-none focus:border-amber-400 transition-all"
+                    placeholder="Todos Sentidos"
+                    emptyOptionLabel="Todos Sentidos"
+                    searchPlaceholder="Pesquisar sentido..."
+                    allowClear
+                    options={[
+                      { value: 'IDA', label: 'IDA' },
+                      { value: 'VOLTA', label: 'VOLTA' }
+                    ]}
+                  />
                   <input id="tour-trips-date-picker" type="date" className="pl-6 pr-4 py-4 bg-slate-50 dark:bg-zinc-900 rounded-2xl text-sm font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-zinc-700 shadow-inner" value={filterDate || ''} onChange={(e) => setFilterDate(e.target.value)} />
               </div>
           </div>
@@ -1261,11 +1298,9 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                           <div className="col-span-full bg-slate-50 dark:bg-zinc-900 p-6 rounded-3xl border border-slate-100 dark:border-zinc-800 space-y-4">
                               <div>
                                   <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2 transition-colors">Empresa para Consulta *</label>
-                                  <select 
-                                      className="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-white dark:bg-zinc-950 dark:text-zinc-100 shadow-sm outline-none"
+                                  <SearchableSelect
                                       value={formData.company_id || ''}
-                                      onChange={e => {
-                                          const newCompanyId = e.target.value;
+                                      onChange={(newCompanyId) => {
                                           setFormData({
                                               ...formData,
                                               company_id: newCompanyId,
@@ -1283,10 +1318,18 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                               direction: ''
                                           });
                                       }}
-                                  >
-                                      <option value="">Todas as Empresas</option>
-                                      {companies.map(c => <option key={c.id} value={c.id}>{c.nome_fantasia || c.name}</option>)}
-                                  </select>
+                                      buttonClassName="w-full px-5 py-4 border-2 border-slate-100 dark:border-zinc-800 rounded-2xl font-bold bg-white dark:bg-zinc-950 dark:text-zinc-100 shadow-sm outline-none"
+                                      placeholder="Todas as Empresas"
+                                      emptyOptionLabel="Todas as Empresas"
+                                      searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                                      allowClear
+                                      options={companies.map(c => ({
+                                          value: c.id,
+                                          label: c.nome_fantasia || c.name || c.razao_social || '',
+                                          sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                                          searchText: buildSearchText(c.nome_fantasia, c.name, c.razao_social, c.cnpj)
+                                      }))}
+                                  />
                               </div>
                               <div className="flex items-center gap-3 px-4 py-2">
                                   <input 
@@ -1327,11 +1370,19 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                   />
                                   {activeDropdown === 'route' && modalRoutes && formData.route_search && !formData.route_id && (
                                       <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
-                                          {modalRoutes.filter(r => 
-                                              !formData.route_search.trim() ||
-                                              (r.prefixo_linha || '').includes(formData.route_search.trim()) || 
-                                              (r.origin || '').toUpperCase().includes(formData.route_search.trim()) || 
-                                              (r.destination || '').toUpperCase().includes(formData.route_search.trim())
+                                          {modalRoutes.filter(r =>
+                                              matchesNormalizedSearch(
+                                                formData.route_search,
+                                                r.prefixo_linha,
+                                                r.code,
+                                                r.origin,
+                                                r.destination,
+                                                r.via1,
+                                                r.via2,
+                                                r.via3,
+                                                ...(r.stops || []),
+                                                r.empresa_autuante
+                                              )
                                           ).map(r => {
                                               const isAllCompanies = !formData.company_id || formData.company_id === '' || Boolean(formData.ignore_company_filter);
                                               const associatedVehicle = !isAllCompanies 
@@ -1481,10 +1532,15 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                               const aLinked = formData.route_id && (a.route_id === formData.route_id || (a as any).default_route_id === formData.route_id) ? 1 : 0;
                                               const bLinked = formData.route_id && (b.route_id === formData.route_id || (b as any).default_route_id === formData.route_id) ? 1 : 0;
                                               return bLinked - aLinked;
-                                          }).filter(v => 
-                                              !formData.bus_search.trim() ||
-                                              (v.prefix || '').includes(formData.bus_search.trim()) || 
-                                              (v.plate || '').toUpperCase().includes(formData.bus_search.trim())
+                                          }).filter(v =>
+                                              matchesNormalizedSearch(
+                                                formData.bus_search,
+                                                v.prefix,
+                                                v.plate,
+                                                v.chassis,
+                                                v.model,
+                                                v.company_name
+                                              )
                                           ).map(v => (
                                               <button key={v.id} onClick={() => {
                                                   const vehCobradorId = v.conductor_id || (v as any).default_conductor_id;
@@ -1532,9 +1588,16 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                   />
                                   {activeDropdown === 'fiscal' && modalFiscals && formData.fiscal_search && !formData.fiscal_id && (
                                       <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
-                                          {modalFiscals.filter(f => 
-                                              !formData.fiscal_search.trim() ||
-                                              (f.full_name || f.name || '').toUpperCase().includes(formData.fiscal_search.trim())
+                                          {modalFiscals.filter(f =>
+                                              matchesNormalizedSearch(
+                                                formData.fiscal_search,
+                                                f.full_name,
+                                                f.name,
+                                                f.cpf,
+                                                f.registration_id,
+                                                f.phone,
+                                                f.email
+                                              )
                                           ).map(f => (
                                               <button key={f.id} onClick={() => { setFormData({...formData, fiscal_id: f.id, fiscal_search: ''}); setActiveDropdown(null); }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-zinc-800 border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors">
                                                   <p className="text-xs font-black text-slate-900 dark:text-white uppercase">{f.full_name || f.name}</p>
@@ -1565,9 +1628,17 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                   />
                                   {activeDropdown === 'driver' && modalDrivers && formData.driver_search && !formData.driver_id && (
                                       <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
-                                          {modalDrivers.filter(d => 
-                                              !formData.driver_search.trim() ||
-                                              (d.full_name || d.name || '').toUpperCase().includes(formData.driver_search.trim())
+                                          {modalDrivers.filter(d =>
+                                              matchesNormalizedSearch(
+                                                formData.driver_search,
+                                                d.full_name,
+                                                d.name,
+                                                d.cpf,
+                                                d.registration_id,
+                                                d.phone,
+                                                d.email,
+                                                d.license_type
+                                              )
                                           ).map(d => {
                                               const points = userFines
                                                   .filter(f => f.user_id === d.id && f.status !== 'RECURSO')
@@ -1623,9 +1694,16 @@ const TripSchedule: React.FC<TripScheduleProps> = ({
                                   />
                                   {activeDropdown === 'conductor' && modalConductors && formData.conductor_search && !formData.conductor_id && (
                                       <div role="listbox" className="no-glass absolute z-[200] w-full mt-2 bg-white dark:bg-zinc-900 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl shadow-2xl max-h-48 overflow-y-auto custom-scrollbar">
-                                          {modalConductors.filter(c => 
-                                              !formData.conductor_search.trim() ||
-                                              (c.full_name || c.name || '').toUpperCase().includes(formData.conductor_search.trim())
+                                          {modalConductors.filter(c =>
+                                              matchesNormalizedSearch(
+                                                formData.conductor_search,
+                                                c.full_name,
+                                                c.name,
+                                                c.cpf,
+                                                c.registration_id,
+                                                c.phone,
+                                                c.email
+                                              )
                                           ).map(c => (
                                               <button key={c.id} onClick={() => { setFormData({...formData, conductor_id: c.id, conductor_search: ''}); setActiveDropdown(null); }} className="w-full px-6 py-4 text-left hover:bg-yellow-50 dark:hover:bg-zinc-800 border-b border-slate-100 dark:border-zinc-800 last:border-0 transition-colors">
                                                   <p className="text-xs font-black text-slate-900 dark:text-white uppercase">{c.full_name || c.name}</p>

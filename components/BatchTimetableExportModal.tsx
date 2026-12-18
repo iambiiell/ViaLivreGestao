@@ -27,6 +27,8 @@ import { postgresClient } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { computePosterTypographyMetrics } from '../utils/timetableFit';
+import { SearchableSelect } from './SearchableSelect';
+import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 import {
   captureElementToPngDataUrl,
   createDocumentTitleProgressTracker,
@@ -280,22 +282,27 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
   // Filtered routes organized and sorted identically to the main RouteManager screen
   const filteredRoutes = useMemo(() => {
-    const term = searchTerm.toLowerCase().trim();
-    if (!term) return companyScopedRoutes;
+    if (!searchTerm.trim()) return companyScopedRoutes;
     return companyScopedRoutes.filter(r => {
-      const matchesPrefix = (r.prefixo_linha || '').toLowerCase().includes(term);
-      const matchesOrigin = (r.origin || '').toLowerCase().includes(term);
-      const matchesDest = (r.destination || '').toLowerCase().includes(term);
-      const matchesType = (r.route_type || '').toLowerCase().includes(term);
-      const matchesAutuante = (r.empresa_autuante || '').toLowerCase().includes(term);
       const comp = companies.find(c => c.id === r.company_id || c.id === r.empresa_autuante_id);
-      const matchesComp = Boolean(
-        comp &&
-          ((comp.name || '').toLowerCase().includes(term) ||
-            (comp.nome_fantasia || '').toLowerCase().includes(term) ||
-            (comp.razao_social || '').toLowerCase().includes(term))
+      return matchesNormalizedSearch(
+        searchTerm,
+        r.prefixo_linha,
+        r.code,
+        r.name,
+        r.origin,
+        r.destination,
+        r.via1,
+        r.via2,
+        r.via3,
+        ...(r.stops || []),
+        r.route_type,
+        r.empresa_autuante,
+        comp?.name,
+        comp?.nome_fantasia,
+        comp?.razao_social,
+        comp?.cnpj
       );
-      return matchesPrefix || matchesOrigin || matchesDest || matchesType || matchesAutuante || matchesComp;
     });
   }, [companyScopedRoutes, searchTerm, companies]);
 
@@ -953,28 +960,29 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               <span className="text-[10px] font-black uppercase text-slate-400 shrink-0 whitespace-nowrap">
                 Empresa Atuante:
               </span>
-              <select
-                value={selectedCompanyId}
-                onChange={(e) => handleChangeActingCompany(e.target.value)}
-                disabled={isExporting}
-                className="flex-1 min-w-0 text-xs font-black text-slate-800 dark:text-zinc-100 bg-transparent outline-none cursor-pointer truncate"
-                title="Selecione a empresa atuante que será aplicada no cabeçalho, logo e SAC das grades exportadas"
-              >
-                <option value="AUTO" className="dark:bg-zinc-900">
-                  Automático (Empresa vinculada à rota)
-                </option>
-                {[...companies]
-                  .sort((a, b) =>
-                    (a.nome_fantasia || a.name || a.razao_social || '').localeCompare(
-                      b.nome_fantasia || b.name || b.razao_social || ''
+              <div className="flex-1 min-w-0">
+                <SearchableSelect
+                  value={selectedCompanyId === 'AUTO' ? '' : selectedCompanyId}
+                  onChange={(val) => handleChangeActingCompany(val || 'AUTO')}
+                  disabled={isExporting}
+                  emptyOptionLabel="Automático (Empresa vinculada à rota)"
+                  placeholder="Automático (Empresa vinculada à rota)"
+                  searchPlaceholder="Pesquisar empresa por nome, razão social ou CNPJ..."
+                  buttonClassName="w-full text-xs font-black text-slate-800 dark:text-zinc-100 bg-transparent outline-none cursor-pointer truncate py-0.5"
+                  options={[...companies]
+                    .sort((a, b) =>
+                      (a.nome_fantasia || a.name || a.razao_social || '').localeCompare(
+                        b.nome_fantasia || b.name || b.razao_social || ''
+                      )
                     )
-                  )
-                  .map((c) => (
-                  <option key={c.id} value={c.id} className="dark:bg-zinc-900">
-                    {c.nome_fantasia || c.name || c.razao_social}
-                  </option>
-                ))}
-              </select>
+                    .map((c) => ({
+                      value: c.id,
+                      label: c.nome_fantasia || c.name || c.razao_social || '',
+                      sublabel: [c.razao_social, c.cnpj].filter(Boolean).join(' • ') || undefined,
+                      searchText: buildSearchText(c.name, c.nome_fantasia, c.razao_social, c.cnpj),
+                    }))}
+                />
+              </div>
             </div>
 
             {/* Quick Configuration Options */}

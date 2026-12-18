@@ -6,6 +6,8 @@ import { db } from '../services/database';
 import { formatDate } from '../utils/dateFormatter';
 import { toNum, formatFixed } from '../utils/number';
 import { isBlank } from '../utils/validation';
+import { buildSearchText } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 declare const html2pdf: any;
 
@@ -417,16 +419,23 @@ const PayrollManager: React.FC<{ users: User[], companies: Company[], addToast: 
               <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                   <div className="md:col-span-2">
                       <label className="block text-[9px] font-black text-black uppercase mb-2 ml-2">Colaborador (Busca por Nome para UUID) *</label>
-                      <select 
-                        className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold dark:text-white outline-none"
+                      <SearchableSelect
                         value={selectedUserId || ''}
-                        onChange={e => setSelectedUserId(e.target.value)}
-                      >
-                          <option value="">Selecione o nome do funcionário...</option>
-                          {users.sort((a,b) => (a.full_name||'').localeCompare(b.full_name||'')).map((u, idx) => (
-                              <option key={u.id || idx} value={u.id}>{u.full_name?.toUpperCase()}</option>
-                          ))}
-                      </select>
+                        onChange={(val) => setSelectedUserId(val)}
+                        buttonClassName="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-950 border-2 border-yellow-400 rounded-2xl font-bold dark:text-white outline-none text-xs"
+                        placeholder="Selecione o nome do funcionário..."
+                        emptyOptionLabel="Selecione o nome do funcionário..."
+                        searchPlaceholder="Pesquisar colaborador por nome, CPF, matrícula ou cargo..."
+                        allowClear
+                        options={[...users]
+                          .sort((a, b) => (a.full_name || a.name || '').localeCompare(b.full_name || b.name || ''))
+                          .map((u) => ({
+                            value: u.id,
+                            label: (u.full_name || u.name || '').toUpperCase(),
+                            sublabel: [u.registration_id ? `Mat: ${u.registration_id}` : '', u.cpf ? `CPF: ${u.cpf}` : '', u.job_title].filter(Boolean).join(' • ') || undefined,
+                            searchText: buildSearchText(u.full_name, u.name, u.cpf, u.registration_id, u.job_title, u.email, u.phone)
+                          }))}
+                      />
                       {selectedUser && (
                         <p className="mt-2 ml-2 text-[8px] font-mono text-indigo-500 font-bold">VÍNCULO UUID: {selectedUser.id}</p>
                       )}

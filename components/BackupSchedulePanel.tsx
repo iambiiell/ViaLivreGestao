@@ -25,6 +25,7 @@ import { safeLocalStorage } from '../utils/storage';
 import { generateFullBackupBundle, downloadBackupNow } from '../utils/backupExport';
 import { triggerSafeFileDownload } from '../utils/backgroundExport';
 import { apiUrl } from '../utils/api';
+import { SearchableSelect } from './SearchableSelect';
 
 export type BackupFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY';
 export type BackupDestination = 'DOWNLOAD' | 'CLOUD';
@@ -747,18 +748,21 @@ export const BackupSchedulePanel: React.FC<BackupSchedulePanelProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <select
+              <SearchableSelect
                 value={config.preferredHour}
-                onChange={(e) => setConfig(prev => ({ ...prev, preferredHour: e.target.value }))}
-                className="w-full px-4 py-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-black uppercase outline-none focus:border-yellow-400 dark:text-zinc-100"
-              >
-                <option value="00:00">00:00 (Meia-noite)</option>
-                <option value="02:00">02:00 (Madrugada)</option>
-                <option value="03:00">03:00 (Recomendado)</option>
-                <option value="05:00">05:00 (Início Turno)</option>
-                <option value="12:00">12:00 (Almoço)</option>
-                <option value="22:00">22:00 (Fim de Turno)</option>
-              </select>
+                onChange={(val) => setConfig(prev => ({ ...prev, preferredHour: val }))}
+                className="w-full"
+                buttonClassName="w-full px-4 py-2.5 bg-white dark:bg-zinc-900 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl text-xs font-black uppercase outline-none focus:border-yellow-400 dark:text-zinc-100"
+                searchPlaceholder="Pesquisar horário..."
+                options={[
+                  { value: '00:00', label: '00:00 (Meia-noite)' },
+                  { value: '02:00', label: '02:00 (Madrugada)' },
+                  { value: '03:00', label: '03:00 (Recomendado)' },
+                  { value: '05:00', label: '05:00 (Início Turno)' },
+                  { value: '12:00', label: '12:00 (Almoço)' },
+                  { value: '22:00', label: '22:00 (Fim de Turno)' }
+                ]}
+              />
             </div>
           </div>
         </div>

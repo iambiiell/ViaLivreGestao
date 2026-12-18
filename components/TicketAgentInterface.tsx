@@ -9,6 +9,8 @@ import TicketVoucher from './TicketVoucher';
 import { downloadTicket as generateTicketPdf } from './TicketGenerator';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toNum, formatFixed } from '../utils/number';
+import { buildSearchText, matchesNormalizedSearch, normalizeSearchAlnum } from '../utils/search';
+import { SearchableSelect } from './SearchableSelect';
 
 interface PassengerForm {
     full_name: string;
@@ -393,7 +395,7 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
     }
   }, [initialPassengerData]);
 
-  const normalize = (str: string) => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const normalize = (str: string) => normalizeSearchAlnum(str).toUpperCase();
 
   const availableOrigins = useMemo(() => {
     const points = new Set<string>();
@@ -412,9 +414,8 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
     });
 
     const list = Array.from(points).filter(Boolean).sort();
-    if (!originSearch) return list;
-    const nSearch = normalize(originSearch);
-    return list.filter(o => normalize(o).startsWith(nSearch));
+    if (!originSearch.trim()) return list;
+    return list.filter(o => matchesNormalizedSearch(originSearch, o));
   }, [cities, routes, originSearch]);
 
   const availableDestinations = useMemo(() => {
@@ -434,9 +435,8 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
     });
 
     const list = Array.from(points).filter(Boolean).sort();
-    if (!destinationSearch) return list;
-    const nSearch = normalize(destinationSearch);
-    return list.filter(d => normalize(d).startsWith(nSearch));
+    if (!destinationSearch.trim()) return list;
+    return list.filter(d => matchesNormalizedSearch(destinationSearch, d));
   }, [cities, routes, destinationSearch]);
 
   const filteredRoutes = useMemo(() => {
@@ -454,7 +454,7 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
 
         // If line search is provided, filter by it first
         if (lSearch) {
-          const matchesLine = rPrefix.includes(lSearch) || rName.includes(lSearch);
+          const matchesLine = matchesNormalizedSearch(lineSearchTerm, r.prefixo_linha, r.code, r.name, r.origin, r.destination, r.via1, r.via2, r.via3, ...(r.stops || []));
           if (!matchesLine) return false;
         }
 
@@ -1309,22 +1309,22 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
             <div className="p-8 space-y-6">
               <div>
                 <label className="block text-[10px] font-black text-slate-400 uppercase mb-2 ml-2">Guichê Ativo *</label>
-                <select 
-                  className="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-bold outline-none focus:border-yellow-400 transition-all dark:text-white appearance-none h-14"
+                <SearchableSelect
                   value={selectedBoothId}
-                  onChange={(e) => {
-                    const id = e.target.value;
+                  onChange={(id) => {
                     setSelectedBoothId(id);
                     localStorage.setItem(`vialivre_booth_${currentUser?.id || 'default'}`, id);
                   }}
-                >
-                  <option value="" disabled>Selecione um guichê...</option>
-                  {ticketBooths.filter(b => b.active).map(booth => (
-                    <option key={booth.id} value={booth.id}>
-                      {booth.name.toUpperCase()} ({booth.address_city})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Selecione um guichê..."
+                  searchPlaceholder="Pesquisar guichê por nome, cidade, CNPJ..."
+                  buttonClassName="w-full px-5 py-4 bg-slate-50 dark:bg-zinc-800 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-2xl font-bold text-sm outline-none focus:border-amber-400 transition-all dark:text-white min-h-14"
+                  options={ticketBooths.filter(b => b.active).map(booth => ({
+                    value: booth.id,
+                    label: `${booth.name.toUpperCase()} (${booth.address_city})`,
+                    sublabel: [booth.cnpj, booth.address_street ? `${booth.address_street}, ${booth.address_number}` : ''].filter(Boolean).join(' • ') || undefined,
+                    searchText: buildSearchText(booth.name, booth.address_city, booth.address_state, booth.cnpj, booth.ie, booth.address_street, booth.phone)
+                  }))}
+                />
               </div>
 
               {selectedBooth && (
@@ -1473,18 +1473,28 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                                            </td>
                                        </tr>
                                    ) : allSales.filter(s => 
-                                       normalize(s.passenger_name || '').includes(normalize(historySearchTerm)) ||
-                                       (s.passenger_cpf || '').includes(historySearchTerm) ||
-                                       s.id.includes(historySearchTerm)
+                                       !historySearchTerm.trim() || matchesNormalizedSearch(
+                                         historySearchTerm,
+                                         s.passenger_name,
+                                         s.passenger_cpf,
+                                         s.passenger_phone,
+                                         s.passenger_email,
+                                         s.id
+                                       )
                                    ).length === 0 ? (
                                        <tr>
                                            <td colSpan={6} className="px-6 py-20 text-center text-slate-400 font-black uppercase text-[10px] italic tracking-widest opacity-40">Nenhuma venda encontrada para os filtros aplicados.</td>
                                        </tr>
                                    ) : (
                                        allSales.filter(s => 
-                                           normalize(s.passenger_name || '').includes(normalize(historySearchTerm)) ||
-                                           (s.passenger_cpf || '').includes(historySearchTerm) ||
-                                           s.id.includes(historySearchTerm)
+                                           !historySearchTerm.trim() || matchesNormalizedSearch(
+                                             historySearchTerm,
+                                             s.passenger_name,
+                                             s.passenger_cpf,
+                                             s.passenger_phone,
+                                             s.passenger_email,
+                                             s.id
+                                           )
                                        ).map(sale => (
                                            <tr key={sale.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors">
                                                <td className="px-6 py-4">
@@ -1811,11 +1821,10 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                           {selectedRoute?.sections && selectedRoute.sections.length > 0 && (
                             <div className="bg-slate-50 dark:bg-zinc-900 p-6 rounded-[2rem] border-2 border-yellow-400 mb-6 shadow-sm">
                                 <label className="block text-[10px] font-black text-indigo-500 uppercase mb-2 ml-2 tracking-widest">Trecho / Seção Selecionada</label>
-                                <select 
-                                    className="w-full px-6 py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-xs outline-none focus:border-yellow-400 dark:text-white uppercase transition-all"
-                                    value={selectedSectionIndex}
-                                    onChange={(e) => {
-                                        const newIndex = Number(e.target.value);
+                                <SearchableSelect
+                                    value={String(selectedSectionIndex)}
+                                    onChange={(val) => {
+                                        const newIndex = Number(val);
                                         setSelectedSectionIndex(newIndex);
                                         if (newIndex !== -1 && selectedRoute.sections) {
                                             const s = selectedRoute.sections[newIndex];
@@ -1826,12 +1835,21 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                                             setDestinationSearch(selectedRoute.destination.toUpperCase());
                                         }
                                     }}
-                                >
-                                    <option value={-1}>{selectedRoute.origin} - {selectedRoute.destination} (Rota Completa)</option>
-                                    {selectedRoute.sections.map((s, idx) => (
-                                        <option key={idx} value={idx}>{s.origin} - {s.destination} (R$ {formatFixed(toNum(s.price) + toNum(s.toll) + toNum(s.boarding_fee))})</option>
-                                    ))}
-                                </select>
+                                    searchPlaceholder="Pesquisar trecho por origem ou destino..."
+                                    buttonClassName="w-full px-5 py-4 bg-white dark:bg-zinc-800 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-2xl font-black text-xs outline-none focus:border-amber-400 dark:text-white uppercase transition-all"
+                                    options={[
+                                        {
+                                            value: '-1',
+                                            label: `${selectedRoute.origin} - ${selectedRoute.destination} (Rota Completa)`,
+                                            searchText: buildSearchText(selectedRoute.origin, selectedRoute.destination, 'Rota Completa')
+                                        },
+                                        ...selectedRoute.sections.map((s, idx) => ({
+                                            value: String(idx),
+                                            label: `${s.origin} - ${s.destination} (R$ ${formatFixed(toNum(s.price) + toNum(s.toll) + toNum(s.boarding_fee))})`,
+                                            searchText: buildSearchText(s.origin, s.destination)
+                                        }))
+                                    ]}
+                                />
                             </div>
                           )}
 
