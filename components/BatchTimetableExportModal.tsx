@@ -26,7 +26,7 @@ import JSZip from 'jszip';
 import { postgresClient } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
-import { computePosterTypographyMetrics } from '../utils/timetableFit';
+import { computePosterTypographyMetrics, getValidRouteSections, orderScheduleTimesWithSections, ScheduleEntryLike } from '../utils/timetableFit';
 import { SearchableSelect } from './SearchableSelect';
 import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 import {
@@ -232,6 +232,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           return 0;
         }
       })(),
+      sectionCount: getValidRouteSections(renderingRoute.route.sections).length,
       tariffText: `Tarifa: R$ ${renderingRoute.tariff}`,
       contactPhone: renderingRoute.contactPhone,
       contactEmail: renderingRoute.contactEmail,
@@ -355,12 +356,9 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
   // Helper to fetch schedule for a single route
   const fetchRouteSchedule = async (route: BusRoute, isSimultaneous = false): Promise<ParsedRouteSchedule> => {
-    let weekdaysIda: string[] = [];
-    let weekdaysVolta: string[] = [];
-    let saturdayIda: string[] = [];
-    let saturdayVolta: string[] = [];
-    let sundayIda: string[] = [];
-    let sundayVolta: string[] = [];
+    const weekdaysEntries: ScheduleEntryLike[] = [];
+    const saturdayEntries: ScheduleEntryLike[] = [];
+    const sundayEntries: ScheduleEntryLike[] = [];
 
     try {
       const { data, error } = await postgresClient
@@ -370,21 +368,22 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
       if (!error && Array.isArray(data) && data.length > 0) {
         data.forEach((row: any) => {
+          const rowSection = typeof row.section_name === 'string' ? row.section_name : undefined;
           if (row.schedule && typeof row.schedule === 'object') {
-            const extractItems = (arr: any[], targetIda: string[], targetVolta: string[]) => {
+            const extractItems = (arr: any[], target: ScheduleEntryLike[]) => {
               if (Array.isArray(arr)) {
                 arr.forEach((x: any) => {
                   const t = typeof x === 'string' ? x : x?.time;
                   if (!t) return;
-                  const dir = typeof x === 'object' && x?.direction ? x.direction : 'IDA';
-                  if (dir === 'VOLTA') targetVolta.push(t);
-                  else targetIda.push(t);
+                  const dir = typeof x === 'object' && x?.direction ? String(x.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
+                  const sec = typeof x === 'object' && x?.section_name ? String(x.section_name) : rowSection;
+                  target.push({ time: String(t).trim(), direction: dir, section_name: sec });
                 });
               }
             };
-            extractItems(row.schedule.weekdays, weekdaysIda, weekdaysVolta);
-            extractItems(row.schedule.saturday, saturdayIda, saturdayVolta);
-            extractItems(row.schedule.sunday, sundayIda, sundayVolta);
+            extractItems(row.schedule.weekdays, weekdaysEntries);
+            extractItems(row.schedule.saturday, saturdayEntries);
+            extractItems(row.schedule.sunday, sundayEntries);
           }
 
           const rawDay = (row.day_type || row.day_of_week || row.tipo_dia || row.category || '').toString().toLowerCase();
@@ -393,15 +392,13 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
           if (rawTime) {
             const timeStr = String(rawTime).slice(0, 5);
+            const entry: ScheduleEntryLike = { time: timeStr, direction: rowDir, section_name: rowSection };
             if (rawDay.includes('week') || rawDay.includes('util') || rawDay.includes('segunda') || rawDay.includes('sexta')) {
-              if (rowDir === 'VOLTA') weekdaysVolta.push(timeStr);
-              else weekdaysIda.push(timeStr);
+              weekdaysEntries.push(entry);
             } else if (rawDay.includes('sat') || rawDay.includes('sab') || rawDay.includes('sábado')) {
-              if (rowDir === 'VOLTA') saturdayVolta.push(timeStr);
-              else saturdayIda.push(timeStr);
+              saturdayEntries.push(entry);
             } else if (rawDay.includes('sun') || rawDay.includes('dom') || rawDay.includes('domingo')) {
-              if (rowDir === 'VOLTA') sundayVolta.push(timeStr);
-              else sundayIda.push(timeStr);
+              sundayEntries.push(entry);
             }
           }
         });
@@ -410,32 +407,30 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       console.warn("Consulta Supabase timetables (batch):", err);
     }
 
-    const appendFromRouteSchedule = (arr: any[] | undefined, targetIda: string[], targetVolta: string[]) => {
+    const appendFromRouteSchedule = (arr: any[] | undefined, target: ScheduleEntryLike[]) => {
       if (Array.isArray(arr)) {
         arr.forEach((item: any) => {
           const t = typeof item === 'string' ? item : item?.time;
           if (!t) return;
-          const dir = typeof item === 'object' && item?.direction ? item.direction : 'IDA';
-          if (dir === 'VOLTA') targetVolta.push(t);
-          else targetIda.push(t);
+          const dir = typeof item === 'object' && item?.direction ? String(item.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
+          const sec = typeof item === 'object' && item?.section_name ? String(item.section_name) : undefined;
+          target.push({ time: String(t).trim(), direction: dir, section_name: sec });
         });
       }
     };
 
-    if (weekdaysIda.length === 0 && weekdaysVolta.length === 0) {
-      appendFromRouteSchedule(route.schedule?.weekdays, weekdaysIda, weekdaysVolta);
+    if (weekdaysEntries.length === 0) {
+      appendFromRouteSchedule(route.schedule?.weekdays, weekdaysEntries);
     }
-    if (saturdayIda.length === 0 && saturdayVolta.length === 0) {
-      appendFromRouteSchedule(route.schedule?.saturday, saturdayIda, saturdayVolta);
+    if (saturdayEntries.length === 0) {
+      appendFromRouteSchedule(route.schedule?.saturday, saturdayEntries);
     }
-    if (sundayIda.length === 0 && sundayVolta.length === 0) {
-      appendFromRouteSchedule(route.schedule?.sunday, sundayIda, sundayVolta);
+    if (sundayEntries.length === 0) {
+      appendFromRouteSchedule(route.schedule?.sunday, sundayEntries);
     }
 
     const routeTrips = trips.filter(t => t.route_id === route.id && t.departure_time);
-    const hasAnySchedule = weekdaysIda.length > 0 || weekdaysVolta.length > 0 ||
-      saturdayIda.length > 0 || saturdayVolta.length > 0 ||
-      sundayIda.length > 0 || sundayVolta.length > 0;
+    const hasAnySchedule = weekdaysEntries.length > 0 || saturdayEntries.length > 0 || sundayEntries.length > 0;
 
     if (!hasAnySchedule && routeTrips.length > 0) {
       routeTrips.forEach(t => {
@@ -443,51 +438,42 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
         const day = d.getDay();
         const time = String(t.departure_time).slice(0, 5);
         const dir = t.direction || 'IDA';
+        const entry: ScheduleEntryLike = { time, direction: dir };
         if (day === 0) {
-          if (dir === 'VOLTA') sundayVolta.push(time);
-          else sundayIda.push(time);
+          sundayEntries.push(entry);
         } else if (day === 6) {
-          if (dir === 'VOLTA') saturdayVolta.push(time);
-          else saturdayIda.push(time);
+          saturdayEntries.push(entry);
         } else {
-          if (dir === 'VOLTA') weekdaysVolta.push(time);
-          else weekdaysIda.push(time);
+          weekdaysEntries.push(entry);
         }
       });
     }
 
-    const sortAndDedupe = (arr: string[]) => {
-      return Array.from(new Set(arr.map(t => t.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
-    };
-
-    let finalSchedule: ParsedRouteSchedule = {
-      weekdays: {
-        ida: sortAndDedupe(weekdaysIda),
-        volta: sortAndDedupe(weekdaysVolta)
-      },
-      saturday: {
-        ida: sortAndDedupe(saturdayIda),
-        volta: sortAndDedupe(saturdayVolta)
-      },
-      sunday: {
-        ida: sortAndDedupe(sundayIda),
-        volta: sortAndDedupe(sundayVolta)
-      }
-    };
-
     if (isSimultaneous) {
-      const syncDay = (d: { ida: string[]; volta: string[] }) => {
-        const merged = Array.from(new Set([...d.ida, ...d.volta])).sort((a, b) => a.localeCompare(b));
-        return { ida: [...merged], volta: [...merged] };
-      };
-      finalSchedule = {
-        weekdays: syncDay(finalSchedule.weekdays),
-        saturday: syncDay(finalSchedule.saturday),
-        sunday: syncDay(finalSchedule.sunday)
+      const wdMerged = orderScheduleTimesWithSections(weekdaysEntries, route.sections);
+      const satMerged = orderScheduleTimesWithSections(saturdayEntries, route.sections);
+      const sunMerged = orderScheduleTimesWithSections(sundayEntries, route.sections);
+      return {
+        weekdays: { ida: [...wdMerged], volta: [...wdMerged] },
+        saturday: { ida: [...satMerged], volta: [...satMerged] },
+        sunday: { ida: [...sunMerged], volta: [...sunMerged] }
       };
     }
 
-    return finalSchedule;
+    return {
+      weekdays: {
+        ida: orderScheduleTimesWithSections(weekdaysEntries, route.sections, 'IDA'),
+        volta: orderScheduleTimesWithSections(weekdaysEntries, route.sections, 'VOLTA')
+      },
+      saturday: {
+        ida: orderScheduleTimesWithSections(saturdayEntries, route.sections, 'IDA'),
+        volta: orderScheduleTimesWithSections(saturdayEntries, route.sections, 'VOLTA')
+      },
+      sunday: {
+        ida: orderScheduleTimesWithSections(sundayEntries, route.sections, 'IDA'),
+        volta: orderScheduleTimesWithSections(sundayEntries, route.sections, 'VOLTA')
+      }
+    };
   };
 
   // Helper to retrieve saved legends for a route (merging localStorage + route.schedule across both directions)
@@ -1855,6 +1841,63 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   Tarifa: R$ {renderingRoute.tariff}
                 </AutoFitText>
               </div>
+
+              {/* 4.5 SEÇÕES: Origem, Destino e Tarifa por Seção na ordem cadastrada */}
+              {(() => {
+                const batchSections = getValidRouteSections(renderingRoute.route.sections);
+                if (batchSections.length === 0) return null;
+                return (
+                  <div
+                    className="bg-[#fff7ed] border-t-2 border-orange-300 px-6"
+                    style={{
+                      paddingTop: `${batchPosterMetrics.sectionPadY}px`,
+                      paddingBottom: `${batchPosterMetrics.sectionPadY}px`,
+                    }}
+                  >
+                    <div className="flex items-center gap-2 mb-1.5 pb-1 border-b border-orange-200 min-w-0">
+                      <span className="px-2 py-0.5 bg-[#08456c] text-yellow-300 font-black text-[10px] uppercase rounded font-mono shadow-xs shrink-0">
+                        SEÇÕES
+                      </span>
+                      <h4
+                        className="font-black uppercase tracking-wider text-orange-950 truncate"
+                        style={{ fontSize: `${batchPosterMetrics.sectionTitlePx}px` }}
+                      >
+                        Tarifas por Seção
+                      </h4>
+                    </div>
+                    <div
+                      className={`grid gap-x-3 gap-y-1.5 ${
+                        batchSections.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                      }`}
+                    >
+                      {batchSections.map((sec, idx) => {
+                        const secOrigin = (sec.origin || renderingRoute.route.origin || '').trim().toUpperCase();
+                        const secDest = (sec.destination || renderingRoute.route.destination || '').trim().toUpperCase();
+                        const secPrice = formatFixed(toNum(sec.price)).replace('.', ',');
+                        return (
+                          <div
+                            key={`${sec.name || 'sec'}-${idx}`}
+                            className="flex items-center justify-between gap-2 bg-white border border-orange-200 rounded-lg px-2.5 py-1.5 shadow-xs min-w-0"
+                            style={{ fontSize: `${batchPosterMetrics.sectionTextPx}px` }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <span className="w-4 h-4 rounded-full bg-orange-600 text-white font-black text-[9px] flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <span className="font-black text-slate-900 uppercase truncate">
+                                {secOrigin} → {secDest}
+                              </span>
+                            </div>
+                            <span className="font-black font-mono text-orange-700 whitespace-nowrap shrink-0">
+                              R$ {secPrice}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 5. RODAPÉ DE ATENDIMENTO */}
               <div

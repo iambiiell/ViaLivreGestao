@@ -4,7 +4,7 @@ import { BusRoute, Company, SystemSettings } from '../types';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { SearchableSelect } from './SearchableSelect';
-import { computePosterTypographyMetrics } from '../utils/timetableFit';
+import { computePosterTypographyMetrics, getValidRouteSections, orderScheduleTimesWithSections } from '../utils/timetableFit';
 import {
   captureElementToPngDataUrl,
   createDocumentTitleProgressTracker,
@@ -92,48 +92,70 @@ export interface TimetableExportModalProps {
   addToast?: (message: string, type?: 'success' | 'error' | 'warning') => void;
 }
 
-const parseDirectionalTimes = (input: any): DirectionalTimes => {
+const parseDirectionalTimes = (input: any, sections?: BusRoute['sections']): DirectionalTimes => {
   if (!input) return { ida: [], volta: [] };
 
   if (typeof input === 'object' && !Array.isArray(input)) {
+    if (Array.isArray(input.entries)) {
+      return {
+        ida: orderScheduleTimesWithSections(input.entries, sections, 'IDA'),
+        volta: orderScheduleTimesWithSections(input.entries, sections, 'VOLTA')
+      };
+    }
     if (Array.isArray(input.ida) || Array.isArray(input.volta)) {
+      const hasSectionObj =
+        (Array.isArray(input.ida) && input.ida.some((x: any) => x && typeof x === 'object')) ||
+        (Array.isArray(input.volta) && input.volta.some((x: any) => x && typeof x === 'object'));
+      if (hasSectionObj) {
+        return {
+          ida: orderScheduleTimesWithSections(input.ida || [], sections),
+          volta: orderScheduleTimesWithSections(input.volta || [], sections)
+        };
+      }
       return {
         ida: Array.isArray(input.ida)
-          ? Array.from(new Set<string>(input.ida.map((s: any) => String(s).trim()).filter(Boolean))).sort()
+          ? Array.from(new Set<string>(input.ida.map((s: any) => String(s).trim()).filter(Boolean)))
           : [],
         volta: Array.isArray(input.volta)
-          ? Array.from(new Set<string>(input.volta.map((s: any) => String(s).trim()).filter(Boolean))).sort()
+          ? Array.from(new Set<string>(input.volta.map((s: any) => String(s).trim()).filter(Boolean)))
           : []
       };
     }
   }
 
   if (Array.isArray(input)) {
-    const ida: string[] = [];
-    const volta: string[] = [];
-    input.forEach(item => {
-      if (typeof item === 'string') {
-        const trimmed = item.trim();
-        if (trimmed) ida.push(trimmed);
-      } else if (item && typeof item === 'object') {
-        const time = (item.time || item.horario || '').trim();
-        if (time) {
-          const dir = (item.direction || item.sentido || '').toUpperCase();
-          if (dir === 'VOLTA') {
-            volta.push(time);
-          } else {
-            ida.push(time);
-          }
-        }
-      }
-    });
     return {
-      ida: Array.from(new Set(ida)).sort(),
-      volta: Array.from(new Set(volta)).sort()
+      ida: orderScheduleTimesWithSections(input, sections, 'IDA'),
+      volta: orderScheduleTimesWithSections(input, sections, 'VOLTA')
     };
   }
 
   return { ida: [], volta: [] };
+};
+
+const getSimultaneousDayTimes = (
+  input: any,
+  fallbackSchedule: any,
+  sections?: BusRoute['sections']
+): string[] => {
+  if (input && typeof input === 'object' && !Array.isArray(input) && Array.isArray(input.entries)) {
+    return orderScheduleTimesWithSections(input.entries, sections);
+  }
+  if (Array.isArray(input)) {
+    return orderScheduleTimesWithSections(input, sections);
+  }
+  if (Array.isArray(fallbackSchedule) && fallbackSchedule.length > 0) {
+    return orderScheduleTimesWithSections(fallbackSchedule, sections);
+  }
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    return Array.from(
+      new Set<string>([
+        ...(Array.isArray(input.ida) ? input.ida : []),
+        ...(Array.isArray(input.volta) ? input.volta : [])
+      ].map((s: any) => String(s).trim()).filter(Boolean))
+    );
+  }
+  return [];
 };
 
 export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
@@ -180,6 +202,11 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const lineCode = useMemo(() => {
     return (route.prefixo_linha || route.code || '').trim();
   }, [route.prefixo_linha, route.code]);
+
+  // Seções válidas cadastradas na ordem exata do sistema
+  const validSections = useMemo(() => {
+    return getValidRouteSections(route.sections);
+  }, [route.sections]);
 
   // Dynamic Company info strictly following the route's company
   const companyName = useMemo(() => {
@@ -706,6 +733,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       avgLegendTextLen,
       observationsText: scheduleObservations,
       observationColumns,
+      sectionCount: validSections.length,
       tariffText: `Tarifa: R$ ${tariff}`,
       contactPhone:
         contactPhone ||
@@ -734,6 +762,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     activeLegendsList,
     scheduleObservations,
     observationColumns,
+    validSections.length,
     tariff,
     contactPhone,
     contactEmail,
@@ -1223,13 +1252,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   // Populate times when modal opens or initialTimes change
   useEffect(() => {
     const registered = initialTimes ? {
-      weekdays: parseDirectionalTimes(initialTimes.weekdays),
-      saturday: parseDirectionalTimes(initialTimes.saturday),
-      sunday: parseDirectionalTimes(initialTimes.sunday)
+      weekdays: parseDirectionalTimes(initialTimes.weekdays, route.sections),
+      saturday: parseDirectionalTimes(initialTimes.saturday, route.sections),
+      sunday: parseDirectionalTimes(initialTimes.sunday, route.sections)
     } : {
-      weekdays: parseDirectionalTimes(route.schedule?.weekdays),
-      saturday: parseDirectionalTimes(route.schedule?.saturday),
-      sunday: parseDirectionalTimes(route.schedule?.sunday)
+      weekdays: parseDirectionalTimes(route.schedule?.weekdays, route.sections),
+      saturday: parseDirectionalTimes(route.schedule?.saturday, route.sections),
+      sunday: parseDirectionalTimes(route.schedule?.sunday, route.sections)
     };
 
     originalRegisteredTimesRef.current = registered;
@@ -1247,14 +1276,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     if (routeSimultaneous) {
       setIncludeIda(true);
       setIncludeVolta(true);
-      const syncDay = (d: DirectionalTimes) => {
-        const merged = Array.from(new Set([...d.ida, ...d.volta])).sort((a, b) => a.localeCompare(b));
+      const syncDay = (dayKey: 'weekdays' | 'saturday' | 'sunday') => {
+        const merged = getSimultaneousDayTimes(
+          initialTimes?.[dayKey],
+          route.schedule?.[dayKey],
+          route.sections
+        );
         return { ida: [...merged], volta: [...merged] };
       };
       setTimes({
-        weekdays: syncDay(registered.weekdays),
-        saturday: syncDay(registered.saturday),
-        sunday: syncDay(registered.sunday)
+        weekdays: syncDay('weekdays'),
+        saturday: syncDay('saturday'),
+        sunday: syncDay('sunday')
       });
     } else {
       setTimes({
@@ -1309,7 +1342,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       window.removeEventListener('resize', updateSizes);
       observer?.disconnect();
     };
-  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, timeColumns, times, timeLegends, scheduleObservations, observationColumns]);
+  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, timeColumns, times, timeLegends, scheduleObservations, observationColumns, validSections.length]);
 
   const handleToggleIda = (checked: boolean) => {
     if (!checked && !includeVolta) {
@@ -1344,7 +1377,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
     if (simultaneousDepartures) {
       setTimes(prev => {
-        const updated = Array.from(new Set([...prev[day].ida, formatted])).sort((a, b) => a.localeCompare(b));
+        const nextList = Array.from(new Set([...prev[day].ida, formatted]));
+        const updated = validSections.length > 0 ? nextList : nextList.sort((a, b) => a.localeCompare(b));
         return {
           ...prev,
           [day]: {
@@ -1360,13 +1394,16 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       return;
     }
 
-    setTimes(prev => ({
-      ...prev,
-      [day]: {
-        ...prev[day],
-        [direction]: [...prev[day][direction], formatted].sort((a, b) => a.localeCompare(b))
-      }
-    }));
+    setTimes(prev => {
+      const nextList = [...prev[day][direction], formatted];
+      return {
+        ...prev,
+        [day]: {
+          ...prev[day],
+          [direction]: validSections.length > 0 ? nextList : nextList.sort((a, b) => a.localeCompare(b))
+        }
+      };
+    });
     setNewTimeInputs(prev => ({
       ...prev,
       [day]: {
@@ -1478,14 +1515,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     if (checked) {
       setIncludeIda(true);
       setIncludeVolta(true);
-      const syncDay = (d: DirectionalTimes) => {
-        const merged = Array.from(new Set([...d.ida, ...d.volta])).sort((a, b) => a.localeCompare(b));
+      const syncDay = (dayKey: 'weekdays' | 'saturday' | 'sunday') => {
+        const merged = getSimultaneousDayTimes(
+          initialTimes?.[dayKey],
+          route.schedule?.[dayKey],
+          route.sections
+        );
         return { ida: [...merged], volta: [...merged] };
       };
       setTimes({
-        weekdays: syncDay(registered.weekdays),
-        saturday: syncDay(registered.saturday),
-        sunday: syncDay(registered.sunday)
+        weekdays: syncDay('weekdays'),
+        saturday: syncDay('saturday'),
+        sunday: syncDay('sunday')
       });
       addToast?.("Partidas simultâneas ativadas: horários equalizados de acordo com o cadastro!", "success");
     } else {
@@ -3112,6 +3153,61 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     Tarifa: R$ {tariff}
                   </AutoFitText>
                 </div>
+
+                {/* 4.5 SEÇÕES: Origem, Destino e Tarifa por Seção na ordem cadastrada */}
+                {validSections.length > 0 && (
+                  <div
+                    className="bg-[#fff7ed] border-t-2 border-orange-300 px-6"
+                    style={{
+                      paddingTop: `${posterMetrics.sectionPadY}px`,
+                      paddingBottom: `${posterMetrics.sectionPadY}px`,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5 pb-1 border-b border-orange-200">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-2 py-0.5 bg-[#08456c] text-yellow-300 font-black text-[10px] uppercase rounded font-mono shadow-xs shrink-0">
+                          SEÇÕES
+                        </span>
+                        <h4
+                          className="font-black uppercase tracking-wider text-orange-950 truncate"
+                          style={{ fontSize: `${posterMetrics.sectionTitlePx}px` }}
+                        >
+                          Tarifas por Seção
+                        </h4>
+                      </div>
+                    </div>
+                    <div
+                      className={`grid gap-x-3 gap-y-1.5 ${
+                        validSections.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                      }`}
+                    >
+                      {validSections.map((sec, idx) => {
+                        const secOrigin = (sec.origin || route.origin || '').trim().toUpperCase();
+                        const secDest = (sec.destination || route.destination || '').trim().toUpperCase();
+                        const secPrice = formatFixed(toNum(sec.price)).replace('.', ',');
+                        return (
+                          <div
+                            key={`${sec.name || 'sec'}-${idx}`}
+                            className="flex items-center justify-between gap-2 bg-white border border-orange-200 rounded-lg px-2.5 py-1.5 shadow-xs min-w-0"
+                            style={{ fontSize: `${posterMetrics.sectionTextPx}px` }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                              <span className="w-4 h-4 rounded-full bg-orange-600 text-white font-black text-[9px] flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <span className="font-black text-slate-900 uppercase truncate">
+                                {secOrigin} → {secDest}
+                              </span>
+                            </div>
+                            <span className="font-black font-mono text-orange-700 whitespace-nowrap shrink-0">
+                              R$ {secPrice}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* 5. RODAPÉ DE ATENDIMENTO: Fundo azul escuro (#08456c) */}
                 <div

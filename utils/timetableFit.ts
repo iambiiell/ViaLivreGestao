@@ -41,6 +41,9 @@ export interface PosterTypographyMetrics {
   tariffMinPx: number;
   tariffMaxPx: number;
   tariffPadY: number;
+  sectionTextPx: number;
+  sectionTitlePx: number;
+  sectionPadY: number;
   sacTitlePx: number;
   sacContactMinPx: number;
   sacContactMaxPx: number;
@@ -71,6 +74,7 @@ export interface PosterMetricsInput {
   avgLegendTextLen?: number;
   observationsText?: string;
   observationColumns?: number;
+  sectionCount?: number;
   tariffText?: string;
   contactPhone?: string;
   contactEmail?: string;
@@ -100,6 +104,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     avgLegendTextLen = 0,
     observationsText = '',
     observationColumns = 0,
+    sectionCount = 0,
     tariffText = '',
     contactPhone = '',
     contactEmail = '',
@@ -140,10 +145,11 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
   const obsWeight = obsLines > 0 ? Math.min(8, obsLines * 0.9 + 1) : 0;
 
   const legendWeight = legendCount > 0 ? Math.ceil(legendCount / 2) * (maxLegendTextLen > 55 ? 2 : 1.2) : 0;
-  const loadScore = estimatedRows + legendWeight + obsWeight;
+  const sectionWeight = sectionCount > 0 ? Math.ceil(sectionCount / 2) * 0.9 + 0.8 : 0;
+  const loadScore = estimatedRows + legendWeight + obsWeight + sectionWeight;
 
   let densityLevel: PosterTypographyMetrics['densityLevel'] = 'normal';
-  if (loadScore <= 8 && totalTimeItems <= 24 && legendCount <= 2 && obsLines <= 2) {
+  if (loadScore <= 8 && totalTimeItems <= 24 && legendCount <= 2 && obsLines <= 2 && sectionCount <= 1) {
     densityLevel = 'sparse';
   } else if (loadScore >= 24 || totalTimeItems >= 95 || legendCount >= 8) {
     densityLevel = 'ultra';
@@ -294,9 +300,12 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
   const obsTitlePx = clamp(obsTextPx + 0.5, 10.5, 13.5);
   const obsPadY = densityLevel === 'ultra' ? 8 : densityLevel === 'dense' ? 10 : 12;
 
-  // Tariff & SAC
+  // Tariff, Sections & SAC
   const tariffMaxPx = tariffText.length > 18 ? 18 : densityLevel === 'ultra' ? 19 : 22;
   const tariffMinPx = 14;
+  const sectionTextPx = densityLevel === 'ultra' || sectionCount >= 7 ? 9.5 : densityLevel === 'dense' || sectionCount >= 5 ? 10.5 : 11.5;
+  const sectionTitlePx = clamp(sectionTextPx + 0.5, 10, 12.5);
+  const sectionPadY = densityLevel === 'ultra' ? 6 : densityLevel === 'dense' ? 8 : 10;
   const contactsLen = contactPhone.trim().length + contactEmail.trim().length;
   const sacContactMaxPx = contactsLen > 68 ? 11.5 : contactsLen > 48 ? 12.5 : 13.5;
   const sacContactMinPx = 9.5;
@@ -343,6 +352,9 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     tariffMinPx,
     tariffMaxPx,
     tariffPadY,
+    sectionTextPx,
+    sectionTitlePx,
+    sectionPadY,
     sacTitlePx,
     sacContactMinPx,
     sacContactMaxPx,
@@ -351,4 +363,129 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     dateStripMaxPx,
     dateStripLetterSpacing,
   };
+}
+
+export interface ScheduleEntryLike {
+  time?: string;
+  direction?: string;
+  section_name?: string;
+}
+
+export interface RouteSectionLike {
+  name?: string;
+  origin?: string;
+  destination?: string;
+  price?: number | string;
+}
+
+export function getValidRouteSections<T extends RouteSectionLike>(sections?: T[] | null): T[] {
+  if (!Array.isArray(sections)) return [];
+  return sections.filter(
+    (s) => s && !(s as any).__route_meta__ && (s.name?.trim() || s.origin?.trim() || s.destination?.trim())
+  );
+}
+
+const normalizeSectionKey = (val?: string | null) =>
+  String(val || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+/**
+ * Ordena horários colocando primeiro os da rota integral (cronológicos)
+ * e, ao final, os horários de cada seção na ordem exata cadastrada no sistema.
+ */
+export function orderScheduleTimesWithSections(
+  items: Array<string | ScheduleEntryLike> | undefined | null,
+  sections: RouteSectionLike[] | undefined | null,
+  directionFilter?: 'IDA' | 'VOLTA'
+): string[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+
+  const validSections = getValidRouteSections(sections);
+  const sectionOrderMap = new Map<string, number>();
+  validSections.forEach((sec, idx) => {
+    const key = normalizeSectionKey(sec.name);
+    if (key && !sectionOrderMap.has(key)) {
+      sectionOrderMap.set(key, idx);
+    }
+  });
+
+  const integralTimes: string[] = [];
+  const sectionBuckets = new Map<number, string[]>();
+  const unknownSectionOrder: string[] = [];
+  const unknownSectionBuckets = new Map<string, string[]>();
+
+  items.forEach((entry) => {
+    if (!entry) return;
+    const rawTime = typeof entry === 'string' ? entry : entry.time;
+    const time = String(rawTime || '').trim();
+    if (!time) return;
+
+    const dir =
+      typeof entry === 'object' && entry.direction
+        ? String(entry.direction).toUpperCase() === 'VOLTA'
+          ? 'VOLTA'
+          : 'IDA'
+        : 'IDA';
+
+    if (directionFilter && dir !== directionFilter) return;
+
+    const secName = typeof entry === 'object' ? entry.section_name : undefined;
+    const secKey = normalizeSectionKey(secName);
+
+    if (!secKey) {
+      integralTimes.push(time);
+      return;
+    }
+
+    const registeredIdx = sectionOrderMap.get(secKey);
+    if (registeredIdx !== undefined) {
+      const bucket = sectionBuckets.get(registeredIdx) || [];
+      bucket.push(time);
+      sectionBuckets.set(registeredIdx, bucket);
+    } else {
+      if (!unknownSectionBuckets.has(secKey)) {
+        unknownSectionOrder.push(secKey);
+        unknownSectionBuckets.set(secKey, []);
+      }
+      unknownSectionBuckets.get(secKey)!.push(time);
+    }
+  });
+
+  const sortChronologically = (arr: string[]) =>
+    Array.from(new Set(arr)).sort((a, b) => a.localeCompare(b));
+
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (list: string[]) => {
+    sortChronologically(list).forEach((t) => {
+      if (!seen.has(t)) {
+        seen.add(t);
+        ordered.push(t);
+      }
+    });
+  };
+
+  // 1. Horários da rota integral
+  pushUnique(integralTimes);
+
+  // 2. Horários das seções na ordem cadastrada
+  for (let i = 0; i < validSections.length; i++) {
+    const bucket = sectionBuckets.get(i);
+    if (bucket && bucket.length > 0) {
+      pushUnique(bucket);
+    }
+  }
+
+  // 3. Eventuais seções legadas não presentes em route.sections
+  unknownSectionOrder.forEach((key) => {
+    const bucket = unknownSectionBuckets.get(key);
+    if (bucket && bucket.length > 0) {
+      pushUnique(bucket);
+    }
+  });
+
+  return ordered;
 }

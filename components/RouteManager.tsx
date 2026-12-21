@@ -24,6 +24,7 @@ import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, isRouteActive, matchesQuickStatus } from '../utils/statusFilter';
 import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
 import { SearchableSelect } from './SearchableSelect';
+import { orderScheduleTimesWithSections, ScheduleEntryLike } from '../utils/timetableFit';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -143,9 +144,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   // Timetable PNG Export State
   const [exportModalRoute, setExportModalRoute] = useState<BusRoute | null>(null);
   const [exportModalTimes, setExportModalTimes] = useState<{
-    weekdays: { ida: string[]; volta: string[] };
-    saturday: { ida: string[]; volta: string[] };
-    sunday: { ida: string[]; volta: string[] };
+    weekdays: { ida: string[]; volta: string[]; entries?: ScheduleEntryLike[] };
+    saturday: { ida: string[]; volta: string[]; entries?: ScheduleEntryLike[] };
+    sunday: { ida: string[]; volta: string[]; entries?: ScheduleEntryLike[] };
   }>({
     weekdays: { ida: [], volta: [] },
     saturday: { ida: [], volta: [] },
@@ -167,6 +168,15 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     originalSymbol?: string;
     currentText?: string;
   } | null>(null);
+
+  // Inline section edit state
+  const [editingSectionIdx, setEditingSectionIdx] = useState<number | null>(null);
+  const [sectionDraft, setSectionDraft] = useState<{
+    name: string;
+    origin: string;
+    destination: string;
+    price: number;
+  }>({ name: '', origin: '', destination: '', price: 0 });
 
   // Stored route legends (únicas por símbolo)
   const [routeLegends, setRouteLegends] = useState<Array<{
@@ -400,12 +410,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
   const handleOpenExportModal = async (route: BusRoute) => {
     setIsFetchingTimetable(true);
-    let weekdaysIda: string[] = [];
-    let weekdaysVolta: string[] = [];
-    let saturdayIda: string[] = [];
-    let saturdayVolta: string[] = [];
-    let sundayIda: string[] = [];
-    let sundayVolta: string[] = [];
+    const weekdaysEntries: ScheduleEntryLike[] = [];
+    const saturdayEntries: ScheduleEntryLike[] = [];
+    const sundayEntries: ScheduleEntryLike[] = [];
 
     try {
       // 1. Busca os horários da tabela 'timetables' no Aiven PostgreSQL para a rota selecionada
@@ -416,21 +423,22 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
       if (!error && Array.isArray(data) && data.length > 0) {
         data.forEach((row: any) => {
+          const rowSection = typeof row.section_name === 'string' ? row.section_name : undefined;
           if (row.schedule && typeof row.schedule === 'object') {
-            const extractItems = (arr: any[], targetIda: string[], targetVolta: string[]) => {
+            const extractItems = (arr: any[], target: ScheduleEntryLike[]) => {
               if (Array.isArray(arr)) {
                 arr.forEach((x: any) => {
                   const t = typeof x === 'string' ? x : x?.time;
                   if (!t) return;
-                  const dir = typeof x === 'object' && x?.direction ? x.direction : 'IDA';
-                  if (dir === 'VOLTA') targetVolta.push(t);
-                  else targetIda.push(t);
+                  const dir = typeof x === 'object' && x?.direction ? String(x.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
+                  const sec = typeof x === 'object' && x?.section_name ? String(x.section_name) : rowSection;
+                  target.push({ time: String(t).trim(), direction: dir, section_name: sec });
                 });
               }
             };
-            extractItems(row.schedule.weekdays, weekdaysIda, weekdaysVolta);
-            extractItems(row.schedule.saturday, saturdayIda, saturdayVolta);
-            extractItems(row.schedule.sunday, sundayIda, sundayVolta);
+            extractItems(row.schedule.weekdays, weekdaysEntries);
+            extractItems(row.schedule.saturday, saturdayEntries);
+            extractItems(row.schedule.sunday, sundayEntries);
           }
 
           const rawDay = (row.day_type || row.day_of_week || row.tipo_dia || row.category || '').toString().toLowerCase();
@@ -439,15 +447,13 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
           if (rawTime) {
             const timeStr = String(rawTime).slice(0, 5);
+            const entry: ScheduleEntryLike = { time: timeStr, direction: rowDir, section_name: rowSection };
             if (rawDay.includes('week') || rawDay.includes('util') || rawDay.includes('segunda') || rawDay.includes('sexta')) {
-              if (rowDir === 'VOLTA') weekdaysVolta.push(timeStr);
-              else weekdaysIda.push(timeStr);
+              weekdaysEntries.push(entry);
             } else if (rawDay.includes('sat') || rawDay.includes('sab') || rawDay.includes('sábado')) {
-              if (rowDir === 'VOLTA') saturdayVolta.push(timeStr);
-              else saturdayIda.push(timeStr);
+              saturdayEntries.push(entry);
             } else if (rawDay.includes('sun') || rawDay.includes('dom') || rawDay.includes('domingo')) {
-              if (rowDir === 'VOLTA') sundayVolta.push(timeStr);
-              else sundayIda.push(timeStr);
+              sundayEntries.push(entry);
             }
           }
         });
@@ -456,34 +462,32 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       console.warn("Consulta à tabela timetables do Supabase:", err);
     }
 
-    // 2. Se a tabela 'timetables' não tiver horários, busca no schedule da própria rota
-    const appendFromRouteSchedule = (arr: any[] | undefined, targetIda: string[], targetVolta: string[]) => {
+    // 2. Se a tabela 'timetables' não tiver horários, busca no schedule da própria rota (preservando section_name)
+    const appendFromRouteSchedule = (arr: any[] | undefined, target: ScheduleEntryLike[]) => {
       if (Array.isArray(arr)) {
         arr.forEach((item: any) => {
           const t = typeof item === 'string' ? item : item?.time;
           if (!t) return;
-          const dir = typeof item === 'object' && item?.direction ? item.direction : 'IDA';
-          if (dir === 'VOLTA') targetVolta.push(t);
-          else targetIda.push(t);
+          const dir = typeof item === 'object' && item?.direction ? String(item.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
+          const sec = typeof item === 'object' && item?.section_name ? String(item.section_name) : undefined;
+          target.push({ time: String(t).trim(), direction: dir, section_name: sec });
         });
       }
     };
 
-    if (weekdaysIda.length === 0 && weekdaysVolta.length === 0) {
-      appendFromRouteSchedule(route.schedule?.weekdays, weekdaysIda, weekdaysVolta);
+    if (weekdaysEntries.length === 0) {
+      appendFromRouteSchedule(route.schedule?.weekdays, weekdaysEntries);
     }
-    if (saturdayIda.length === 0 && saturdayVolta.length === 0) {
-      appendFromRouteSchedule(route.schedule?.saturday, saturdayIda, saturdayVolta);
+    if (saturdayEntries.length === 0) {
+      appendFromRouteSchedule(route.schedule?.saturday, saturdayEntries);
     }
-    if (sundayIda.length === 0 && sundayVolta.length === 0) {
-      appendFromRouteSchedule(route.schedule?.sunday, sundayIda, sundayVolta);
+    if (sundayEntries.length === 0) {
+      appendFromRouteSchedule(route.schedule?.sunday, sundayEntries);
     }
 
     // 3. Fallback com viagens da tabela trips caso ainda esteja vazio
     const routeTrips = trips.filter(t => t.route_id === route.id && t.departure_time);
-    const hasAnySchedule = weekdaysIda.length > 0 || weekdaysVolta.length > 0 ||
-      saturdayIda.length > 0 || saturdayVolta.length > 0 ||
-      sundayIda.length > 0 || sundayVolta.length > 0;
+    const hasAnySchedule = weekdaysEntries.length > 0 || saturdayEntries.length > 0 || sundayEntries.length > 0;
 
     if (!hasAnySchedule && routeTrips.length > 0) {
       routeTrips.forEach(t => {
@@ -491,35 +495,32 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         const day = d.getDay();
         const time = String(t.departure_time).slice(0, 5);
         const dir = t.direction || 'IDA';
+        const entry: ScheduleEntryLike = { time, direction: dir };
         if (day === 0) {
-          if (dir === 'VOLTA') sundayVolta.push(time);
-          else sundayIda.push(time);
+          sundayEntries.push(entry);
         } else if (day === 6) {
-          if (dir === 'VOLTA') saturdayVolta.push(time);
-          else saturdayIda.push(time);
+          saturdayEntries.push(entry);
         } else {
-          if (dir === 'VOLTA') weekdaysVolta.push(time);
-          else weekdaysIda.push(time);
+          weekdaysEntries.push(entry);
         }
       });
     }
 
-    const sortAndDedupe = (arr: string[]) => {
-      return Array.from(new Set(arr.map(t => t.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
-    };
-
     setExportModalTimes({
       weekdays: {
-        ida: sortAndDedupe(weekdaysIda),
-        volta: sortAndDedupe(weekdaysVolta)
+        ida: orderScheduleTimesWithSections(weekdaysEntries, route.sections, 'IDA'),
+        volta: orderScheduleTimesWithSections(weekdaysEntries, route.sections, 'VOLTA'),
+        entries: weekdaysEntries
       },
       saturday: {
-        ida: sortAndDedupe(saturdayIda),
-        volta: sortAndDedupe(saturdayVolta)
+        ida: orderScheduleTimesWithSections(saturdayEntries, route.sections, 'IDA'),
+        volta: orderScheduleTimesWithSections(saturdayEntries, route.sections, 'VOLTA'),
+        entries: saturdayEntries
       },
       sunday: {
-        ida: sortAndDedupe(sundayIda),
-        volta: sortAndDedupe(sundayVolta)
+        ida: orderScheduleTimesWithSections(sundayEntries, route.sections, 'IDA'),
+        volta: orderScheduleTimesWithSections(sundayEntries, route.sections, 'VOLTA'),
+        entries: sundayEntries
       }
     });
 
@@ -1441,6 +1442,84 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     if (nameInput) nameInput.value = '';
   };
 
+  const handleStartEditSection = (idx: number) => {
+    const target = (formData.sections || [])[idx];
+    if (!target) return;
+    setEditingSectionIdx(idx);
+    setSectionDraft({
+      name: target.name || '',
+      origin: target.origin || '',
+      destination: target.destination || '',
+      price: toNum(target.price)
+    });
+  };
+
+  const handleCancelEditSection = () => {
+    setEditingSectionIdx(null);
+  };
+
+  const handleSaveEditSection = () => {
+    if (editingSectionIdx === null) return;
+    const target = (formData.sections || [])[editingSectionIdx];
+    if (!target) {
+      setEditingSectionIdx(null);
+      return;
+    }
+
+    const cleanName = sectionDraft.name.trim().toUpperCase();
+    if (!cleanName) {
+      addToast("Informe o nome da seção", "warning");
+      return;
+    }
+
+    const cleanOrigin = sectionDraft.origin.trim().toUpperCase() || formData.origin?.trim().toUpperCase() || '';
+    const cleanDest = sectionDraft.destination.trim().toUpperCase() || formData.destination?.trim().toUpperCase() || '';
+    const oldName = (target.name || '').trim();
+    const renameOccurred = oldName.length > 0 && oldName.toLowerCase() !== cleanName.toLowerCase();
+
+    const updatedSection: RouteSection = {
+      ...target,
+      name: cleanName,
+      origin: cleanOrigin,
+      destination: cleanDest,
+      price: toNum(sectionDraft.price)
+    };
+
+    setFormData(prev => {
+      const nextSections = [...(prev.sections || [])];
+      nextSections[editingSectionIdx] = updatedSection;
+
+      if (!renameOccurred) {
+        return { ...prev, sections: nextSections };
+      }
+
+      const oldKey = oldName.toLowerCase();
+      const migrateDay = (arr: any[] | undefined) =>
+        (arr || []).map(item =>
+          item && typeof item.section_name === 'string' && item.section_name.trim().toLowerCase() === oldKey
+            ? { ...item, section_name: cleanName }
+            : item
+        );
+
+      return {
+        ...prev,
+        sections: nextSections,
+        schedule: {
+          weekdays: migrateDay(prev.schedule?.weekdays),
+          saturday: migrateDay(prev.schedule?.saturday),
+          sunday: migrateDay(prev.schedule?.sunday)
+        }
+      };
+    });
+
+    if (renameOccurred && selectedScope && selectedScope.trim().toLowerCase() === oldName.toLowerCase()) {
+      setSelectedScope(cleanName);
+    }
+
+    setEditingSectionIdx(null);
+    addToast("Seção atualizada com sucesso!", "success");
+  };
+
   const removeTime = (dayType: 'weekdays' | 'saturday' | 'sunday', time: string, direction: 'IDA' | 'VOLTA', section_name?: string) => {
     const currentSchedule = formData.schedule?.[dayType] || [];
     const newSchedule = {
@@ -1518,6 +1597,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     setFormError(null);
     setSelectedScope('');
     setShowAllScopes(false);
+    setEditingSectionIdx(null);
     setCollapsedDays({ weekdays: false, saturday: false, sunday: false });
     if (route) {
         setEditingId(route.id);
@@ -3567,53 +3647,170 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     <p className="text-sm font-black text-slate-300 uppercase">Nenhuma seção cadastrada</p>
                                 </div>
                             ) : (
-                                (formData.sections || []).map((section, idx) => (
-                                    <div key={idx} className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border-2 border-slate-100 dark:border-zinc-800 flex justify-between items-center group hover:border-yellow-400 transition-all">
-                                        <div className="flex items-center gap-6">
-                                            <div className="w-10 h-10 bg-slate-900 text-yellow-400 rounded-full flex items-center justify-center font-black">{idx + 1}</div>
-                                            <div>
-                                                <h5 className="font-black text-sm uppercase italic dark:text-white">{section.name}</h5>
-                                                <p className="text-[10px] font-black text-slate-400 uppercase">{section.origin} <ArrowRight size={10} className="inline mx-1"/> {section.destination}</p>
-                                                <div className="mt-1 flex gap-2">
+                                (formData.sections || []).map((section, idx) => {
+                                    const isEditingSection = editingSectionIdx === idx;
+                                    if (isEditingSection) {
+                                        return (
+                                            <div key={idx} className="bg-amber-50/60 dark:bg-zinc-900 p-5 sm:p-6 rounded-3xl border-2 border-yellow-400 space-y-4 shadow-md">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="w-9 h-9 bg-yellow-400 text-slate-900 rounded-full flex items-center justify-center font-black shrink-0">{idx + 1}</div>
+                                                        <h5 className="font-black text-xs sm:text-sm uppercase text-slate-800 dark:text-zinc-100">Editar Seção</h5>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleCancelEditSection}
+                                                        className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-xl transition-colors"
+                                                        title="Cancelar edição"
+                                                    >
+                                                        <X size={16} />
+                                                    </button>
+                                                </div>
+                                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                                                    <div>
+                                                        <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase mb-1 ml-1">Nome da Seção</label>
+                                                        <input
+                                                            type="text"
+                                                            value={sectionDraft.name}
+                                                            onChange={e => setSectionDraft(prev => ({ ...prev, name: e.target.value }))}
+                                                            onKeyDown={e => {
+                                                                if (e.key === 'Enter') handleSaveEditSection();
+                                                                if (e.key === 'Escape') handleCancelEditSection();
+                                                            }}
+                                                            className="w-full px-4 py-3 border-2 border-yellow-400 rounded-2xl font-bold uppercase text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
+                                                            placeholder="EX: SEÇÃO CENTRO"
+                                                            autoFocus
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase mb-1 ml-1">Origem</label>
+                                                        <input
+                                                            type="text"
+                                                            value={sectionDraft.origin}
+                                                            onChange={e => setSectionDraft(prev => ({ ...prev, origin: e.target.value }))}
+                                                            onKeyDown={e => {
+                                                                if (e.key === 'Enter') handleSaveEditSection();
+                                                                if (e.key === 'Escape') handleCancelEditSection();
+                                                            }}
+                                                            className="w-full px-4 py-3 border-2 border-slate-200 dark:border-zinc-700 focus:border-yellow-400 rounded-2xl font-bold uppercase text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase mb-1 ml-1">Destino</label>
+                                                        <input
+                                                            type="text"
+                                                            value={sectionDraft.destination}
+                                                            onChange={e => setSectionDraft(prev => ({ ...prev, destination: e.target.value }))}
+                                                            onKeyDown={e => {
+                                                                if (e.key === 'Enter') handleSaveEditSection();
+                                                                if (e.key === 'Escape') handleCancelEditSection();
+                                                            }}
+                                                            className="w-full px-4 py-3 border-2 border-slate-200 dark:border-zinc-700 focus:border-yellow-400 rounded-2xl font-bold uppercase text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase mb-1 ml-1">Preço Final Seção</label>
+                                                        <input
+                                                            type="text"
+                                                            inputMode="numeric"
+                                                            value={formatCurrencyValue(sectionDraft.price)}
+                                                            onChange={e => {
+                                                                const numericValue = e.target.value.replace(/\D/g, '');
+                                                                const floatValue = (parseFloat(numericValue) || 0) / 100;
+                                                                setSectionDraft(prev => ({ ...prev, price: floatValue }));
+                                                            }}
+                                                            onKeyDown={e => {
+                                                                if (e.key === 'Enter') handleSaveEditSection();
+                                                                if (e.key === 'Escape') handleCancelEditSection();
+                                                            }}
+                                                            className="w-full px-4 py-3 text-right font-black text-base text-emerald-600 dark:text-emerald-400 bg-white dark:bg-zinc-800 border-2 border-emerald-400 dark:border-emerald-600 rounded-2xl outline-none focus:ring-2 focus:ring-emerald-500"
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleCancelEditSection}
+                                                        className="px-4 py-2.5 bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-xl font-black uppercase text-[10px] flex items-center gap-1.5 transition-all"
+                                                    >
+                                                        <X size={14} />
+                                                        <span>Cancelar</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleSaveEditSection}
+                                                        className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl font-black uppercase text-[10px] flex items-center gap-1.5 shadow-sm transition-all"
+                                                    >
+                                                        <Save size={14} />
+                                                        <span>Salvar Alterações</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    }
+
+                                    return (
+                                    <div key={idx} className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border-2 border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row justify-between sm:items-center gap-4 group hover:border-yellow-400 transition-all">
+                                        <div className="flex items-center gap-4 sm:gap-6 min-w-0">
+                                            <div className="w-10 h-10 bg-slate-900 text-yellow-400 rounded-full flex items-center justify-center font-black shrink-0">{idx + 1}</div>
+                                            <div className="min-w-0">
+                                                <h5 className="font-black text-sm uppercase italic dark:text-white truncate">{section.name}</h5>
+                                                <p className="text-[10px] font-black text-slate-400 uppercase truncate">{section.origin} <ArrowRight size={10} className="inline mx-1"/> {section.destination}</p>
+                                                <div className="mt-1 flex flex-wrap gap-2">
                                                     <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Pedágio: R$ {formatFixed(formData.toll)}</span>
                                                     <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Taxas: R$ {formatFixed(toNum(formData.boarding_fee) + toNum(formData.fees))}</span>
                                                 </div>
                                             </div>
                                         </div>
-                                        <div className="flex items-center gap-4">
+                                        <div className="flex items-center justify-end gap-3 sm:gap-4 shrink-0">
                                             <div className="text-right">
                                                 <p className="text-[9px] font-black text-slate-400 uppercase tracking-wider">Preço Final Seção</p>
-                                                <div className="flex items-center gap-2 mt-1.5">
-                                                    <span className="text-sm font-black text-slate-400">R$</span>
+                                                <div className="flex items-center justify-end gap-2 mt-1.5">
                                                     <input 
-                                                        type="number"
-                                                        step="0.01"
-                                                        value={toNum(section.price)}
+                                                        type="text"
+                                                        inputMode="numeric"
+                                                        value={formatCurrencyValue(section.price)}
                                                         onChange={e => {
+                                                            const numericValue = e.target.value.replace(/\D/g, '');
+                                                            const floatValue = (parseFloat(numericValue) || 0) / 100;
                                                             const newSections = [...(formData.sections || [])];
-                                                            newSections[idx] = { ...section, price: toNum(e.target.value) };
+                                                            newSections[idx] = { ...section, price: floatValue };
                                                             setFormData({ ...formData, sections: newSections });
                                                         }}
-                                                        className="w-32 px-4 py-2 text-right font-black text-lg text-emerald-600 dark:text-emerald-400 bg-slate-50 dark:bg-zinc-850 border-2 border-emerald-400 dark:border-emerald-600 hover:border-emerald-500 rounded-2xl outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm transition-all"
+                                                        className="w-36 px-4 py-2 text-right font-black text-lg text-emerald-600 dark:text-emerald-400 bg-slate-50 dark:bg-zinc-850 border-2 border-emerald-400 dark:border-emerald-600 hover:border-emerald-500 rounded-2xl outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm transition-all"
                                                     />
                                                 </div>
                                                 <p className="text-[7px] font-black text-indigo-500 uppercase mt-1">
                                                     Equiv. Base: R$ {formatFixed(Math.max(0, toNum(section.price) - toNum(formData.toll) - toNum(formData.boarding_fee) - toNum(formData.fees)))}
                                                 </p>
                                             </div>
-                                            <button 
-                                                onClick={() => {
-                                                    const newSections = [...(formData.sections || [])];
-                                                    newSections.splice(idx, 1);
-                                                    setFormData({ ...formData, sections: newSections });
-                                                }}
-                                                className="p-3 bg-red-50 text-red-600 rounded-xl transition-all hover:bg-red-600 hover:text-white"
-                                            >
-                                                <Trash2 size={16}/>
-                                            </button>
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleStartEditSection(idx)}
+                                                    className="p-3 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 rounded-xl transition-all hover:bg-amber-500 hover:text-white"
+                                                    title="Editar Seção"
+                                                >
+                                                    <Pencil size={16}/>
+                                                </button>
+                                                <button 
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const newSections = [...(formData.sections || [])];
+                                                        newSections.splice(idx, 1);
+                                                        setFormData({ ...formData, sections: newSections });
+                                                        setEditingSectionIdx(prev => (prev === null ? null : prev === idx ? null : prev > idx ? prev - 1 : prev));
+                                                    }}
+                                                    className="p-3 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 rounded-xl transition-all hover:bg-red-600 hover:text-white"
+                                                    title="Excluir Seção"
+                                                >
+                                                    <Trash2 size={16}/>
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
-                                ))
+                                    );
+                                })
                             )}
                         </div>
                     </div>
