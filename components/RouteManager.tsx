@@ -1290,6 +1290,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
     const currentSchedule = [...(formData.schedule?.[dayType] || [])];
     const scopeVal = selectedScope || undefined;
+    const activeSection = scopeVal
+      ? (formData.sections || []).find(s => (s.name || '').trim() === scopeVal.trim())
+      : undefined;
+    const effectiveOrigin = (activeSection?.origin || formData.origin || 'Ponto de Origem').trim();
+    const effectiveDestination = (activeSection?.destination || formData.destination || 'Ponto de Destino').trim();
 
     if (formData.simultaneous_departures) {
       const hasIda = currentSchedule.some(t => t.time === formattedTime && t.direction === 'IDA' && t.section_name === scopeVal);
@@ -1302,7 +1307,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           time: formattedTime,
           direction: 'IDA',
           section_name: scopeVal,
-          destination: formData.destination || 'Ponto de Destino'
+          origin: effectiveOrigin,
+          destination: effectiveDestination
         });
       }
       if (!hasVolta) {
@@ -1310,7 +1316,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           time: formattedTime,
           direction: 'VOLTA',
           section_name: scopeVal,
-          origin: formData.origin || 'Ponto de Origem'
+          origin: effectiveDestination,
+          destination: effectiveOrigin
         });
       }
       updated.sort((a, b) => a.time.localeCompare(b.time));
@@ -1330,8 +1337,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         time: formattedTime, 
         direction: selectedDirection, 
         section_name: scopeVal,
-        destination: selectedDirection === 'IDA' ? (formData.destination || 'Ponto de Destino') : undefined,
-        origin: selectedDirection === 'VOLTA' ? (formData.origin || 'Ponto de Origem') : undefined
+        origin: selectedDirection === 'IDA' ? effectiveOrigin : effectiveDestination,
+        destination: selectedDirection === 'IDA' ? effectiveDestination : effectiveOrigin
       }]
     };
 
@@ -1356,6 +1363,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const currentSchedule = [...(formData.schedule?.[dayType] || [])];
     const updatedList = [...currentSchedule];
     const scopeVal = selectedScope || undefined;
+    const activeSection = scopeVal
+      ? (formData.sections || []).find(s => (s.name || '').trim() === scopeVal.trim())
+      : undefined;
+    const effectiveOrigin = (activeSection?.origin || formData.origin || 'Ponto de Origem').trim();
+    const effectiveDestination = (activeSection?.destination || formData.destination || 'Ponto de Destino').trim();
     let addedCount = 0;
     let formatError = false;
 
@@ -1373,7 +1385,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               time: formattedTime,
               direction: 'IDA',
               section_name: scopeVal,
-              destination: formData.destination || 'Ponto de Destino'
+              origin: effectiveOrigin,
+              destination: effectiveDestination
             });
             addedThisTime = true;
           }
@@ -1382,7 +1395,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
               time: formattedTime,
               direction: 'VOLTA',
               section_name: scopeVal,
-              origin: formData.origin || 'Ponto de Origem'
+              origin: effectiveDestination,
+              destination: effectiveOrigin
             });
             addedThisTime = true;
           }
@@ -1392,8 +1406,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             time: formattedTime,
             direction: selectedDirection,
             section_name: scopeVal,
-            destination: selectedDirection === 'IDA' ? (formData.destination || 'Ponto de Destino') : undefined,
-            origin: selectedDirection === 'VOLTA' ? (formData.origin || 'Ponto de Origem') : undefined
+            origin: selectedDirection === 'IDA' ? effectiveOrigin : effectiveDestination,
+            destination: selectedDirection === 'IDA' ? effectiveDestination : effectiveOrigin
           });
           addedCount++;
         }
@@ -1425,7 +1439,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const originInput = document.getElementById('sec-origin') as HTMLInputElement;
     const destInput = document.getElementById('sec-dest') as HTMLInputElement;
     
-    const name = nameInput?.value.trim().toUpperCase();
+    const name = nameInput?.value.trim();
     if (!name) {
         addToast("Informe o nome da seção", "warning");
         return;
@@ -1433,8 +1447,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     
     const newSection: RouteSection = {
         name,
-        origin: originInput?.value.trim().toUpperCase() || formData.origin?.trim() || '',
-        destination: destInput?.value.trim().toUpperCase() || formData.destination?.trim() || '',
+        origin: originInput?.value.trim() || formData.origin?.trim() || '',
+        destination: destInput?.value.trim() || formData.destination?.trim() || '',
         price: toNum(formData.price)
     };
     
@@ -1466,16 +1480,18 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       return;
     }
 
-    const cleanName = sectionDraft.name.trim().toUpperCase();
+    const cleanName = sectionDraft.name.trim();
     if (!cleanName) {
       addToast("Informe o nome da seção", "warning");
       return;
     }
 
-    const cleanOrigin = sectionDraft.origin.trim().toUpperCase() || formData.origin?.trim().toUpperCase() || '';
-    const cleanDest = sectionDraft.destination.trim().toUpperCase() || formData.destination?.trim().toUpperCase() || '';
+    const cleanOrigin = sectionDraft.origin.trim() || formData.origin?.trim() || '';
+    const cleanDest = sectionDraft.destination.trim() || formData.destination?.trim() || '';
     const oldName = (target.name || '').trim();
-    const renameOccurred = oldName.length > 0 && oldName.toLowerCase() !== cleanName.toLowerCase();
+    const renameOccurred = oldName.length > 0 && oldName !== cleanName;
+    const endpointsChanged =
+      (target.origin || '').trim() !== cleanOrigin || (target.destination || '').trim() !== cleanDest;
 
     const updatedSection: RouteSection = {
       ...target,
@@ -1489,17 +1505,23 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       const nextSections = [...(prev.sections || [])];
       nextSections[editingSectionIdx] = updatedSection;
 
-      if (!renameOccurred) {
+      if (!renameOccurred && !endpointsChanged) {
         return { ...prev, sections: nextSections };
       }
 
-      const oldKey = oldName.toLowerCase();
       const migrateDay = (arr: any[] | undefined) =>
-        (arr || []).map(item =>
-          item && typeof item.section_name === 'string' && item.section_name.trim().toLowerCase() === oldKey
-            ? { ...item, section_name: cleanName }
-            : item
-        );
+        (arr || []).map(item => {
+          if (!item || typeof item.section_name !== 'string' || item.section_name.trim() !== oldName) {
+            return item;
+          }
+          const isVolta = String(item.direction || '').toUpperCase() === 'VOLTA';
+          return {
+            ...item,
+            section_name: cleanName,
+            origin: isVolta ? cleanDest : cleanOrigin,
+            destination: isVolta ? cleanOrigin : cleanDest
+          };
+        });
 
       return {
         ...prev,
@@ -1512,7 +1534,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       };
     });
 
-    if (renameOccurred && selectedScope && selectedScope.trim().toLowerCase() === oldName.toLowerCase()) {
+    if (renameOccurred && selectedScope && selectedScope.trim() === oldName) {
       setSelectedScope(cleanName);
     }
 
@@ -2943,6 +2965,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     options={(formData.sections || []).map((sec, idx) => ({
                                         value: sec.name,
                                         label: `Seção ${String(idx + 1).padStart(2, '0')}: ${sec.name}`,
+                                        sublabel: `${sec.origin || formData.origin || 'Origem'} → ${sec.destination || formData.destination || 'Destino'}`,
                                         searchText: buildSearchText(sec.name, sec.origin, sec.destination)
                                     }))}
                                 />
@@ -2959,8 +2982,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             type="button"
                                             key={`pill-sec-${idx}`}
                                             onClick={() => setSelectedScope(sec.name)}
-                                            className={`px-4 py-3 rounded-xl font-black text-[9px] uppercase transition-all shrink-0 truncate max-w-[150px] ${selectedScope === sec.name ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950 shadow-md' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
-                                            title={sec.name}
+                                            className={`px-4 py-3 rounded-xl font-black text-[9px] transition-all shrink-0 truncate max-w-[180px] ${selectedScope === sec.name ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950 shadow-md' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
+                                            title={`${sec.name}: ${sec.origin || formData.origin || 'Origem'} → ${sec.destination || formData.destination || 'Destino'}`}
                                         >
                                             Seção {idx + 1}: {sec.name}
                                         </button>
@@ -2968,6 +2991,26 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 </div>
                             </div>
                         </div>
+
+                        {selectedScope && (() => {
+                          const scopeSec = (formData.sections || []).find(sec => (sec.name || '').trim() === selectedScope.trim());
+                          if (!scopeSec) return null;
+                          const secOrigin = (scopeSec.origin || formData.origin || 'Ponto de Origem').trim();
+                          const secDest = (scopeSec.destination || formData.destination || 'Ponto de Destino').trim();
+                          return (
+                            <div className="p-3.5 sm:p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border-2 border-indigo-300 dark:border-indigo-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <MapPin size={15} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                                <span className="font-black text-indigo-950 dark:text-indigo-100 truncate">
+                                  Seção selecionada: {scopeSec.name}
+                                </span>
+                                <span className="text-indigo-700 dark:text-indigo-300 font-bold truncate">
+                                  • {secOrigin} → {secDest}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {formData.simultaneous_departures && (
                           <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-400/20 border-2 border-amber-500 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -3101,23 +3144,30 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                               <div className="px-3.5 py-3 bg-amber-100 dark:bg-amber-950/50 border-2 border-amber-400 rounded-2xl font-black text-[10px] uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
                                                 <span>★ Paradas Simultâneas (Ida e Volta)</span>
                                               </div>
-                                            ) : (
-                                              <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
-                                                  <span className="text-[8px] font-black uppercase text-indigo-600 dark:text-indigo-400 truncate max-w-[200px]" title={selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}>
-                                                      {selectedDirection === 'IDA' ? `Saída: ${formData.origin || 'Ponto de Origem'}` : `Saída: ${formData.destination || 'Ponto de Destino'}`}
-                                                  </span>
-                                                  <SearchableSelect
-                                                      value={selectedDirection}
-                                                      onChange={(val) => setSelectedDirection(val as 'IDA' | 'VOLTA')}
-                                                      buttonClassName="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-yellow-400 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-[210px]"
-                                                      searchPlaceholder="Pesquisar sentido..."
-                                                      options={[
-                                                          { value: 'IDA', label: `IDA (Saída: ${formData.origin || 'Ponto de Origem'})` },
-                                                          { value: 'VOLTA', label: `VOLTA (Saída: ${formData.destination || 'Ponto de Destino'})` }
-                                                      ]}
-                                                  />
-                                              </div>
-                                            )}
+                                            ) : (() => {
+                                              const scopeSec = selectedScope
+                                                ? (formData.sections || []).find(s => (s.name || '').trim() === selectedScope.trim())
+                                                : undefined;
+                                              const dirOrigin = (scopeSec?.origin || formData.origin || 'Ponto de Origem').trim();
+                                              const dirDest = (scopeSec?.destination || formData.destination || 'Ponto de Destino').trim();
+                                              return (
+                                                <div className="flex flex-col min-w-0 flex-1 sm:flex-initial">
+                                                    <span className="text-[8px] font-black text-indigo-600 dark:text-indigo-400 truncate max-w-[240px]" title={selectedDirection === 'IDA' ? `Saída: ${dirOrigin} → ${dirDest}` : `Saída: ${dirDest} → ${dirOrigin}`}>
+                                                        {selectedDirection === 'IDA' ? `Saída: ${dirOrigin} → ${dirDest}` : `Saída: ${dirDest} → ${dirOrigin}`}
+                                                    </span>
+                                                    <SearchableSelect
+                                                        value={selectedDirection}
+                                                        onChange={(val) => setSelectedDirection(val as 'IDA' | 'VOLTA')}
+                                                        buttonClassName="w-full sm:w-auto px-3 py-3 bg-white dark:bg-zinc-800 border-2 border-yellow-400 dark:border-zinc-700 rounded-2xl font-black text-[10px] dark:text-white min-w-[230px]"
+                                                        searchPlaceholder="Pesquisar sentido..."
+                                                        options={[
+                                                            { value: 'IDA', label: `IDA (Saída: ${dirOrigin})`, sublabel: `Destino: ${dirDest}` },
+                                                            { value: 'VOLTA', label: `VOLTA (Saída: ${dirDest})`, sublabel: `Destino: ${dirOrigin}` }
+                                                        ]}
+                                                    />
+                                                </div>
+                                              );
+                                            })()}
                                             <input 
                                                 type="time" 
                                                 className="px-4 sm:px-6 py-3 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-2xl font-black text-base sm:text-xl dark:text-white w-32 sm:w-40"
@@ -3163,7 +3213,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     {showBulk[dayId] && (
                                         <div className="mb-6 p-4 sm:p-5 bg-white dark:bg-zinc-800 border-2 border-dashed border-yellow-400 rounded-3xl animate-in fade-in zoom-in-95">
                                             <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-                                                <label className="text-[11px] font-black uppercase text-indigo-500 tracking-wider">Importação Rápida em Massa ({selectedScope ? `Seção: ${selectedScope}` : 'Rota Integral'})</label>
+                                                <label className="text-[11px] font-black text-indigo-500 tracking-wider"><span className="uppercase">Importação Rápida em Massa</span> ({selectedScope ? `Seção: ${selectedScope}` : 'ROTA INTEGRAL'})</label>
                                                 <button 
                                                     type="button" 
                                                     onClick={() => setShowBulk(prev => ({ ...prev, [dayId]: false }))} 
@@ -3288,9 +3338,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                   </div>
                                                 )}
 
-                                                <span className={`text-[8px] font-black uppercase mt-1 ${item.section_name ? 'text-indigo-500' : 'text-slate-400'}`}>
+                                                <span className={`text-[8px] font-black mt-1 ${item.section_name ? 'text-indigo-500' : 'text-slate-400 uppercase'}`}>
                                                     {item.section_name ? `Seção: ${item.section_name}` : 'Rota Integral'}
                                                 </span>
+                                                {item.section_name && (item.origin || item.destination) && (
+                                                  <span className="text-[7.5px] font-bold text-slate-500 dark:text-zinc-400 truncate max-w-[140px]" title={`${item.origin || ''} → ${item.destination || ''}`}>
+                                                    {item.origin || '—'} → {item.destination || '—'}
+                                                  </span>
+                                                )}
                                             </div>
                                           ))}
                                         {visibleDayItems.length === 0 && (
@@ -3677,8 +3732,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                                 if (e.key === 'Enter') handleSaveEditSection();
                                                                 if (e.key === 'Escape') handleCancelEditSection();
                                                             }}
-                                                            className="w-full px-4 py-3 border-2 border-yellow-400 rounded-2xl font-bold uppercase text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
-                                                            placeholder="EX: SEÇÃO CENTRO"
+                                                            className="w-full px-4 py-3 border-2 border-yellow-400 rounded-2xl font-bold text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
+                                                            placeholder="Ex: Seção Centro"
                                                             autoFocus
                                                         />
                                                     </div>
@@ -3692,7 +3747,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                                 if (e.key === 'Enter') handleSaveEditSection();
                                                                 if (e.key === 'Escape') handleCancelEditSection();
                                                             }}
-                                                            className="w-full px-4 py-3 border-2 border-slate-200 dark:border-zinc-700 focus:border-yellow-400 rounded-2xl font-bold uppercase text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
+                                                            className="w-full px-4 py-3 border-2 border-slate-200 dark:border-zinc-700 focus:border-yellow-400 rounded-2xl font-bold text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
                                                         />
                                                     </div>
                                                     <div>
@@ -3705,7 +3760,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                                 if (e.key === 'Enter') handleSaveEditSection();
                                                                 if (e.key === 'Escape') handleCancelEditSection();
                                                             }}
-                                                            className="w-full px-4 py-3 border-2 border-slate-200 dark:border-zinc-700 focus:border-yellow-400 rounded-2xl font-bold uppercase text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
+                                                            className="w-full px-4 py-3 border-2 border-slate-200 dark:border-zinc-700 focus:border-yellow-400 rounded-2xl font-bold text-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 outline-none"
                                                         />
                                                     </div>
                                                     <div>
@@ -3754,8 +3809,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         <div className="flex items-center gap-4 sm:gap-6 min-w-0">
                                             <div className="w-10 h-10 bg-slate-900 text-yellow-400 rounded-full flex items-center justify-center font-black shrink-0">{idx + 1}</div>
                                             <div className="min-w-0">
-                                                <h5 className="font-black text-sm uppercase italic dark:text-white truncate">{section.name}</h5>
-                                                <p className="text-[10px] font-black text-slate-400 uppercase truncate">{section.origin} <ArrowRight size={10} className="inline mx-1"/> {section.destination}</p>
+                                                <h5 className="font-black text-sm italic dark:text-white truncate">{section.name}</h5>
+                                                <p className="text-[10px] font-black text-slate-400 truncate">{section.origin} <ArrowRight size={10} className="inline mx-1"/> {section.destination}</p>
                                                 <div className="mt-1 flex flex-wrap gap-2">
                                                     <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Pedágio: R$ {formatFixed(formData.toll)}</span>
                                                     <span className="text-[7px] font-black text-slate-400 uppercase bg-slate-100 dark:bg-zinc-800 px-2 rounded">Taxas: R$ {formatFixed(toNum(formData.boarding_fee) + toNum(formData.fees))}</span>

@@ -26,7 +26,7 @@ import JSZip from 'jszip';
 import { postgresClient } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
-import { computePosterTypographyMetrics, getValidRouteSections, orderScheduleTimesWithSections, ScheduleEntryLike } from '../utils/timetableFit';
+import { computePosterTypographyMetrics, getValidRouteSections, orderScheduleTimesWithSections, ScheduleEntryLike, sliceDataUrlToA4Pages } from '../utils/timetableFit';
 import { SearchableSelect } from './SearchableSelect';
 import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 import {
@@ -730,8 +730,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             });
             if (cancelRequestedRef.current) break;
 
-            // Convert base64 dataUrl to pure base64 string
-            const base64Data = dataUrl.split(',')[1];
+            const pages = await sliceDataUrlToA4Pages(dataUrl, posterEl);
 
             // Sanitize filename parts: keep only route/line info on files inside the ZIP
             // ("Grade Horária - Empresa" is applied exclusively to the ZIP archive name)
@@ -742,15 +741,27 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               ? `${cleanLineCode} - ${cleanOrigin} x ${cleanDest}`
               : `${cleanOrigin} x ${cleanDest}`;
 
-            const baseEntryName = routeDetail;
-            let candidateFilename = `${baseEntryName}.png`;
-            let dupIdx = 2;
-            while (usedZipEntryNames.has(candidateFilename.toLowerCase())) {
-              candidateFilename = `${baseEntryName} (${dupIdx++}).png`;
+            if (pages.length === 1) {
+              const baseEntryName = routeDetail;
+              let candidateFilename = `${baseEntryName}.png`;
+              let dupIdx = 2;
+              while (usedZipEntryNames.has(candidateFilename.toLowerCase())) {
+                candidateFilename = `${baseEntryName} (${dupIdx++}).png`;
+              }
+              usedZipEntryNames.add(candidateFilename.toLowerCase());
+              zip.file(candidateFilename, pages[0].dataUrl.split(',')[1], { base64: true });
+            } else {
+              pages.forEach((pg, pgIdx) => {
+                const pageBase = `${routeDetail} - Página ${pgIdx + 1}`;
+                let candidateFilename = `${pageBase}.png`;
+                let dupIdx = 2;
+                while (usedZipEntryNames.has(candidateFilename.toLowerCase())) {
+                  candidateFilename = `${pageBase} (${dupIdx++}).png`;
+                }
+                usedZipEntryNames.add(candidateFilename.toLowerCase());
+                zip.file(candidateFilename, pg.dataUrl.split(',')[1], { base64: true });
+              });
             }
-            usedZipEntryNames.add(candidateFilename.toLowerCase());
-
-            zip.file(candidateFilename, base64Data, { base64: true });
             successCount++;
             setCompletedList(prev => [...prev, { id: currentRoute.id, name: routeDisplayName, success: true }]);
           } catch (err: any) {
@@ -1356,7 +1367,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             {/* Coluna Principal (Formato Folha A4) */}
             <div className="flex-1 min-w-0 flex flex-col justify-between bg-white">
               {/* 1. CABEÇALHO SUPERIOR */}
-              <div className="bg-[#ff6a00] p-5 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
+              <div data-a4-block="header" className="bg-[#ff6a00] p-5 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
                 <div className="flex items-center gap-4 min-w-0 w-full">
                   {renderingRoute.company?.logo_url ? (
                     <div className="w-16 h-16 bg-white rounded-2xl p-1.5 flex items-center justify-center shadow-xl border-4 border-white/90 shrink-0 overflow-hidden">
@@ -1411,6 +1422,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
               {/* 2. LINHA / TRAJETO */}
               <div
+                data-a4-block="banner"
                 className="px-6 bg-slate-50 border-b-4 border-slate-200 text-center shadow-inner"
                 style={{
                   paddingTop: `${batchPosterMetrics.routeBannerPadY}px`,
@@ -1551,7 +1563,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   };
 
                   return (
-                    <div key={day.key} className="rounded-xl overflow-hidden border-2 border-[#0b5c8f] shadow-md bg-[#0b5c8f]">
+                    <div key={day.key} data-a4-block="day" className="rounded-xl overflow-hidden border-2 border-[#0b5c8f] shadow-md bg-[#0b5c8f]">
                       <div
                         className="bg-[#08456c] px-4 text-white flex items-center justify-between border-b-2 border-blue-900"
                         style={{
@@ -1701,6 +1713,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               {/* 3.5 LEGENDAS (SE EXISTIREM) */}
               {activeBatchLegends.length > 0 && (
                 <div
+                  data-a4-block="legend"
                   className="bg-slate-100 border-t-4 border-slate-300 px-5 text-slate-900 shadow-inner"
                   style={{
                     paddingTop: `${batchPosterMetrics.legendPadY}px`,
@@ -1767,6 +1780,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 const useMultiCol = obsCols > 1;
                 return (
                 <div
+                  data-a4-block="observations"
                   className="bg-amber-50/90 border-t-4 border-amber-400 px-6"
                   style={{
                     paddingTop: `${batchPosterMetrics.obsPadY}px`,
@@ -1823,6 +1837,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
               {/* 4. TARIFA */}
               <div
+                data-a4-block="tariff"
                 className="bg-[#ff6a00] px-6 text-white text-center border-t-4 border-orange-700 shadow-md"
                 style={{
                   paddingTop: `${batchPosterMetrics.tariffPadY}px`,
@@ -1848,6 +1863,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 if (batchSections.length === 0) return null;
                 return (
                   <div
+                    data-a4-block="sections"
                     className="bg-[#fff7ed] border-t-2 border-orange-300 px-6"
                     style={{
                       paddingTop: `${batchPosterMetrics.sectionPadY}px`,
@@ -1871,8 +1887,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       }`}
                     >
                       {batchSections.map((sec, idx) => {
-                        const secOrigin = (sec.origin || renderingRoute.route.origin || '').trim().toUpperCase();
-                        const secDest = (sec.destination || renderingRoute.route.destination || '').trim().toUpperCase();
+                        const secOrigin = (sec.origin || renderingRoute.route.origin || '').trim();
+                        const secDest = (sec.destination || renderingRoute.route.destination || '').trim();
                         const secPrice = formatFixed(toNum(sec.price)).replace('.', ',');
                         return (
                           <div
@@ -1884,7 +1900,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                               <span className="w-4 h-4 rounded-full bg-orange-600 text-white font-black text-[9px] flex items-center justify-center shrink-0">
                                 {idx + 1}
                               </span>
-                              <span className="font-black text-slate-900 uppercase truncate">
+                              <span className="font-black text-slate-900 truncate">
                                 {secOrigin} → {secDest}
                               </span>
                             </div>
@@ -1901,6 +1917,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
 
               {/* 5. RODAPÉ DE ATENDIMENTO */}
               <div
+                data-a4-block="footer"
                 className="bg-[#08456c] text-white px-6 border-t-4 border-slate-900"
                 style={{
                   paddingTop: `${batchPosterMetrics.sacPadY}px`,

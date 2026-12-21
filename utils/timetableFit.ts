@@ -389,8 +389,7 @@ const normalizeSectionKey = (val?: string | null) =>
   String(val || '')
     .trim()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+    .replace(/[\u0300-\u036f]/g, '');
 
 /**
  * Ordena horários colocando primeiro os da rota integral (cronológicos)
@@ -488,4 +487,149 @@ export function orderScheduleTimesWithSections(
   });
 
   return ordered;
+}
+
+export const A4_WIDTH_MM = 210;
+export const A4_HEIGHT_MM = 297;
+export const A4_POSTER_WIDTH_PX = 794;
+export const A4_POSTER_HEIGHT_PX = Math.round(A4_POSTER_WIDTH_PX * (A4_HEIGHT_MM / A4_WIDTH_MM)); // 1123px
+
+export interface A4PageSlice {
+  startY: number;
+  endY: number;
+}
+
+/**
+ * Calcula quebras de página A4 entre blocos atômicos ([data-a4-block])
+ * garantindo que nenhum quadro de horários seja cortado ao meio.
+ */
+export function computeA4PageSlices(posterEl: HTMLElement): {
+  posterWidthPx: number;
+  posterHeightPx: number;
+  pageHeightPx: number;
+  slices: A4PageSlice[];
+} {
+  const posterWidthPx = posterEl.offsetWidth || A4_POSTER_WIDTH_PX;
+  const posterHeightPx = posterEl.offsetHeight || A4_POSTER_HEIGHT_PX;
+  const pageHeightPx = posterWidthPx * (A4_HEIGHT_MM / A4_WIDTH_MM);
+
+  if (posterHeightPx <= pageHeightPx + 3) {
+    return {
+      posterWidthPx,
+      posterHeightPx,
+      pageHeightPx,
+      slices: [{ startY: 0, endY: posterHeightPx }],
+    };
+  }
+
+  const posterRect = posterEl.getBoundingClientRect();
+  const rectScaleY = posterHeightPx > 0 && posterRect.height > 0 ? posterRect.height / posterHeightPx : 1;
+
+  const blockEls = Array.from(posterEl.querySelectorAll<HTMLElement>('[data-a4-block]'));
+  const blocks = blockEls
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        top: Math.max(0, (r.top - posterRect.top) / rectScaleY),
+        bottom: Math.min(posterHeightPx, (r.bottom - posterRect.top) / rectScaleY),
+      };
+    })
+    .filter((b) => b.bottom - b.top > 2)
+    .sort((a, b) => a.top - b.top);
+
+  if (blocks.length === 0) {
+    return {
+      posterWidthPx,
+      posterHeightPx,
+      pageHeightPx,
+      slices: [{ startY: 0, endY: posterHeightPx }],
+    };
+  }
+
+  const slices: A4PageSlice[] = [];
+  let pageStartY = 0;
+  let currentEndY = 0;
+  let hasContent = false;
+
+  for (const block of blocks) {
+    if (!hasContent) {
+      currentEndY = block.bottom;
+      hasContent = true;
+      continue;
+    }
+
+    if (block.bottom - pageStartY <= pageHeightPx) {
+      currentEndY = Math.max(currentEndY, block.bottom);
+    } else {
+      const splitY = Math.max(currentEndY, Math.round((currentEndY + block.top) / 2));
+      slices.push({ startY: pageStartY, endY: splitY });
+      pageStartY = splitY;
+      currentEndY = block.bottom;
+      hasContent = true;
+    }
+  }
+
+  if (hasContent && pageStartY < posterHeightPx) {
+    slices.push({ startY: pageStartY, endY: posterHeightPx });
+  }
+
+  return {
+    posterWidthPx,
+    posterHeightPx,
+    pageHeightPx,
+    slices: slices.length > 0 ? slices : [{ startY: 0, endY: posterHeightPx }],
+  };
+}
+
+export async function sliceDataUrlToA4Pages(
+  dataUrl: string,
+  posterEl: HTMLElement
+): Promise<Array<{ dataUrl: string; widthPx: number; heightPx: number; isSinglePage: boolean }>> {
+  const { posterHeightPx, slices } = computeA4PageSlices(posterEl);
+
+  if (slices.length === 1) {
+    return [
+      {
+        dataUrl,
+        widthPx: posterEl.offsetWidth || A4_POSTER_WIDTH_PX,
+        heightPx: posterHeightPx,
+        isSinglePage: true,
+      },
+    ];
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = (err) => reject(err);
+    image.src = dataUrl;
+  });
+
+  const scaleY = posterHeightPx > 0 ? img.naturalHeight / posterHeightPx : 1;
+  const results: Array<{ dataUrl: string; widthPx: number; heightPx: number; isSinglePage: boolean }> = [];
+
+  for (let i = 0; i < slices.length; i++) {
+    const s = slices[i];
+    const sy = Math.max(0, Math.floor(s.startY * scaleY));
+    const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.ceil((s.endY - s.startY) * scaleY)));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, sy, img.naturalWidth, sh, 0, 0, img.naturalWidth, sh);
+    }
+
+    results.push({
+      dataUrl: canvas.toDataURL('image/png'),
+      widthPx: canvas.width,
+      heightPx: sh,
+      isSinglePage: false,
+    });
+  }
+
+  return results;
 }

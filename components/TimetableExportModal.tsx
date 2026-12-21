@@ -4,7 +4,15 @@ import { BusRoute, Company, SystemSettings } from '../types';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { SearchableSelect } from './SearchableSelect';
-import { computePosterTypographyMetrics, getValidRouteSections, orderScheduleTimesWithSections } from '../utils/timetableFit';
+import {
+  A4_HEIGHT_MM,
+  A4_WIDTH_MM,
+  computeA4PageSlices,
+  computePosterTypographyMetrics,
+  getValidRouteSections,
+  orderScheduleTimesWithSections,
+  sliceDataUrlToA4Pages,
+} from '../utils/timetableFit';
 import {
   captureElementToPngDataUrl,
   createDocumentTitleProgressTracker,
@@ -286,6 +294,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const [zoomLevel, setZoomLevel] = useState(0.75);
   const [fitZoom, setFitZoom] = useState(0.75);
   const [posterHeight, setPosterHeight] = useState(1123);
+  const [pageBreakOffsets, setPageBreakOffsets] = useState<number[]>([]);
 
   const normalizeLegendEntries = (entries: TimeLegendEntry[]): TimeLegendEntry[] => {
     const map = new Map<string, TimeLegendEntry>();
@@ -1323,6 +1332,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
         if (measuredHeight > 0) {
           setPosterHeight(measuredHeight);
         }
+        const { slices } = computeA4PageSlices(posterRef.current);
+        setPageBreakOffsets(slices.length > 1 ? slices.slice(1).map((s) => s.startY) : []);
       }
     };
 
@@ -1568,12 +1579,21 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           }
         });
 
-        const exportFilename = `Grade Horária - ${exportCompanyDisplayName}.png`;
+        const pages = await sliceDataUrlToA4Pages(dataUrl, posterRef.current);
 
-        triggerSafeFileDownload(dataUrl, exportFilename);
-
-        addToast?.("Grade de horários exportada com sucesso em alta resolução (PNG A4)!", "success");
-        titleTracker.complete('✅ Grade PNG exportada!');
+        if (pages.length === 1) {
+          const exportFilename = `Grade Horária - ${exportCompanyDisplayName}.png`;
+          triggerSafeFileDownload(pages[0].dataUrl, exportFilename);
+          addToast?.("Grade de horários exportada com sucesso em alta resolução (PNG A4)!", "success");
+          titleTracker.complete('✅ Grade PNG exportada!');
+        } else {
+          pages.forEach((pg, idx) => {
+            const pageName = `Grade Horária - ${exportCompanyDisplayName} - Página ${idx + 1}.png`;
+            triggerSafeFileDownload(pg.dataUrl, pageName);
+          });
+          addToast?.(`Grade exportada em ${pages.length} páginas A4 (PNG) sem separar os quadros de horários!`, "success");
+          titleTracker.complete(`✅ Grade PNG (${pages.length} páginas)!`);
+        }
       });
     } catch (error) {
       console.error("Erro ao gerar PNG do quadro de horários:", error);
@@ -1586,7 +1606,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
   const handleExportPng = handleDownloadPNG;
 
-  // Exportação em PDF diretamente formatada para Folha de Tamanho A4 (210mm x 297mm) com suporte a segundo plano
+  // Exportação em PDF diretamente formatada para Folha de Tamanho A4 (210mm x 297mm) com quebra de página entre quadros
   const handleDownloadPDF = async () => {
     if (!posterRef.current) return;
     setIsExporting(true);
@@ -1611,6 +1631,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           }
         });
 
+        const pages = await sliceDataUrlToA4Pages(dataUrl, posterRef.current);
+
         // Criação do documento PDF em padrão internacional Folha A4
         const pdf = new jsPDF({
           orientation: 'portrait',
@@ -1618,27 +1640,32 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           format: 'a4'
         });
 
-        // Preserva proporção exata na Folha A4 (210 x 297 mm) sem esticar ou achatanhar texto
-        const posterWidthPx = posterRef.current.offsetWidth || 794;
-        const posterHeightPx = posterRef.current.offsetHeight || 1123;
-        const targetHeightAtFullWidth = (posterHeightPx / posterWidthPx) * 210;
-
-        if (targetHeightAtFullWidth <= 298.5) {
-          pdf.addImage(dataUrl, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
-        } else {
-          const uniformScale = Math.min(210 / posterWidthPx, 297 / posterHeightPx);
-          const drawW = posterWidthPx * uniformScale;
-          const drawH = posterHeightPx * uniformScale;
-          const offsetX = Math.max(0, (210 - drawW) / 2);
-          pdf.addImage(dataUrl, 'PNG', offsetX, 0, drawW, drawH, undefined, 'FAST');
-        }
+        pages.forEach((pg, idx) => {
+          if (idx > 0) {
+            pdf.addPage('a4', 'portrait');
+          }
+          if (pg.isSinglePage && (pg.heightPx / pg.widthPx) * A4_WIDTH_MM <= A4_HEIGHT_MM + 1.5) {
+            pdf.addImage(pg.dataUrl, 'PNG', 0, 0, A4_WIDTH_MM, A4_HEIGHT_MM, undefined, 'FAST');
+          } else {
+            const uniformScale = Math.min(A4_WIDTH_MM / pg.widthPx, A4_HEIGHT_MM / pg.heightPx);
+            const drawW = pg.widthPx * uniformScale;
+            const drawH = pg.heightPx * uniformScale;
+            const offsetX = Math.max(0, (A4_WIDTH_MM - drawW) / 2);
+            pdf.addImage(pg.dataUrl, 'PNG', offsetX, 0, drawW, drawH, undefined, 'FAST');
+          }
+        });
 
         const exportFilename = `Grade Horária - ${exportCompanyDisplayName}.pdf`;
 
         const pdfBlob = pdf.output('blob');
         triggerSafeFileDownload(pdfBlob, exportFilename);
 
-        addToast?.("Grade de horários exportada com sucesso em PDF (Folha A4)!", "success");
+        addToast?.(
+          pages.length > 1
+            ? `Grade exportada em PDF com ${pages.length} páginas A4 sem separar os quadros de horários!`
+            : "Grade de horários exportada com sucesso em PDF (Folha A4)!",
+          "success"
+        );
         titleTracker.complete('✅ Grade PDF exportada!');
       });
     } catch (error) {
@@ -2680,11 +2707,26 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 boxSizing: 'border-box'
               }}
             >
+              {/* Visual indicators for automatic A4 page breaks in preview */}
+              {pageBreakOffsets.map((offsetY, idx) => (
+                <div
+                  key={`a4-break-${idx}`}
+                  className="no-export absolute left-0 right-0 z-30 pointer-events-none flex items-center"
+                  style={{ top: `${offsetY}px` }}
+                >
+                  <div className="w-full border-t-2 border-dashed border-rose-500 flex justify-center">
+                    <span className="bg-rose-500 text-white text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full -translate-y-1/2 shadow">
+                      Quebra de Página A4 — Página {idx + 2}
+                    </span>
+                  </div>
+                </div>
+              ))}
+
               {/* Coluna Principal (Conteúdo do Cartaz A4) */}
               <div className="flex-1 min-w-0 flex flex-col justify-between bg-white">
                 
                 {/* 1. CABEÇALHO SUPERIOR: Fundo Laranja (#ff6a00) */}
-                <div className="bg-[#ff6a00] p-5 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
+                <div data-a4-block="header" className="bg-[#ff6a00] p-5 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
                   <div className="flex items-center gap-4 min-w-0 w-full">
                     {/* Logo da Empresa cadastrada ou Iniciais */}
                     {company?.logo_url ? (
@@ -2741,6 +2783,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
                 {/* 2. LINHA / TRAJETO E SENTIDOS SELECIONADOS */}
                 <div
+                  data-a4-block="banner"
                   className="px-6 bg-slate-50 border-b-4 border-slate-200 text-center shadow-inner"
                   style={{
                     paddingTop: `${posterMetrics.routeBannerPadY}px`,
@@ -2823,6 +2866,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     return (
                       <div 
                         key={day.key}
+                        data-a4-block="day"
                         className="rounded-2xl overflow-hidden border-2 border-[#0b5c8f] shadow-md bg-[#0b5c8f]"
                       >
                         {/* Cabeçalho do Dia (Ex: Segunda a Sexta-feira) */}
@@ -2980,6 +3024,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 {/* 3.5 LEGENDA / ITINERÁRIOS E OUTRAS DIREÇÕES (ACIMA DA TARIFA) */}
                 {activeLegendsList.length > 0 && (
                   <div
+                    data-a4-block="legend"
                     className="bg-slate-100 border-t-4 border-slate-300 px-6 text-slate-900 shadow-inner"
                     style={{
                       paddingTop: `${posterMetrics.legendPadY}px`,
@@ -3067,6 +3112,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   const useMultiCol = observationColumns > 1;
                   return (
                   <div
+                    data-a4-block="observations"
                     onClick={() => {
                       setObservationDraft(scheduleObservations);
                       setObservationColumnsDraft(observationColumns);
@@ -3135,6 +3181,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
                 {/* 4. TARIFA: Destaque no rodapé do bloco laranja */}
                 <div
+                  data-a4-block="tariff"
                   className="bg-[#ff6a00] px-6 text-white text-center border-t-4 border-orange-700 shadow-md"
                   style={{
                     paddingTop: `${posterMetrics.tariffPadY}px`,
@@ -3157,6 +3204,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 {/* 4.5 SEÇÕES: Origem, Destino e Tarifa por Seção na ordem cadastrada */}
                 {validSections.length > 0 && (
                   <div
+                    data-a4-block="sections"
                     className="bg-[#fff7ed] border-t-2 border-orange-300 px-6"
                     style={{
                       paddingTop: `${posterMetrics.sectionPadY}px`,
@@ -3182,8 +3230,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       }`}
                     >
                       {validSections.map((sec, idx) => {
-                        const secOrigin = (sec.origin || route.origin || '').trim().toUpperCase();
-                        const secDest = (sec.destination || route.destination || '').trim().toUpperCase();
+                        const secOrigin = (sec.origin || route.origin || '').trim();
+                        const secDest = (sec.destination || route.destination || '').trim();
                         const secPrice = formatFixed(toNum(sec.price)).replace('.', ',');
                         return (
                           <div
@@ -3195,7 +3243,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                               <span className="w-4 h-4 rounded-full bg-orange-600 text-white font-black text-[9px] flex items-center justify-center shrink-0">
                                 {idx + 1}
                               </span>
-                              <span className="font-black text-slate-900 uppercase truncate">
+                              <span className="font-black text-slate-900 truncate">
                                 {secOrigin} → {secDest}
                               </span>
                             </div>
@@ -3211,6 +3259,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
                 {/* 5. RODAPÉ DE ATENDIMENTO: Fundo azul escuro (#08456c) */}
                 <div
+                  data-a4-block="footer"
                   className="bg-[#08456c] text-white px-6 border-t-4 border-slate-900"
                   style={{
                     paddingTop: `${posterMetrics.sacPadY}px`,
