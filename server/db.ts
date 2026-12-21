@@ -2855,6 +2855,12 @@ function prepareRestoredRecord(
     const finalScheduleObs = typeof item.schedule_observations === 'string'
       ? item.schedule_observations
       : (typeof existingMeta?.schedule_observations === 'string' ? existingMeta.schedule_observations : undefined);
+    const parsedLayoutConfig = parseIfString(item.schedule_layout_config, undefined);
+    const finalLayoutConfig = parsedLayoutConfig && typeof parsedLayoutConfig === 'object'
+      ? parsedLayoutConfig
+      : (existingMeta?.schedule_layout_config && typeof existingMeta.schedule_layout_config === 'object'
+        ? existingMeta.schedule_layout_config
+        : undefined);
     const finalAutuante = item.empresa_autuante || existingMeta?.empresa_autuante || '';
     const finalAutuanteId = item.empresa_autuante_id || existingMeta?.empresa_autuante_id || '';
     const finalSimultaneous = Boolean(item.simultaneous_departures ?? existingMeta?.simultaneous_departures);
@@ -2862,6 +2868,7 @@ function prepareRestoredRecord(
     delete item.simultaneous_departures;
     delete item.route_legends;
     delete item.schedule_observations;
+    delete item.schedule_layout_config;
 
     cleanSections.push({
       __route_meta__: true,
@@ -2870,7 +2877,8 @@ function prepareRestoredRecord(
       empresa_autuante_id: finalAutuanteId,
       simultaneous_departures: finalSimultaneous,
       ...(finalRouteLegends !== undefined ? { route_legends: finalRouteLegends } : {}),
-      ...(finalScheduleObs !== undefined ? { schedule_observations: finalScheduleObs } : {})
+      ...(finalScheduleObs !== undefined ? { schedule_observations: finalScheduleObs } : {}),
+      ...(finalLayoutConfig !== undefined ? { schedule_layout_config: finalLayoutConfig } : {})
     });
     item.sections = cleanSections;
   } else if (table === 'vehicles') {

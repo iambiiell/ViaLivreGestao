@@ -15,6 +15,7 @@ import {
   exportDetailedCorporateReportPdf,
   resolveCorporateProfile,
 } from '../utils/corporatePdfExport';
+import { exportDetailedCorporateReportDocx } from '../utils/corporateDocxExport';
 import {
   QuickStatusFilter,
   isCompanyActive,
@@ -66,6 +67,7 @@ export const CorporatePdfExportModal: React.FC<CorporatePdfExportModalProps> = (
   const [customEnd, setCustomEnd] = useState<string>('');
   const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
   const [isExporting, setIsExporting] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'pdf' | 'docx' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [sections, setSections] = useState<CorporateDetailedReportSections>({
@@ -171,16 +173,17 @@ export const CorporatePdfExportModal: React.FC<CorporatePdfExportModalProps> = (
 
   const hasAnySection = Object.values(sections).some(Boolean);
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (format: 'pdf' | 'docx' = 'pdf') => {
     if (!hasAnySection) {
-      setErrorMsg('Selecione pelo menos uma seção de dados para incluir no PDF.');
+      setErrorMsg(`Selecione pelo menos uma seção de dados para incluir no ${format.toUpperCase()}.`);
       return;
     }
 
     setErrorMsg(null);
     setIsExporting(true);
+    setExportFormat(format);
     try {
-      const result = await exportDetailedCorporateReportPdf({
+      const payload = {
         trips,
         routes,
         vehicles,
@@ -195,17 +198,25 @@ export const CorporatePdfExportModal: React.FC<CorporatePdfExportModalProps> = (
         periodLabel: resolvedRange.label,
         sections,
         orientation,
-      });
+      };
+      const result =
+        format === 'docx'
+          ? await exportDetailedCorporateReportDocx(payload)
+          : await exportDetailedCorporateReportPdf(payload);
 
-      addToast?.(`PDF corporativo "${result.fileName}" exportado com sucesso.`, 'success');
+      addToast?.(
+        `${format === 'docx' ? 'Documento DOCX editável' : 'PDF corporativo'} "${result.fileName}" exportado com sucesso.`,
+        'success'
+      );
       onClose();
     } catch (err) {
-      console.error('Erro ao gerar PDF corporativo:', err);
-      const message = 'Não foi possível gerar o PDF corporativo. Tente novamente.';
+      console.error(`Erro ao gerar ${format.toUpperCase()} corporativo:`, err);
+      const message = `Não foi possível gerar o ${format.toUpperCase()} corporativo. Tente novamente.`;
       setErrorMsg(message);
       addToast?.(message, 'error');
     } finally {
       setIsExporting(false);
+      setExportFormat(null);
     }
   };
 
@@ -222,10 +233,10 @@ export const CorporatePdfExportModal: React.FC<CorporatePdfExportModalProps> = (
             </div>
             <div className="min-w-0">
               <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white uppercase italic leading-tight truncate">
-                Exportar Relatório Corporativo (PDF)
+                Exportar Relatório Corporativo
               </h3>
               <p className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mt-0.5">
-                Dados detalhados estruturados com cabeçalho oficial e paginação
+                Dados detalhados estruturados em PDF ou DOCX editável com cabeçalho oficial
               </p>
             </div>
           </div>
@@ -498,14 +509,32 @@ export const CorporatePdfExportModal: React.FC<CorporatePdfExportModalProps> = (
           </button>
           <button
             type="button"
-            onClick={handleGenerate}
+            onClick={() => handleGenerate('docx')}
+            disabled={isExporting || !hasAnySection}
+            className="w-full sm:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl transition-all disabled:opacity-50 cursor-pointer"
+          >
+            {isExporting && exportFormat === 'docx' ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                <span>Gerando DOCX...</span>
+              </>
+            ) : (
+              <>
+                <FileText size={16} />
+                <span>Exportar DOCX (Editável)</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleGenerate('pdf')}
             disabled={isExporting || !hasAnySection}
             className="w-full sm:w-auto px-8 py-3.5 bg-slate-900 dark:bg-yellow-400 hover:bg-black dark:hover:bg-yellow-500 text-yellow-400 dark:text-slate-950 rounded-2xl font-black uppercase text-[10px] tracking-widest flex items-center justify-center gap-2 shadow-xl transition-all disabled:opacity-50 cursor-pointer"
           >
-            {isExporting ? (
+            {isExporting && exportFormat === 'pdf' ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                <span>Gerando Documento...</span>
+                <span>Gerando PDF...</span>
               </>
             ) : (
               <>

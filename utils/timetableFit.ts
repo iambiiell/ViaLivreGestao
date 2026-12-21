@@ -75,6 +75,7 @@ export interface PosterMetricsInput {
   observationsText?: string;
   observationColumns?: number;
   sectionCount?: number;
+  passageBlockCount?: number;
   tariffText?: string;
   contactPhone?: string;
   contactEmail?: string;
@@ -105,6 +106,7 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
     observationsText = '',
     observationColumns = 0,
     sectionCount = 0,
+    passageBlockCount = 0,
     tariffText = '',
     contactPhone = '',
     contactEmail = '',
@@ -146,7 +148,8 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
 
   const legendWeight = legendCount > 0 ? Math.ceil(legendCount / 2) * (maxLegendTextLen > 55 ? 2 : 1.2) : 0;
   const sectionWeight = sectionCount > 0 ? Math.ceil(sectionCount / 2) * 0.9 + 0.8 : 0;
-  const loadScore = estimatedRows + legendWeight + obsWeight + sectionWeight;
+  const passageWeight = passageBlockCount > 0 ? passageBlockCount * 1.4 : 0;
+  const loadScore = estimatedRows + legendWeight + obsWeight + sectionWeight + passageWeight;
 
   let densityLevel: PosterTypographyMetrics['densityLevel'] = 'normal';
   if (loadScore <= 8 && totalTimeItems <= 24 && legendCount <= 2 && obsLines <= 2 && sectionCount <= 1) {
@@ -368,7 +371,14 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
 export interface ScheduleEntryLike {
   time?: string;
   direction?: string;
+  entry_type?: 'SAIDA' | 'PASSAGEM' | string;
   section_name?: string;
+  passage_point?: 'ORIGIN' | 'DESTINATION' | string;
+  point_name?: string;
+  origin?: string;
+  destination?: string;
+  legend_symbol?: string;
+  legend_text?: string;
 }
 
 export interface RouteSectionLike {
@@ -418,6 +428,7 @@ export function orderScheduleTimesWithSections(
 
   items.forEach((entry) => {
     if (!entry) return;
+    if (isPassageEntry(entry)) return;
     const rawTime = typeof entry === 'string' ? entry : entry.time;
     const time = String(rawTime || '').trim();
     if (!time) return;
@@ -488,6 +499,349 @@ export function orderScheduleTimesWithSections(
 
   return ordered;
 }
+
+export function isPassageEntry(entry: any): boolean {
+  return Boolean(entry && typeof entry === 'object' && String(entry.entry_type || '').toUpperCase() === 'PASSAGEM');
+}
+
+export function makePassageBlockId(
+  sectionName?: string,
+  passagePoint?: 'ORIGIN' | 'DESTINATION' | string,
+  direction?: 'IDA' | 'VOLTA' | string
+): string {
+  const sec = String(sectionName || '').trim();
+  const pt = String(passagePoint || 'ORIGIN').toUpperCase() === 'DESTINATION' ? 'DESTINATION' : 'ORIGIN';
+  const dir = String(direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA';
+  return `passagem::${sec || '__route__'}::${pt}::${dir}`;
+}
+
+export function resolvePassagePointName(params: {
+  sectionName?: string;
+  passagePoint?: 'ORIGIN' | 'DESTINATION' | string;
+  pointName?: string;
+  sections?: RouteSectionLike[] | null;
+  routeOrigin?: string;
+  routeDestination?: string;
+}): string {
+  const explicit = String(params.pointName || '').trim();
+  if (explicit) return explicit;
+  const pt = String(params.passagePoint || 'ORIGIN').toUpperCase() === 'DESTINATION' ? 'DESTINATION' : 'ORIGIN';
+  const secName = String(params.sectionName || '').trim();
+  const matchedSec = secName
+    ? getValidRouteSections(params.sections).find((s) => String(s.name || '').trim() === secName)
+    : undefined;
+  if (matchedSec) {
+    const val = pt === 'DESTINATION' ? matchedSec.destination : matchedSec.origin;
+    if (val && String(val).trim()) return String(val).trim();
+  }
+  const fallback = pt === 'DESTINATION' ? params.routeDestination : params.routeOrigin;
+  return String(fallback || (pt === 'DESTINATION' ? 'Destino' : 'Origem')).trim();
+}
+
+export interface DiscoveredPassageGroup {
+  id: string;
+  section_name: string;
+  passage_point: 'ORIGIN' | 'DESTINATION';
+  direction: 'IDA' | 'VOLTA';
+  point_name: string;
+  timesByDay: {
+    weekdays: string[];
+    saturday: string[];
+    sunday: string[];
+  };
+}
+
+export function discoverPassageGroups(
+  schedule: {
+    weekdays?: Array<string | ScheduleEntryLike>;
+    saturday?: Array<string | ScheduleEntryLike>;
+    sunday?: Array<string | ScheduleEntryLike>;
+  } | undefined | null,
+  sections?: RouteSectionLike[] | null,
+  routeOrigin?: string,
+  routeDestination?: string
+): DiscoveredPassageGroup[] {
+  const validSections = getValidRouteSections(sections);
+  const sectionOrder = new Map<string, number>();
+  validSections.forEach((s, idx) => {
+    const name = String(s.name || '').trim();
+    if (name && !sectionOrder.has(name)) sectionOrder.set(name, idx);
+  });
+
+  const groupMap = new Map<string, DiscoveredPassageGroup>();
+
+  (['weekdays', 'saturday', 'sunday'] as const).forEach((dayKey) => {
+    const list = schedule?.[dayKey];
+    if (!Array.isArray(list)) return;
+    list.forEach((raw) => {
+      if (!isPassageEntry(raw)) return;
+      const entry = raw as ScheduleEntryLike;
+      const time = String(entry.time || '').trim();
+      if (!time) return;
+      const secName = String(entry.section_name || '').trim();
+      const pt: 'ORIGIN' | 'DESTINATION' =
+        String(entry.passage_point || 'ORIGIN').toUpperCase() === 'DESTINATION' ? 'DESTINATION' : 'ORIGIN';
+      const dir: 'IDA' | 'VOLTA' =
+        String(entry.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA';
+      const id = makePassageBlockId(secName, pt, dir);
+      const resolvedLabel = resolvePassagePointName({
+        sectionName: secName,
+        passagePoint: pt,
+        pointName: entry.point_name,
+        sections: validSections,
+        routeOrigin,
+        routeDestination,
+      });
+
+      let grp = groupMap.get(id);
+      if (!grp) {
+        grp = {
+          id,
+          section_name: secName,
+          passage_point: pt,
+          direction: dir,
+          point_name: resolvedLabel,
+          timesByDay: { weekdays: [], saturday: [], sunday: [] },
+        };
+        groupMap.set(id, grp);
+      } else if (!grp.point_name && resolvedLabel) {
+        grp.point_name = resolvedLabel;
+      }
+      if (!grp.timesByDay[dayKey].includes(time)) {
+        grp.timesByDay[dayKey].push(time);
+      }
+    });
+  });
+
+  const groups = Array.from(groupMap.values());
+  groups.forEach((g) => {
+    g.timesByDay.weekdays.sort((a, b) => a.localeCompare(b));
+    g.timesByDay.saturday.sort((a, b) => a.localeCompare(b));
+    g.timesByDay.sunday.sort((a, b) => a.localeCompare(b));
+  });
+
+  groups.sort((a, b) => {
+    const idxA = sectionOrder.has(a.section_name) ? sectionOrder.get(a.section_name)! : 9999;
+    const idxB = sectionOrder.has(b.section_name) ? sectionOrder.get(b.section_name)! : 9999;
+    if (idxA !== idxB) return idxA - idxB;
+    if (a.direction !== b.direction) return a.direction === 'IDA' ? -1 : 1;
+    if (a.passage_point !== b.passage_point) return a.passage_point === 'ORIGIN' ? -1 : 1;
+    return a.point_name.localeCompare(b.point_name);
+  });
+
+  return groups;
+}
+
+export interface ScheduleLayoutBlockLike {
+  id: string;
+  kind: 'SAIDA' | 'PASSAGEM';
+  direction?: 'IDA' | 'VOLTA';
+  section_name?: string;
+  passage_point?: 'ORIGIN' | 'DESTINATION';
+  label?: string;
+  layout_width: 'HALF' | 'FULL';
+}
+
+export interface ScheduleLayoutConfigLike {
+  layout_mode: 'SIDE_BY_SIDE' | 'STACKED' | 'CUSTOM';
+  blocks: ScheduleLayoutBlockLike[];
+}
+
+export interface ResolvedScheduleBlock {
+  id: string;
+  kind: 'SAIDA' | 'PASSAGEM';
+  direction?: 'IDA' | 'VOLTA';
+  section_name?: string;
+  passage_point?: 'ORIGIN' | 'DESTINATION';
+  label: string;
+  sublabel?: string;
+  layout_width: 'HALF' | 'FULL';
+  effective_width: 'HALF' | 'FULL';
+  passageTimesByDay?: {
+    weekdays: string[];
+    saturday: string[];
+    sunday: string[];
+  };
+}
+
+export function resolveScheduleDisplayBlocks(params: {
+  layoutConfig?: ScheduleLayoutConfigLike | null;
+  routeOrigin?: string;
+  routeDestination?: string;
+  includeIda?: boolean;
+  includeVolta?: boolean;
+  simultaneousDepartures?: boolean;
+  passageGroups: DiscoveredPassageGroup[];
+}): {
+  layoutMode: 'SIDE_BY_SIDE' | 'STACKED' | 'CUSTOM';
+  blocks: ResolvedScheduleBlock[];
+} {
+  const {
+    layoutConfig,
+    routeOrigin = 'Origem',
+    routeDestination = 'Destino',
+    includeIda = true,
+    includeVolta = true,
+    simultaneousDepartures = false,
+    passageGroups,
+  } = params;
+
+  const layoutMode: 'SIDE_BY_SIDE' | 'STACKED' | 'CUSTOM' =
+    layoutConfig?.layout_mode === 'STACKED' || layoutConfig?.layout_mode === 'CUSTOM'
+      ? layoutConfig.layout_mode
+      : 'SIDE_BY_SIDE';
+
+  const savedById = new Map<string, ScheduleLayoutBlockLike>();
+  const savedOrder: string[] = [];
+  if (Array.isArray(layoutConfig?.blocks)) {
+    layoutConfig.blocks.forEach((b) => {
+      if (b && b.id && !savedById.has(b.id)) {
+        savedById.set(b.id, b);
+        savedOrder.push(b.id);
+      }
+    });
+  }
+
+  const availableMap = new Map<string, Omit<ResolvedScheduleBlock, 'effective_width'>>();
+  const defaultOrder: string[] = [];
+
+  if (simultaneousDepartures) {
+    availableMap.set('saida_ida', {
+      id: 'saida_ida',
+      kind: 'SAIDA',
+      direction: 'IDA',
+      label: 'Saídas Simultâneas',
+      layout_width: savedById.get('saida_ida')?.layout_width === 'HALF' ? 'HALF' : 'FULL',
+    });
+    defaultOrder.push('saida_ida');
+  } else {
+    if (includeIda) {
+      availableMap.set('saida_ida', {
+        id: 'saida_ida',
+        kind: 'SAIDA',
+        direction: 'IDA',
+        label: `Saída: ${routeOrigin}`,
+        layout_width: savedById.get('saida_ida')?.layout_width === 'FULL' ? 'FULL' : 'HALF',
+      });
+      defaultOrder.push('saida_ida');
+    }
+    if (includeVolta) {
+      availableMap.set('saida_volta', {
+        id: 'saida_volta',
+        kind: 'SAIDA',
+        direction: 'VOLTA',
+        label: `Saída: ${routeDestination}`,
+        layout_width: savedById.get('saida_volta')?.layout_width === 'FULL' ? 'FULL' : 'HALF',
+      });
+      defaultOrder.push('saida_volta');
+    }
+  }
+
+  passageGroups.forEach((pg) => {
+    const saved = savedById.get(pg.id);
+    // Strip any accidental "(IDA)" / "(VOLTA)" suffix on export labels so exports never display IDA/VOLTA text
+    const cleanSavedLabel = saved?.label
+      ? saved.label.replace(/\s*\((?:IDA|VOLTA)\)\s*$/i, '').trim()
+      : '';
+    const pointTag = pg.passage_point === 'DESTINATION' ? 'Destino' : 'Origem';
+    const sublabel = pg.section_name ? `Seção: ${pg.section_name} (${pointTag})` : undefined;
+    availableMap.set(pg.id, {
+      id: pg.id,
+      kind: 'PASSAGEM',
+      direction: pg.direction,
+      section_name: pg.section_name,
+      passage_point: pg.passage_point,
+      label: (cleanSavedLabel || `Passagem: ${pg.point_name}`).trim(),
+      sublabel,
+      layout_width: saved?.layout_width === 'FULL' ? 'FULL' : 'HALF',
+      passageTimesByDay: pg.timesByDay,
+    });
+    defaultOrder.push(pg.id);
+  });
+
+  const finalOrder: string[] = [];
+  const used = new Set<string>();
+  savedOrder.forEach((id) => {
+    if (availableMap.has(id) && !used.has(id)) {
+      used.add(id);
+      finalOrder.push(id);
+    }
+  });
+  defaultOrder.forEach((id) => {
+    if (availableMap.has(id) && !used.has(id)) {
+      used.add(id);
+      finalOrder.push(id);
+    }
+  });
+
+  const blocks: ResolvedScheduleBlock[] = finalOrder.map((id) => {
+    const item = availableMap.get(id)!;
+    let effective_width: 'HALF' | 'FULL' = item.layout_width;
+    if (layoutMode === 'STACKED') {
+      effective_width = 'FULL';
+    } else if (layoutMode === 'SIDE_BY_SIDE') {
+      effective_width = simultaneousDepartures && item.id === 'saida_ida' ? 'FULL' : 'HALF';
+    }
+    return { ...item, effective_width };
+  });
+
+  // If only 1 block total, expand it full width so there's never an awkward empty half column
+  if (blocks.length === 1) {
+    blocks[0].effective_width = 'FULL';
+  }
+
+  return { layoutMode, blocks };
+}
+
+/**
+ * Groups consecutive HALF-width blocks into pairs (side by side) and keeps FULL-width blocks alone.
+ */
+export function groupScheduleBlocksIntoRows(blocks: ResolvedScheduleBlock[]): ResolvedScheduleBlock[][] {
+  const rows: ResolvedScheduleBlock[][] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const curr = blocks[i];
+    if (curr.effective_width === 'FULL') {
+      rows.push([curr]);
+      i += 1;
+    } else {
+      const next = blocks[i + 1];
+      if (next && next.effective_width === 'HALF') {
+        rows.push([curr, next]);
+        i += 2;
+      } else {
+        rows.push([curr]);
+        i += 1;
+      }
+    }
+  }
+  return rows;
+}
+
+export function loadRouteLayoutConfig(routeId?: string, routeConfig?: ScheduleLayoutConfigLike | null): ScheduleLayoutConfigLike | undefined {
+  if (routeConfig && typeof routeConfig === 'object' && Array.isArray(routeConfig.blocks)) {
+    return routeConfig;
+  }
+  if (!routeId) return undefined;
+  try {
+    const raw = localStorage.getItem(`vialivre_schedule_layout_${routeId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.blocks)) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
+export function saveRouteLayoutConfigLocal(routeId: string | undefined, config: ScheduleLayoutConfigLike) {
+  if (!routeId) return;
+  try {
+    localStorage.setItem(`vialivre_schedule_layout_${routeId}`, JSON.stringify(config));
+  } catch {}
+}
+
 
 export const A4_WIDTH_MM = 210;
 export const A4_HEIGHT_MM = 297;
@@ -632,4 +986,185 @@ export async function sliceDataUrlToA4Pages(
   }
 
   return results;
+}
+
+export interface TimetableColorsConfig {
+  header_bg: string;
+  header_border: string;
+  header_text: string;
+  header_company_text: string;
+  outer_border: string;
+  banner_bg: string;
+  accent_badge_bg: string;
+  accent_badge_text: string;
+  day_header_bg: string;
+  day_header_text: string;
+  departure_header_bg: string;
+  departure_body_bg: string;
+  passage_header_bg: string;
+  passage_body_bg: string;
+  tariff_bg: string;
+  tariff_border: string;
+  tariff_text: string;
+  footer_bg: string;
+  footer_title_text: string;
+  date_strip_bg: string;
+  date_strip_text: string;
+}
+
+export const TIMETABLE_COLORS_STORAGE_KEY = 'vialivre_timetable_colors';
+
+export const DEFAULT_TIMETABLE_COLORS: TimetableColorsConfig = {
+  header_bg: '#ff6a00',
+  header_border: '#c2410c',
+  header_text: '#ffffff',
+  header_company_text: '#fef08a',
+  outer_border: '#08456c',
+  banner_bg: '#f8fafc',
+  accent_badge_bg: '#0f172a',
+  accent_badge_text: '#facc15',
+  day_header_bg: '#08456c',
+  day_header_text: '#ffffff',
+  departure_header_bg: '#073959',
+  departure_body_bg: '#0b5c8f',
+  passage_header_bg: '#0c5f53',
+  passage_body_bg: '#0e7264',
+  tariff_bg: '#ff6a00',
+  tariff_border: '#c2410c',
+  tariff_text: '#ffffff',
+  footer_bg: '#08456c',
+  footer_title_text: '#fde047',
+  date_strip_bg: '#08456c',
+  date_strip_text: '#fde047',
+};
+
+export const TIMETABLE_COLOR_PRESETS: Array<{ name: string; colors: TimetableColorsConfig }> = [
+  {
+    name: 'Clássico Laranja & Azul',
+    colors: { ...DEFAULT_TIMETABLE_COLORS },
+  },
+  {
+    name: 'Azul Corporativo',
+    colors: {
+      ...DEFAULT_TIMETABLE_COLORS,
+      header_bg: '#0f3d6e',
+      header_border: '#0a2545',
+      header_company_text: '#fde047',
+      outer_border: '#0a2545',
+      day_header_bg: '#144b85',
+      departure_header_bg: '#0f3d6e',
+      departure_body_bg: '#1d5fa3',
+      passage_header_bg: '#0d5e58',
+      passage_body_bg: '#0f766e',
+      tariff_bg: '#0f3d6e',
+      tariff_border: '#0a2545',
+      footer_bg: '#0a2545',
+      date_strip_bg: '#0a2545',
+    },
+  },
+  {
+    name: 'Verde Floresta',
+    colors: {
+      ...DEFAULT_TIMETABLE_COLORS,
+      header_bg: '#15803d',
+      header_border: '#14532d',
+      header_company_text: '#fef08a',
+      outer_border: '#14532d',
+      day_header_bg: '#166534',
+      departure_header_bg: '#14532d',
+      departure_body_bg: '#15803d',
+      passage_header_bg: '#0f766e',
+      passage_body_bg: '#0d9488',
+      tariff_bg: '#15803d',
+      tariff_border: '#14532d',
+      footer_bg: '#14532d',
+      date_strip_bg: '#14532d',
+    },
+  },
+  {
+    name: 'Grafite & Amarelo',
+    colors: {
+      ...DEFAULT_TIMETABLE_COLORS,
+      header_bg: '#18181b',
+      header_border: '#facc15',
+      header_company_text: '#facc15',
+      outer_border: '#18181b',
+      day_header_bg: '#27272a',
+      departure_header_bg: '#18181b',
+      departure_body_bg: '#3f3f46',
+      passage_header_bg: '#14532d',
+      passage_body_bg: '#166534',
+      tariff_bg: '#18181b',
+      tariff_border: '#facc15',
+      tariff_text: '#facc15',
+      footer_bg: '#18181b',
+      footer_title_text: '#facc15',
+      date_strip_bg: '#18181b',
+      date_strip_text: '#facc15',
+    },
+  },
+  {
+    name: 'Vinho & Dourado',
+    colors: {
+      ...DEFAULT_TIMETABLE_COLORS,
+      header_bg: '#7f1d1d',
+      header_border: '#450a0a',
+      header_company_text: '#fde68a',
+      outer_border: '#450a0a',
+      day_header_bg: '#7f1d1d',
+      departure_header_bg: '#5c1414',
+      departure_body_bg: '#991b1b',
+      passage_header_bg: '#78350f',
+      passage_body_bg: '#92400e',
+      tariff_bg: '#7f1d1d',
+      tariff_border: '#450a0a',
+      footer_bg: '#450a0a',
+      footer_title_text: '#fde68a',
+      date_strip_bg: '#450a0a',
+      date_strip_text: '#fde68a',
+    },
+  },
+];
+
+const isValidHex = (val: unknown): val is string =>
+  typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim());
+
+export function resolveTimetableColors(
+  customColors?: Partial<TimetableColorsConfig> | null
+): TimetableColorsConfig {
+  let cached: Partial<TimetableColorsConfig> = {};
+  if (!customColors && typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(TIMETABLE_COLORS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') cached = parsed;
+      } else {
+        const settingsRaw = localStorage.getItem('vialivre_system_settings');
+        if (settingsRaw) {
+          const parsedSettings = JSON.parse(settingsRaw);
+          if (parsedSettings?.timetable_colors && typeof parsedSettings.timetable_colors === 'object') {
+            cached = parsedSettings.timetable_colors;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const src = customColors && typeof customColors === 'object' ? customColors : cached;
+  const result: TimetableColorsConfig = { ...DEFAULT_TIMETABLE_COLORS };
+  (Object.keys(DEFAULT_TIMETABLE_COLORS) as Array<keyof TimetableColorsConfig>).forEach((key) => {
+    const val = (src as any)?.[key];
+    if (isValidHex(val)) {
+      result[key] = val.trim();
+    }
+  });
+  return result;
+}
+
+export function saveTimetableColorsLocal(colors: TimetableColorsConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(TIMETABLE_COLORS_STORAGE_KEY, JSON.stringify(colors));
+  } catch {}
 }

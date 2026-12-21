@@ -13,6 +13,13 @@ import { collectMissingFields, isPositiveNumber } from '../utils/validation';
 import { runCascadeSyncForUpdate } from '../utils/cascadeSync';
 import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
 import { SearchableSelect } from './SearchableSelect';
+import {
+  DEFAULT_TIMETABLE_COLORS,
+  TIMETABLE_COLOR_PRESETS,
+  resolveTimetableColors,
+  saveTimetableColorsLocal,
+  TimetableColorsConfig,
+} from '../utils/timetableFit';
 
 const SHIFTS = ['6x1', '5x1', '5x2', '12x36'];
 
@@ -50,10 +57,12 @@ const ACCESSIBLE_VIEWS: ViewState[] = [
 ];
 
 const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; currentUser: User | null }> = ({ addToast, currentUser }) => {
-  const [activeTab, setActiveTab] = useState<'roles' | 'rubrics' | 'backup' | 'restore' | 'vt_data'>('roles');
+  const [activeTab, setActiveTab] = useState<'roles' | 'rubrics' | 'backup' | 'restore' | 'vt_data' | 'timetable_colors'>('roles');
   const [rubrics, setRubrics] = useState<PayrollRubric[]>([]);
   const [roles, setRoles] = useState<RoleConfig[]>([]);
   const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [timetableColors, setTimetableColors] = useState<TimetableColorsConfig>(() => resolveTimetableColors());
+  const [isSavingTimetableColors, setIsSavingTimetableColors] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [selectedVtCompanyId, setSelectedVtCompanyId] = useState<string>('');
   const [vtForm, setVtForm] = useState<VtCardCompanySettings>({
@@ -210,7 +219,13 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                 : (loadedSetting as any).value;
             }
           } catch {}
-          setSettings({ ...loadedSetting, ...unpackedVal });
+          const mergedSettings = { ...loadedSetting, ...unpackedVal };
+          setSettings(mergedSettings);
+          if (mergedSettings.timetable_colors) {
+            const resolved = resolveTimetableColors(mergedSettings.timetable_colors);
+            setTimetableColors(resolved);
+            saveTimetableColorsLocal(resolved);
+          }
         } else {
           setSettings({ id: 'default', registration_pattern: 'FLX-000' });
         }
@@ -396,6 +411,68 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
       addToast("Erro ao persistir configurações na tabela system_settings.", "error");
     } finally {
       setIsSavingVt(false);
+    }
+  };
+
+  const handleSaveTimetableColors = async () => {
+    setIsSavingTimetableColors(true);
+    try {
+      const normalized = resolveTimetableColors(timetableColors);
+      saveTimetableColorsLocal(normalized);
+
+      const updatedSettings: SystemSettings = {
+        ...(settings || { id: 'default', registration_pattern: 'FLX-000' }),
+        timetable_colors: normalized,
+      };
+
+      let savedResult: SystemSettings | null = null;
+      const existingList = await db.fetchAll<SystemSettings>('system_settings', { bypassSystemId: true });
+      const activeRecord = existingList && existingList.length > 0 ? existingList[0] : null;
+
+      if (activeRecord && activeRecord.id && activeRecord.id !== 'default') {
+        savedResult = await db.update('system_settings', {
+          ...activeRecord,
+          ...updatedSettings,
+          id: activeRecord.id,
+        });
+      } else if (settings?.id && settings.id !== 'default') {
+        savedResult = await db.update('system_settings', {
+          ...settings,
+          ...updatedSettings,
+          id: settings.id,
+        });
+      } else {
+        savedResult = await db.create('system_settings', updatedSettings);
+      }
+
+      let unpackedValue: any = {};
+      try {
+        if (savedResult && (savedResult as any).value) {
+          unpackedValue = typeof (savedResult as any).value === 'string'
+            ? JSON.parse((savedResult as any).value)
+            : (savedResult as any).value;
+        }
+      } catch {}
+
+      const finalSaved: SystemSettings = {
+        ...updatedSettings,
+        ...(savedResult || {}),
+        ...(unpackedValue || {}),
+        timetable_colors: normalized,
+      };
+      setSettings(finalSaved);
+      setTimetableColors(normalized);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('vialivre_system_settings', JSON.stringify(finalSaved));
+        window.dispatchEvent(new CustomEvent('vialivre-system-settings-updated', { detail: finalSaved }));
+        window.dispatchEvent(new CustomEvent('vialivre-refresh-data'));
+      }
+      addToast('Cores da grade horária salvas com sucesso!', 'success');
+    } catch (e) {
+      console.error('Erro ao salvar cores da grade horária:', e);
+      addToast('Cores salvas localmente, mas houve erro ao sincronizar com o servidor.', 'warning');
+    } finally {
+      setIsSavingTimetableColors(false);
     }
   };
 
@@ -600,6 +677,9 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                 </button>
                 <button onClick={() => setActiveTab('vt_data')} className={`px-5 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 ${activeTab === 'vt_data' ? 'bg-yellow-400 text-slate-900 shadow-md' : 'text-slate-400'}`}>
                     <CreditCard size={13} /> Dados Vale Transporte
+                </button>
+                <button onClick={() => setActiveTab('timetable_colors')} className={`px-5 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 ${activeTab === 'timetable_colors' ? 'bg-yellow-400 text-slate-900 shadow-md' : 'text-slate-400'}`}>
+                    <Palette size={13} /> Cores da Grade
                 </button>
             </div>
         </div>
@@ -1414,6 +1494,280 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                     <li>O painel Web e o aplicativo móvel <strong>ViaLivre Mobile</strong> leem simultaneamente esses dados da tabela <code className="text-yellow-600 dark:text-yellow-400">system_settings</code>.</li>
                     <li>Resolução nativa configurada para impressão gráfica nos padrões <code className="text-yellow-600 dark:text-yellow-400">1011px x 638px</code>.</li>
                   </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'timetable_colors' && (
+        <div className="space-y-6 animate-in fade-in duration-300">
+          <div className="bg-white dark:bg-zinc-900 p-6 sm:p-8 rounded-[2.5rem] border border-slate-100 dark:border-zinc-800 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-yellow-400 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+                <Palette size={24} />
+              </div>
+              <div>
+                <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white uppercase italic">
+                  Cores da Grade Horária Exportada
+                </h3>
+                <p className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mt-0.5">
+                  Personalize a paleta oficial aplicada no Quadro de Horários, exportação individual e exportação em lote
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTimetableColors({ ...DEFAULT_TIMETABLE_COLORS })}
+                className="px-4 py-3 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+              >
+                <RotateCcw size={14} /> Restaurar Padrão
+              </button>
+              <button
+                type="button"
+                disabled={isSavingTimetableColors}
+                onClick={handleSaveTimetableColors}
+                className="px-6 py-3 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-slate-950 border-2 border-slate-900 text-[10px] font-black uppercase tracking-wider flex items-center gap-2 shadow-lg transition-all cursor-pointer disabled:opacity-60"
+              >
+                {isSavingTimetableColors ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                <span>Salvar Cores</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-900 p-6 rounded-[2rem] border border-slate-100 dark:border-zinc-800 shadow-sm space-y-3">
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+              Temas Rápidos Predefinidos
+            </p>
+            <div className="flex flex-wrap gap-2.5">
+              {TIMETABLE_COLOR_PRESETS.map(preset => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => setTimetableColors({ ...preset.colors })}
+                  className="px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-zinc-950 border-2 border-slate-200 dark:border-zinc-800 hover:border-yellow-400 flex items-center gap-2.5 transition-all cursor-pointer"
+                >
+                  <span className="flex items-center -space-x-1">
+                    <span className="w-4 h-4 rounded-full border border-white shadow-xs" style={{ backgroundColor: preset.colors.header_bg }} />
+                    <span className="w-4 h-4 rounded-full border border-white shadow-xs" style={{ backgroundColor: preset.colors.departure_body_bg }} />
+                    <span className="w-4 h-4 rounded-full border border-white shadow-xs" style={{ backgroundColor: preset.colors.passage_body_bg }} />
+                    <span className="w-4 h-4 rounded-full border border-white shadow-xs" style={{ backgroundColor: preset.colors.footer_bg }} />
+                  </span>
+                  <span className="text-[10px] font-black uppercase text-slate-800 dark:text-zinc-200">
+                    {preset.name}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div className="xl:col-span-7 space-y-5">
+              {[
+                {
+                  title: 'Cabeçalho, Borda e Banner',
+                  fields: [
+                    { key: 'header_bg' as const, label: 'Fundo do Cabeçalho' },
+                    { key: 'header_border' as const, label: 'Borda do Cabeçalho' },
+                    { key: 'header_text' as const, label: 'Título Principal' },
+                    { key: 'header_company_text' as const, label: 'Nome da Empresa' },
+                    { key: 'outer_border' as const, label: 'Borda Externa da Folha' },
+                    { key: 'banner_bg' as const, label: 'Fundo da Faixa da Linha' },
+                    { key: 'accent_badge_bg' as const, label: 'Fundo do Código da Linha' },
+                    { key: 'accent_badge_text' as const, label: 'Texto do Código da Linha' },
+                  ],
+                },
+                {
+                  title: 'Dias, Saídas e Passagens',
+                  fields: [
+                    { key: 'day_header_bg' as const, label: 'Faixa do Dia (Ex: Seg a Sex)' },
+                    { key: 'day_header_text' as const, label: 'Texto da Faixa do Dia' },
+                    { key: 'departure_header_bg' as const, label: 'Cabeçalho Saídas' },
+                    { key: 'departure_body_bg' as const, label: 'Fundo Horários (Saídas)' },
+                    { key: 'passage_header_bg' as const, label: 'Cabeçalho Passagens' },
+                    { key: 'passage_body_bg' as const, label: 'Fundo Horários (Passagens)' },
+                  ],
+                },
+                {
+                  title: 'Tarifa, Rodapé e Tarja Lateral',
+                  fields: [
+                    { key: 'tariff_bg' as const, label: 'Fundo da Tarifa' },
+                    { key: 'tariff_border' as const, label: 'Borda da Tarifa' },
+                    { key: 'tariff_text' as const, label: 'Texto da Tarifa' },
+                    { key: 'footer_bg' as const, label: 'Fundo do Rodapé SAC' },
+                    { key: 'footer_title_text' as const, label: 'Título SAC' },
+                    { key: 'date_strip_bg' as const, label: 'Fundo da Tarja de Data' },
+                    { key: 'date_strip_text' as const, label: 'Texto da Tarja de Data' },
+                  ],
+                },
+              ].map(group => (
+                <div key={group.title} className="bg-white dark:bg-zinc-900 p-6 rounded-[2rem] border border-slate-100 dark:border-zinc-800 shadow-sm space-y-4">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-zinc-100 border-l-4 border-yellow-400 pl-3">
+                    {group.title}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {group.fields.map(field => {
+                      const val = timetableColors[field.key];
+                      return (
+                        <div key={field.key} className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2.5">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-black uppercase text-slate-700 dark:text-zinc-200 truncate">
+                              {field.label}
+                            </p>
+                            <input
+                              type="text"
+                              value={val}
+                              maxLength={7}
+                              onChange={e => {
+                                const v = e.target.value;
+                                setTimetableColors(prev => ({ ...prev, [field.key]: v }));
+                              }}
+                              className="mt-1 w-24 text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
+                            />
+                          </div>
+                          <input
+                            type="color"
+                            value={/^#[0-9a-fA-F]{6}$/.test(val) ? val : DEFAULT_TIMETABLE_COLORS[field.key]}
+                            onChange={e => setTimetableColors(prev => ({ ...prev, [field.key]: e.target.value }))}
+                            className="w-10 h-10 rounded-xl border-2 border-slate-300 dark:border-zinc-700 cursor-pointer p-0 bg-transparent shrink-0"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="xl:col-span-5 xl:sticky xl:top-6">
+              <div className="bg-white dark:bg-zinc-900 p-5 rounded-[2rem] border border-slate-100 dark:border-zinc-800 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                    Prévia da Grade Exportada
+                  </span>
+                  <span className="px-2.5 py-0.5 bg-yellow-400 text-slate-950 rounded-full text-[9px] font-black uppercase">
+                    Ao vivo
+                  </span>
+                </div>
+
+                <div
+                  className="flex flex-row rounded-lg overflow-hidden shadow-xl select-none"
+                  style={{ border: `4px solid ${timetableColors.outer_border}` }}
+                >
+                  <div className="flex-1 min-w-0 flex flex-col bg-white">
+                    <div
+                      className="p-3 flex items-center gap-3"
+                      style={{
+                        backgroundColor: timetableColors.header_bg,
+                        borderBottom: `3px solid ${timetableColors.header_border}`,
+                      }}
+                    >
+                      <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center shrink-0 font-black text-xs text-slate-900 shadow">
+                        VL
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-black uppercase tracking-wider leading-tight" style={{ color: timetableColors.header_text }}>
+                          QUADRO DE HORÁRIOS
+                        </p>
+                        <p className="text-[9px] font-black uppercase tracking-wide truncate mt-0.5" style={{ color: timetableColors.header_company_text }}>
+                          VIA LIVRE TRANSPORTES
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      className="px-3 py-2 text-center border-b-2 border-slate-200 flex items-center justify-center gap-1.5"
+                      style={{ backgroundColor: timetableColors.banner_bg }}
+                    >
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[9px] font-mono font-black"
+                        style={{
+                          backgroundColor: timetableColors.accent_badge_bg,
+                          color: timetableColors.accent_badge_text,
+                        }}
+                      >
+                        101
+                      </span>
+                      <span className="text-[11px] font-black uppercase italic text-slate-900 truncate">
+                        CENTRO x BAIRRO NOVO
+                      </span>
+                    </div>
+
+                    <div className="p-3 space-y-2">
+                      <div className="rounded-lg overflow-hidden border" style={{ borderColor: timetableColors.departure_body_bg }}>
+                        <div
+                          className="px-2.5 py-1 text-[9px] font-black uppercase tracking-widest"
+                          style={{
+                            backgroundColor: timetableColors.day_header_bg,
+                            color: timetableColors.day_header_text,
+                          }}
+                        >
+                          Segunda a Sexta-feira
+                        </div>
+                        <div className="grid grid-cols-2">
+                          <div style={{ backgroundColor: timetableColors.departure_body_bg }}>
+                            <div className="py-1 px-2 text-center text-[8px] font-black uppercase text-white" style={{ backgroundColor: timetableColors.departure_header_bg }}>
+                              Saída: Centro
+                            </div>
+                            <div className="py-2 px-1 text-center text-[10px] font-mono font-black text-white">
+                              06:00 • 07:30 • 09:00
+                            </div>
+                          </div>
+                          <div style={{ backgroundColor: timetableColors.passage_body_bg }}>
+                            <div className="py-1 px-2 text-center text-[8px] font-black uppercase text-white" style={{ backgroundColor: timetableColors.passage_header_bg }}>
+                              Passagem: Terminal
+                            </div>
+                            <div className="py-2 px-1 text-center text-[10px] font-mono font-black text-white">
+                              06:15 • 07:45 • 09:15
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className="px-3 py-1.5 text-center font-black uppercase text-[11px] tracking-wider"
+                      style={{
+                        backgroundColor: timetableColors.tariff_bg,
+                        borderTop: `3px solid ${timetableColors.tariff_border}`,
+                        color: timetableColors.tariff_text,
+                      }}
+                    >
+                      Tarifa: R$ 5,50
+                    </div>
+
+                    <div
+                      className="px-3 py-2 text-center"
+                      style={{
+                        backgroundColor: timetableColors.footer_bg,
+                      }}
+                    >
+                      <p className="text-[8px] font-black uppercase tracking-[0.2em]" style={{ color: timetableColors.footer_title_text }}>
+                        Serviço de Atendimento ao Cliente
+                      </p>
+                      <p className="text-[8px] font-bold text-white/90 mt-0.5">
+                        (00) 0000-0000 • sac@empresa.com.br
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className="w-7 flex items-center justify-center py-2 shrink-0 border-l-2 border-slate-900"
+                    style={{ backgroundColor: timetableColors.date_strip_bg }}
+                  >
+                    <span
+                      className="text-[7px] font-black uppercase whitespace-nowrap tracking-[0.18em]"
+                      style={{
+                        color: timetableColors.date_strip_text,
+                        writingMode: 'vertical-rl',
+                        transform: 'rotate(180deg)',
+                      }}
+                    >
+                      ATUALIZADO EM 01/01/2026
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

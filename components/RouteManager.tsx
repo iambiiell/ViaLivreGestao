@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { BusRoute, RouteStatus, Company, City, User, LedColor, RouteSection, TicketingConfig, Trip, TicketSale, BusStation, SystemSettings } from '../types';
-import { Plus, Navigation, Trash2, X, Pencil, Save, Clock, ListChecks, Type, Search, LayoutGrid, Palette, Zap, Binary, Hash, ArrowRight, BarChart3, Users, DollarSign, Activity, FileSpreadsheet, Crosshair, Minimize2, MapPin, Bus, Download, FolderArchive, Tag, Sparkles, Building2, FileText, ChevronDown, ChevronUp } from 'lucide-react';
+import { BusRoute, RouteStatus, Company, City, User, LedColor, RouteSection, TicketingConfig, Trip, TicketSale, BusStation, SystemSettings, ScheduleEntryType, PassagePointRef, ScheduleLayoutConfig, ScheduleDisplayBlockConfig } from '../types';
+import { Plus, Navigation, Trash2, X, Pencil, Save, Clock, ListChecks, Type, Search, LayoutGrid, Palette, Zap, Binary, Hash, ArrowRight, ArrowUp, ArrowDown, BarChart3, Users, DollarSign, Activity, FileSpreadsheet, Crosshair, Minimize2, MapPin, Bus, Download, FolderArchive, Tag, Sparkles, Building2, FileText, ChevronDown, ChevronUp, Columns2, Rows3, SlidersHorizontal } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { db } from '../services/database';
 import { postgresClient } from '../services/database';
@@ -24,7 +24,16 @@ import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, isRouteActive, matchesQuickStatus } from '../utils/statusFilter';
 import { matchesNormalizedSearch, buildSearchText } from '../utils/search';
 import { SearchableSelect } from './SearchableSelect';
-import { orderScheduleTimesWithSections, ScheduleEntryLike } from '../utils/timetableFit';
+import {
+  orderScheduleTimesWithSections,
+  ScheduleEntryLike,
+  isPassageEntry,
+  makePassageBlockId,
+  discoverPassageGroups,
+  resolveScheduleDisplayBlocks,
+  loadRouteLayoutConfig,
+  saveRouteLayoutConfigLocal,
+} from '../utils/timetableFit';
 
 interface RouteManagerProps {
   routes: BusRoute[];
@@ -126,6 +135,12 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedDirection, setSelectedDirection] = useState<'IDA' | 'VOLTA'>('IDA');
   const [selectedScope, setSelectedScope] = useState<string>('');
+  const [scheduleEntryMode, setScheduleEntryMode] = useState<ScheduleEntryType>('SAIDA');
+  const [passageSectionName, setPassageSectionName] = useState<string>('');
+  const [passagePoint, setPassagePoint] = useState<PassagePointRef>('ORIGIN');
+  const [passageDirection, setPassageDirection] = useState<'IDA' | 'VOLTA'>('IDA');
+  const [passageLabel, setPassageLabel] = useState<string>('');
+  const [showLayoutOrganizer, setShowLayoutOrganizer] = useState<boolean>(false);
   const [showAllScopes, setShowAllScopes] = useState<boolean>(false);
   const [currentSignIdx, setCurrentSignIdx] = useState(0);
   const [newTimes, setNewTimes] = useState({ weekdays: '', saturday: '', sunday: '' });
@@ -164,6 +179,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     time: string;
     direction: 'IDA' | 'VOLTA';
     section_name?: string;
+    entry_type?: ScheduleEntryType;
+    passage_point?: PassagePointRef;
     currentSymbol?: string;
     originalSymbol?: string;
     currentText?: string;
@@ -329,6 +346,89 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     };
   }, [formData.schedule, matchesScheduleItemLegendAudit, selectedDirection, selectedScope]);
 
+  const formPassageGroups = useMemo(() => {
+    return discoverPassageGroups(
+      formData.schedule,
+      formData.sections,
+      formData.origin,
+      formData.destination
+    );
+  }, [formData.schedule, formData.sections, formData.origin, formData.destination]);
+
+  const formResolvedLayout = useMemo(() => {
+    return resolveScheduleDisplayBlocks({
+      layoutConfig: formData.schedule_layout_config,
+      routeOrigin: formData.origin || 'Origem',
+      routeDestination: formData.destination || 'Destino',
+      includeIda: true,
+      includeVolta: true,
+      simultaneousDepartures: Boolean(formData.simultaneous_departures),
+      passageGroups: formPassageGroups,
+    });
+  }, [
+    formData.schedule_layout_config,
+    formData.origin,
+    formData.destination,
+    formData.simultaneous_departures,
+    formPassageGroups,
+  ]);
+
+  const commitFormLayoutConfig = (nextConfig: ScheduleLayoutConfig) => {
+    setFormData(prev => ({ ...prev, schedule_layout_config: nextConfig }));
+    if (editingId) saveRouteLayoutConfigLocal(editingId, nextConfig);
+  };
+
+  const handleSetFormLayoutMode = (mode: 'SIDE_BY_SIDE' | 'STACKED' | 'CUSTOM') => {
+    const blocks: ScheduleDisplayBlockConfig[] = formResolvedLayout.blocks.map(b => ({
+      id: b.id,
+      kind: b.kind,
+      ...(b.direction ? { direction: b.direction } : {}),
+      ...(b.section_name ? { section_name: b.section_name } : {}),
+      ...(b.passage_point ? { passage_point: b.passage_point } : {}),
+      label: b.label,
+      layout_width:
+        mode === 'STACKED'
+          ? 'FULL'
+          : mode === 'SIDE_BY_SIDE'
+            ? (formData.simultaneous_departures && b.id === 'saida_ida' ? 'FULL' : 'HALF')
+            : b.layout_width,
+    }));
+    commitFormLayoutConfig({ layout_mode: mode, blocks });
+  };
+
+  const handleMoveFormLayoutBlock = (index: number, delta: -1 | 1) => {
+    const list = [...formResolvedLayout.blocks];
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const [moved] = list.splice(index, 1);
+    list.splice(targetIdx, 0, moved);
+    commitFormLayoutConfig({
+      layout_mode: formResolvedLayout.layoutMode,
+      blocks: list.map(b => ({
+        id: b.id,
+        kind: b.kind,
+        ...(b.direction ? { direction: b.direction } : {}),
+        ...(b.section_name ? { section_name: b.section_name } : {}),
+        ...(b.passage_point ? { passage_point: b.passage_point } : {}),
+        label: b.label,
+        layout_width: b.layout_width,
+      })),
+    });
+  };
+
+  const handleToggleFormBlockWidth = (blockId: string) => {
+    const blocks: ScheduleDisplayBlockConfig[] = formResolvedLayout.blocks.map(b => ({
+      id: b.id,
+      kind: b.kind,
+      ...(b.direction ? { direction: b.direction } : {}),
+      ...(b.section_name ? { section_name: b.section_name } : {}),
+      ...(b.passage_point ? { passage_point: b.passage_point } : {}),
+      label: b.label,
+      layout_width: b.id === blockId ? (b.effective_width === 'FULL' ? 'HALF' : 'FULL') : b.effective_width,
+    }));
+    commitFormLayoutConfig({ layout_mode: 'CUSTOM', blocks });
+  };
+
   const getRouteLegendEntriesForAudit = useCallback(
     (route: BusRoute): Array<{ symbol: string; text: string; timesCount: number }> => {
       const map = new Map<string, { symbol: string; text: string; timesCount: number }>();
@@ -432,7 +532,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                   if (!t) return;
                   const dir = typeof x === 'object' && x?.direction ? String(x.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
                   const sec = typeof x === 'object' && x?.section_name ? String(x.section_name) : rowSection;
-                  target.push({ time: String(t).trim(), direction: dir, section_name: sec });
+                  const entryType = typeof x === 'object' && x?.entry_type ? String(x.entry_type).toUpperCase() : undefined;
+                  const passagePt = typeof x === 'object' && x?.passage_point ? String(x.passage_point).toUpperCase() : undefined;
+                  const ptName = typeof x === 'object' && x?.point_name ? String(x.point_name) : undefined;
+                  target.push({
+                    time: String(t).trim(),
+                    direction: dir,
+                    section_name: sec,
+                    ...(entryType === 'PASSAGEM' ? { entry_type: 'PASSAGEM' as const } : {}),
+                    ...(passagePt === 'ORIGIN' || passagePt === 'DESTINATION' ? { passage_point: passagePt as PassagePointRef } : {}),
+                    ...(ptName ? { point_name: ptName } : {}),
+                  });
                 });
               }
             };
@@ -462,7 +572,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       console.warn("Consulta à tabela timetables do Supabase:", err);
     }
 
-    // 2. Se a tabela 'timetables' não tiver horários, busca no schedule da própria rota (preservando section_name)
+    // 2. Se a tabela 'timetables' não tiver horários, busca no schedule da própria rota (preservando section_name e passagens)
     const appendFromRouteSchedule = (arr: any[] | undefined, target: ScheduleEntryLike[]) => {
       if (Array.isArray(arr)) {
         arr.forEach((item: any) => {
@@ -470,7 +580,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           if (!t) return;
           const dir = typeof item === 'object' && item?.direction ? String(item.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
           const sec = typeof item === 'object' && item?.section_name ? String(item.section_name) : undefined;
-          target.push({ time: String(t).trim(), direction: dir, section_name: sec });
+          const entryType = typeof item === 'object' && item?.entry_type ? String(item.entry_type).toUpperCase() : undefined;
+          const passagePt = typeof item === 'object' && item?.passage_point ? String(item.passage_point).toUpperCase() : undefined;
+          const ptName = typeof item === 'object' && item?.point_name ? String(item.point_name) : undefined;
+          target.push({
+            time: String(t).trim(),
+            direction: dir,
+            section_name: sec,
+            ...(entryType === 'PASSAGEM' ? { entry_type: 'PASSAGEM' as const } : {}),
+            ...(passagePt === 'ORIGIN' || passagePt === 'DESTINATION' ? { passage_point: passagePt as PassagePointRef } : {}),
+            ...(ptName ? { point_name: ptName } : {}),
+          });
         });
       }
     };
@@ -533,8 +653,13 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     }
 
     const initialLegends = getInitialLegendsForRoute(route);
+    const resolvedLayoutConfig = loadRouteLayoutConfig(route.id, route.schedule_layout_config) as ScheduleLayoutConfig | undefined;
     setExportModalLegends(initialLegends);
-    setExportModalRoute({ ...route, schedule_observations: resolvedObs });
+    setExportModalRoute({
+      ...route,
+      schedule_observations: resolvedObs,
+      ...(resolvedLayoutConfig ? { schedule_layout_config: resolvedLayoutConfig } : {}),
+    });
     setIsFetchingTimetable(false);
   };
 
@@ -897,6 +1022,27 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       onUpdateRoute({
         ...targetRoute,
         schedule_observations: trimmed
+      });
+    }
+  };
+
+  const handleSyncLayoutConfigWithRoute = (layoutConfig: ScheduleLayoutConfig) => {
+    if (!exportModalRoute) return;
+    saveRouteLayoutConfigLocal(exportModalRoute.id, layoutConfig);
+    setExportModalRoute(prev => (prev ? { ...prev, schedule_layout_config: layoutConfig } : prev));
+
+    if (formData.id === exportModalRoute.id) {
+      setFormData(prev => ({
+        ...prev,
+        schedule_layout_config: layoutConfig
+      }));
+    }
+
+    const targetRoute = routes.find(r => r.id === exportModalRoute.id) || exportModalRoute;
+    if (targetRoute) {
+      onUpdateRoute({
+        ...targetRoute,
+        schedule_layout_config: layoutConfig
       });
     }
   };
@@ -1289,6 +1435,51 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     }
 
     const currentSchedule = [...(formData.schedule?.[dayType] || [])];
+
+    if (scheduleEntryMode === 'PASSAGEM') {
+      const secName = passageSectionName.trim();
+      const activeSection = secName
+        ? (formData.sections || []).find(s => (s.name || '').trim() === secName)
+        : undefined;
+      const secOrigin = (activeSection?.origin || formData.origin || 'Ponto de Origem').trim();
+      const secDest = (activeSection?.destination || formData.destination || 'Ponto de Destino').trim();
+      const resolvedPointName = (passageLabel.trim() || (passagePoint === 'DESTINATION' ? secDest : secOrigin)).trim();
+
+      const exists = currentSchedule.some(
+        t =>
+          isPassageEntry(t) &&
+          t.time === formattedTime &&
+          (t.section_name || '').trim() === secName &&
+          ((t.passage_point || 'ORIGIN').toUpperCase() === passagePoint) &&
+          ((String(t.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA') === passageDirection)
+      );
+      if (exists) {
+        addToast(`Este horário de passagem já está cadastrado neste ponto (${passageDirection}).`, "warning");
+        return;
+      }
+
+      const updated = [
+        ...currentSchedule,
+        {
+          time: formattedTime,
+          direction: passageDirection,
+          entry_type: 'PASSAGEM' as const,
+          section_name: secName || undefined,
+          passage_point: passagePoint,
+          point_name: resolvedPointName,
+          origin: secOrigin,
+          destination: secDest,
+        }
+      ].sort((a, b) => a.time.localeCompare(b.time));
+
+      setFormData(prev => ({
+        ...prev,
+        schedule: { ...prev.schedule!, [dayType]: updated }
+      }));
+      setNewTimes(prev => ({ ...prev, [dayType]: '' }));
+      return;
+    }
+
     const scopeVal = selectedScope || undefined;
     const activeSection = scopeVal
       ? (formData.sections || []).find(s => (s.name || '').trim() === scopeVal.trim())
@@ -1297,8 +1488,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     const effectiveDestination = (activeSection?.destination || formData.destination || 'Ponto de Destino').trim();
 
     if (formData.simultaneous_departures) {
-      const hasIda = currentSchedule.some(t => t.time === formattedTime && t.direction === 'IDA' && t.section_name === scopeVal);
-      const hasVolta = currentSchedule.some(t => t.time === formattedTime && t.direction === 'VOLTA' && t.section_name === scopeVal);
+      const hasIda = currentSchedule.some(t => !isPassageEntry(t) && t.time === formattedTime && t.direction === 'IDA' && t.section_name === scopeVal);
+      const hasVolta = currentSchedule.some(t => !isPassageEntry(t) && t.time === formattedTime && t.direction === 'VOLTA' && t.section_name === scopeVal);
       if (hasIda && hasVolta) return;
 
       const updated = [...currentSchedule];
@@ -1306,6 +1497,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         updated.push({
           time: formattedTime,
           direction: 'IDA',
+          entry_type: 'SAIDA',
           section_name: scopeVal,
           origin: effectiveOrigin,
           destination: effectiveDestination
@@ -1315,6 +1507,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         updated.push({
           time: formattedTime,
           direction: 'VOLTA',
+          entry_type: 'SAIDA',
           section_name: scopeVal,
           origin: effectiveDestination,
           destination: effectiveOrigin
@@ -1329,13 +1522,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       return;
     }
 
-    if (currentSchedule.some(t => t.time === formattedTime && t.direction === selectedDirection && t.section_name === scopeVal)) return;
+    if (currentSchedule.some(t => !isPassageEntry(t) && t.time === formattedTime && t.direction === selectedDirection && t.section_name === scopeVal)) return;
 
     const newSchedule = {
       ...formData.schedule!,
       [dayType]: [...currentSchedule, { 
         time: formattedTime, 
         direction: selectedDirection, 
+        entry_type: 'SAIDA' as const,
         section_name: scopeVal,
         origin: selectedDirection === 'IDA' ? effectiveOrigin : effectiveDestination,
         destination: selectedDirection === 'IDA' ? effectiveDestination : effectiveOrigin
@@ -1362,59 +1556,103 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
     const currentSchedule = [...(formData.schedule?.[dayType] || [])];
     const updatedList = [...currentSchedule];
-    const scopeVal = selectedScope || undefined;
-    const activeSection = scopeVal
-      ? (formData.sections || []).find(s => (s.name || '').trim() === scopeVal.trim())
-      : undefined;
-    const effectiveOrigin = (activeSection?.origin || formData.origin || 'Ponto de Origem').trim();
-    const effectiveDestination = (activeSection?.destination || formData.destination || 'Ponto de Destino').trim();
     let addedCount = 0;
     let formatError = false;
 
-    candidates.forEach(time => {
-      let formattedTime = time;
-      if (/^\d:\d{2}$/.test(formattedTime)) {
-        formattedTime = `0${formattedTime}`;
-      }
+    if (scheduleEntryMode === 'PASSAGEM') {
+      const secName = passageSectionName.trim();
+      const activeSection = secName
+        ? (formData.sections || []).find(s => (s.name || '').trim() === secName)
+        : undefined;
+      const secOrigin = (activeSection?.origin || formData.origin || 'Ponto de Origem').trim();
+      const secDest = (activeSection?.destination || formData.destination || 'Ponto de Destino').trim();
+      const resolvedPointName = (passageLabel.trim() || (passagePoint === 'DESTINATION' ? secDest : secOrigin)).trim();
 
-      if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(formattedTime)) {
-        if (formData.simultaneous_departures) {
-          let addedThisTime = false;
-          if (!updatedList.some(t => t.time === formattedTime && t.direction === 'IDA' && t.section_name === scopeVal)) {
+      candidates.forEach(time => {
+        let formattedTime = time;
+        if (/^\d:\d{2}$/.test(formattedTime)) formattedTime = `0${formattedTime}`;
+        if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(formattedTime)) {
+          const exists = updatedList.some(
+            t =>
+              isPassageEntry(t) &&
+              t.time === formattedTime &&
+              (t.section_name || '').trim() === secName &&
+              ((t.passage_point || 'ORIGIN').toUpperCase() === passagePoint) &&
+              ((String(t.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA') === passageDirection)
+          );
+          if (!exists) {
             updatedList.push({
               time: formattedTime,
-              direction: 'IDA',
-              section_name: scopeVal,
-              origin: effectiveOrigin,
-              destination: effectiveDestination
+              direction: passageDirection,
+              entry_type: 'PASSAGEM',
+              section_name: secName || undefined,
+              passage_point: passagePoint,
+              point_name: resolvedPointName,
+              origin: secOrigin,
+              destination: secDest,
             });
-            addedThisTime = true;
+            addedCount++;
           }
-          if (!updatedList.some(t => t.time === formattedTime && t.direction === 'VOLTA' && t.section_name === scopeVal)) {
-            updatedList.push({
-              time: formattedTime,
-              direction: 'VOLTA',
-              section_name: scopeVal,
-              origin: effectiveDestination,
-              destination: effectiveOrigin
-            });
-            addedThisTime = true;
-          }
-          if (addedThisTime) addedCount++;
-        } else if (!updatedList.some(t => t.time === formattedTime && t.direction === selectedDirection && t.section_name === scopeVal)) {
-          updatedList.push({
-            time: formattedTime,
-            direction: selectedDirection,
-            section_name: scopeVal,
-            origin: selectedDirection === 'IDA' ? effectiveOrigin : effectiveDestination,
-            destination: selectedDirection === 'IDA' ? effectiveDestination : effectiveOrigin
-          });
-          addedCount++;
+        } else {
+          formatError = true;
         }
-      } else {
-        formatError = true;
-      }
-    });
+      });
+    } else {
+      const scopeVal = selectedScope || undefined;
+      const activeSection = scopeVal
+        ? (formData.sections || []).find(s => (s.name || '').trim() === scopeVal.trim())
+        : undefined;
+      const effectiveOrigin = (activeSection?.origin || formData.origin || 'Ponto de Origem').trim();
+      const effectiveDestination = (activeSection?.destination || formData.destination || 'Ponto de Destino').trim();
+
+      candidates.forEach(time => {
+        let formattedTime = time;
+        if (/^\d:\d{2}$/.test(formattedTime)) {
+          formattedTime = `0${formattedTime}`;
+        }
+
+        if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(formattedTime)) {
+          if (formData.simultaneous_departures) {
+            let addedThisTime = false;
+            if (!updatedList.some(t => !isPassageEntry(t) && t.time === formattedTime && t.direction === 'IDA' && t.section_name === scopeVal)) {
+              updatedList.push({
+                time: formattedTime,
+                direction: 'IDA',
+                entry_type: 'SAIDA',
+                section_name: scopeVal,
+                origin: effectiveOrigin,
+                destination: effectiveDestination
+              });
+              addedThisTime = true;
+            }
+            if (!updatedList.some(t => !isPassageEntry(t) && t.time === formattedTime && t.direction === 'VOLTA' && t.section_name === scopeVal)) {
+              updatedList.push({
+                time: formattedTime,
+                direction: 'VOLTA',
+                entry_type: 'SAIDA',
+                section_name: scopeVal,
+                origin: effectiveDestination,
+                destination: effectiveOrigin
+              });
+              addedThisTime = true;
+            }
+            if (addedThisTime) addedCount++;
+          } else if (!updatedList.some(t => !isPassageEntry(t) && t.time === formattedTime && t.direction === selectedDirection && t.section_name === scopeVal)) {
+            updatedList.push({
+              time: formattedTime,
+              direction: selectedDirection,
+              entry_type: 'SAIDA',
+              section_name: scopeVal,
+              origin: selectedDirection === 'IDA' ? effectiveOrigin : effectiveDestination,
+              destination: selectedDirection === 'IDA' ? effectiveDestination : effectiveOrigin
+            });
+            addedCount++;
+          }
+        } else {
+          formatError = true;
+        }
+      });
+    }
 
     if (addedCount > 0) {
       const newSchedule = {
@@ -1509,10 +1747,25 @@ const RouteManager: React.FC<RouteManagerProps> = ({
         return { ...prev, sections: nextSections };
       }
 
+      const oldOrigin = (target.origin || '').trim();
+      const oldDest = (target.destination || '').trim();
       const migrateDay = (arr: any[] | undefined) =>
         (arr || []).map(item => {
           if (!item || typeof item.section_name !== 'string' || item.section_name.trim() !== oldName) {
             return item;
+          }
+          if (isPassageEntry(item)) {
+            const pt: PassagePointRef = String(item.passage_point || 'ORIGIN').toUpperCase() === 'DESTINATION' ? 'DESTINATION' : 'ORIGIN';
+            const oldRef = pt === 'DESTINATION' ? oldDest : oldOrigin;
+            const newRef = pt === 'DESTINATION' ? cleanDest : cleanOrigin;
+            const shouldUpdatePtName = !item.point_name || item.point_name.trim() === oldRef;
+            return {
+              ...item,
+              section_name: cleanName,
+              origin: cleanOrigin,
+              destination: cleanDest,
+              point_name: shouldUpdatePtName ? newRef : item.point_name,
+            };
           }
           const isVolta = String(item.direction || '').toUpperCase() === 'VOLTA';
           return {
@@ -1523,9 +1776,31 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           };
         });
 
+      let nextLayoutConfig = prev.schedule_layout_config;
+      if (nextLayoutConfig && Array.isArray(nextLayoutConfig.blocks) && renameOccurred) {
+        const oldIds = [
+          { oldId: makePassageBlockId(oldName, 'ORIGIN', 'IDA'), newId: makePassageBlockId(cleanName, 'ORIGIN', 'IDA') },
+          { oldId: makePassageBlockId(oldName, 'ORIGIN', 'VOLTA'), newId: makePassageBlockId(cleanName, 'ORIGIN', 'VOLTA') },
+          { oldId: makePassageBlockId(oldName, 'DESTINATION', 'IDA'), newId: makePassageBlockId(cleanName, 'DESTINATION', 'IDA') },
+          { oldId: makePassageBlockId(oldName, 'DESTINATION', 'VOLTA'), newId: makePassageBlockId(cleanName, 'DESTINATION', 'VOLTA') },
+        ];
+        nextLayoutConfig = {
+          ...nextLayoutConfig,
+          blocks: nextLayoutConfig.blocks.map(b => {
+            if (b.kind !== 'PASSAGEM') return b;
+            const match = oldIds.find(m => m.oldId === b.id);
+            if (match) {
+              return { ...b, id: match.newId, section_name: cleanName };
+            }
+            return b;
+          }),
+        };
+      }
+
       return {
         ...prev,
         sections: nextSections,
+        ...(nextLayoutConfig ? { schedule_layout_config: nextLayoutConfig } : {}),
         schedule: {
           weekdays: migrateDay(prev.schedule?.weekdays),
           saturday: migrateDay(prev.schedule?.saturday),
@@ -1537,16 +1812,37 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     if (renameOccurred && selectedScope && selectedScope.trim() === oldName) {
       setSelectedScope(cleanName);
     }
+    if (renameOccurred && passageSectionName && passageSectionName.trim() === oldName) {
+      setPassageSectionName(cleanName);
+    }
 
     setEditingSectionIdx(null);
     addToast("Seção atualizada com sucesso!", "success");
   };
 
-  const removeTime = (dayType: 'weekdays' | 'saturday' | 'sunday', time: string, direction: 'IDA' | 'VOLTA', section_name?: string) => {
+  const removeTime = (
+    dayType: 'weekdays' | 'saturday' | 'sunday',
+    time: string,
+    direction: 'IDA' | 'VOLTA',
+    section_name?: string,
+    entry_type?: ScheduleEntryType,
+    passage_point?: PassagePointRef
+  ) => {
     const currentSchedule = formData.schedule?.[dayType] || [];
+    const targetIsPassage = entry_type === 'PASSAGEM';
     const newSchedule = {
       ...formData.schedule!,
       [dayType]: currentSchedule.filter(t => {
+        if (targetIsPassage) {
+          return !(
+            isPassageEntry(t) &&
+            t.time === time &&
+            (t.section_name || '').trim() === (section_name || '').trim() &&
+            String(t.passage_point || 'ORIGIN').toUpperCase() === (passage_point || 'ORIGIN') &&
+            ((String(t.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA') === direction)
+          );
+        }
+        if (isPassageEntry(t)) return true;
         if (formData.simultaneous_departures) {
           return !(t.time === time && (t.section_name || '') === (section_name || ''));
         }
@@ -1558,14 +1854,29 @@ const RouteManager: React.FC<RouteManagerProps> = ({
 
   const handleClearDayTimes = async (dayType: 'weekdays' | 'saturday' | 'sunday') => {
     const currentSchedule = formData.schedule?.[dayType] || [];
-    const scopeVal = selectedScope || '';
-    const matchingItems = currentSchedule.filter(t => (t.section_name || '') === scopeVal);
+    const isPassageMode = scheduleEntryMode === 'PASSAGEM';
+    const scopeVal = isPassageMode ? passageSectionName.trim() : (selectedScope || '');
+    const matchingItems = currentSchedule.filter(t => {
+      if (isPassageMode) {
+        return (
+          isPassageEntry(t) &&
+          (t.section_name || '').trim() === scopeVal &&
+          String(t.passage_point || 'ORIGIN').toUpperCase() === passagePoint &&
+          ((String(t.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA') === passageDirection)
+        );
+      }
+      return !isPassageEntry(t) && (t.section_name || '') === scopeVal;
+    });
     if (matchingItems.length === 0) return;
 
     const dayLabel =
       dayType === 'weekdays' ? 'Dias Úteis' : dayType === 'saturday' ? 'Sábados' : 'Domingos';
-    const scopeText = scopeVal ? ` na seção "${scopeVal}"` : '';
-    const uniqueCount = formData.simultaneous_departures
+    const scopeText = isPassageMode
+      ? ` nas passagens (${scopeVal || 'Rota Integral'} — ${passagePoint === 'DESTINATION' ? 'Destino' : 'Origem'} — ${passageDirection})`
+      : scopeVal
+        ? ` na seção "${scopeVal}"`
+        : '';
+    const uniqueCount = !isPassageMode && formData.simultaneous_departures
       ? new Set(matchingItems.map(i => i.time)).size
       : matchingItems.length;
 
@@ -1577,7 +1888,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     });
     if (!ok) return;
 
-    const remainingDayItems = currentSchedule.filter(t => (t.section_name || '') !== scopeVal);
+    const remainingDayItems = currentSchedule.filter(t => {
+      if (isPassageMode) {
+        return !(
+          isPassageEntry(t) &&
+          (t.section_name || '').trim() === scopeVal &&
+          String(t.passage_point || 'ORIGIN').toUpperCase() === passagePoint &&
+          ((String(t.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA') === passageDirection)
+        );
+      }
+      return isPassageEntry(t) || (t.section_name || '') !== scopeVal;
+    });
     const nextSchedule = {
       weekdays: [...(formData.schedule?.weekdays || [])],
       saturday: [...(formData.schedule?.saturday || [])],
@@ -1618,6 +1939,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     setErrors(new Set());
     setFormError(null);
     setSelectedScope('');
+    setScheduleEntryMode('SAIDA');
+    setPassageSectionName('');
+    setPassagePoint('ORIGIN');
+    setPassageLabel('');
+    setShowLayoutOrganizer(false);
     setShowAllScopes(false);
     setEditingSectionIdx(null);
     setCollapsedDays({ weekdays: false, saturday: false, sunday: false });
@@ -1639,6 +1965,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           } catch {}
         }
         const resolvedAutuante = resolveRouteAutuanteName(route);
+        const resolvedLayoutConfig = loadRouteLayoutConfig(route.id, route.schedule_layout_config) as ScheduleLayoutConfig | undefined;
         const data = { 
           ...initialForm, 
           ...route,
@@ -1651,6 +1978,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
           exibir_codigo_letreiro: route.exibir_codigo_letreiro ?? false,
           simultaneous_departures: resolvedSimultaneous,
           schedule_observations: resolvedObservations,
+          ...(resolvedLayoutConfig ? { schedule_layout_config: resolvedLayoutConfig } : {}),
           sections: (route.sections || [])
             .filter((s: any) => s && !s.__route_meta__ && (s.name || s.origin || s.destination))
             .map((s: any) => ({ ...s, price: toNum(s.price) }))
@@ -2100,13 +2428,17 @@ const RouteManager: React.FC<RouteManagerProps> = ({
       empresa_autuante: autuanteName,
       simultaneous_departures: isSimultaneous,
       route_legends: finalRouteLegends,
-      schedule_observations: cleanedObservations
+      schedule_observations: cleanedObservations,
+      ...(formData.schedule_layout_config ? { schedule_layout_config: formData.schedule_layout_config } : {})
     } as BusRoute;
     if (editingId) {
       try {
         localStorage.setItem(`consimp_route_simultaneous_${editingId}`, String(isSimultaneous));
         localStorage.setItem(`consimp_route_legends_${editingId}`, JSON.stringify(finalRouteLegends));
         localStorage.setItem(`consimp_route_observations_${editingId}`, cleanedObservations);
+        if (formData.schedule_layout_config) {
+          saveRouteLayoutConfigLocal(editingId, formData.schedule_layout_config);
+        }
       } catch {}
       onUpdateRoute({ ...route, id: editingId });
     } else {
@@ -2955,25 +3287,46 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   <span className="text-xs uppercase tracking-tight">Paradas Simultâneas</span>
                                 </label>
                                 <SearchableSelect
-                                    value={selectedScope}
-                                    onChange={setSelectedScope}
+                                    value={scheduleEntryMode === 'PASSAGEM' ? '__PASSAGEM__' : selectedScope}
+                                    onChange={(val) => {
+                                      if (val === '__PASSAGEM__') {
+                                        setScheduleEntryMode('PASSAGEM');
+                                        if (!passageSectionName && formData.sections && formData.sections.length > 0) {
+                                          setPassageSectionName(formData.sections[0].name || '');
+                                        }
+                                      } else {
+                                        setScheduleEntryMode('SAIDA');
+                                        setSelectedScope(val);
+                                      }
+                                    }}
                                     className="flex-1 md:flex-none w-full sm:w-auto sm:min-w-[240px]"
                                     buttonClassName="w-full px-4 sm:px-6 py-3.5 sm:py-4 bg-white dark:bg-zinc-800 border-2 border-yellow-400 rounded-2xl font-black text-xs uppercase text-slate-900 dark:text-white shadow-md outline-none cursor-pointer"
                                     emptyOptionLabel="Rota Integral"
                                     placeholder="Rota Integral"
-                                    searchPlaceholder="Pesquisar seção..."
-                                    options={(formData.sections || []).map((sec, idx) => ({
-                                        value: sec.name,
-                                        label: `Seção ${String(idx + 1).padStart(2, '0')}: ${sec.name}`,
-                                        sublabel: `${sec.origin || formData.origin || 'Origem'} → ${sec.destination || formData.destination || 'Destino'}`,
-                                        searchText: buildSearchText(sec.name, sec.origin, sec.destination)
-                                    }))}
+                                    searchPlaceholder="Pesquisar seção ou passagem..."
+                                    options={[
+                                      ...(formData.sections || []).map((sec, idx) => ({
+                                          value: sec.name,
+                                          label: `Seção ${String(idx + 1).padStart(2, '0')}: ${sec.name}`,
+                                          sublabel: `${sec.origin || formData.origin || 'Origem'} → ${sec.destination || formData.destination || 'Destino'}`,
+                                          searchText: buildSearchText(sec.name, sec.origin, sec.destination)
+                                      })),
+                                      {
+                                          value: '__PASSAGEM__',
+                                          label: 'Passagem (Ponto Intermediário)',
+                                          sublabel: 'Horários de passagem usando origem ou destino da seção',
+                                          searchText: 'passagem ponto intermediario origem destino'
+                                      }
+                                    ]}
                                 />
                                 <div className="flex flex-wrap items-center gap-2 max-w-full">
                                     <button 
                                         type="button"
-                                        onClick={() => setSelectedScope('')}
-                                        className={`px-4 py-3 rounded-xl font-black text-[9px] uppercase transition-all shrink-0 ${selectedScope === '' ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950 shadow-md' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
+                                        onClick={() => {
+                                          setScheduleEntryMode('SAIDA');
+                                          setSelectedScope('');
+                                        }}
+                                        className={`px-4 py-3 rounded-xl font-black text-[9px] uppercase transition-all shrink-0 ${scheduleEntryMode === 'SAIDA' && selectedScope === '' ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950 shadow-md' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
                                     >
                                         Rota Integral
                                     </button>
@@ -2981,18 +3334,200 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         <button 
                                             type="button"
                                             key={`pill-sec-${idx}`}
-                                            onClick={() => setSelectedScope(sec.name)}
-                                            className={`px-4 py-3 rounded-xl font-black text-[9px] transition-all shrink-0 truncate max-w-[180px] ${selectedScope === sec.name ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950 shadow-md' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
+                                            onClick={() => {
+                                              setScheduleEntryMode('SAIDA');
+                                              setSelectedScope(sec.name);
+                                            }}
+                                            className={`px-4 py-3 rounded-xl font-black text-[9px] transition-all shrink-0 truncate max-w-[180px] ${scheduleEntryMode === 'SAIDA' && selectedScope === sec.name ? 'bg-yellow-400 text-slate-900 border-2 border-slate-950 shadow-md' : 'bg-white dark:bg-zinc-800 text-slate-400 border border-slate-200 dark:border-zinc-700'}`}
                                             title={`${sec.name}: ${sec.origin || formData.origin || 'Origem'} → ${sec.destination || formData.destination || 'Destino'}`}
                                         >
                                             Seção {idx + 1}: {sec.name}
                                         </button>
                                     ))}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                          setScheduleEntryMode('PASSAGEM');
+                                          if (!passageSectionName && formData.sections && formData.sections.length > 0) {
+                                            setPassageSectionName(formData.sections[0].name || '');
+                                          }
+                                        }}
+                                        className={`px-4 py-3 rounded-xl font-black text-[9px] uppercase transition-all shrink-0 flex items-center gap-1.5 ${scheduleEntryMode === 'PASSAGEM' ? 'bg-emerald-500 text-white border-2 border-emerald-800 shadow-md' : 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'}`}
+                                    >
+                                        <MapPin size={12} />
+                                        Passagem{formPassageGroups.length > 0 ? ` (${formPassageGroups.length})` : ''}
+                                    </button>
                                 </div>
                             </div>
                         </div>
 
-                        {selectedScope && (() => {
+                        {scheduleEntryMode === 'PASSAGEM' ? (() => {
+                          const activePassSec = passageSectionName.trim()
+                            ? (formData.sections || []).find(s => (s.name || '').trim() === passageSectionName.trim())
+                            : undefined;
+                          const routeOriginLabel = (formData.origin || 'Ponto de Origem').trim();
+                          const routeDestLabel = (formData.destination || 'Ponto de Destino').trim();
+                          const refOrigin = (activePassSec?.origin || formData.origin || 'Ponto de Origem').trim();
+                          const refDest = (activePassSec?.destination || formData.destination || 'Ponto de Destino').trim();
+                          const activePointLabel = passagePoint === 'DESTINATION' ? refDest : refOrigin;
+
+                          return (
+                            <div className="p-4 sm:p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border-2 border-emerald-400 dark:border-emerald-700 space-y-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <MapPin size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  <div>
+                                    <h5 className="text-xs font-black uppercase text-emerald-900 dark:text-emerald-200">
+                                      Cadastro de Horários de Passagem
+                                    </h5>
+                                    <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                      Escolha a seção, o sentido (Ida/Volta) e o ponto de referência. Na grade exportada, o texto Ida/Volta não será exibido.
+                                    </p>
+                                  </div>
+                                </div>
+                                {formPassageGroups.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {formPassageGroups.map(pg => {
+                                      const isCurrent =
+                                        pg.section_name === passageSectionName.trim() &&
+                                        pg.passage_point === passagePoint &&
+                                        pg.direction === passageDirection;
+                                      return (
+                                        <button
+                                          key={pg.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setPassageSectionName(pg.section_name);
+                                            setPassagePoint(pg.passage_point);
+                                            setPassageDirection(pg.direction);
+                                            setPassageLabel(pg.point_name);
+                                          }}
+                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
+                                            isCurrent
+                                              ? 'bg-emerald-600 text-white shadow-sm'
+                                              : 'bg-white dark:bg-zinc-800 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100'
+                                          }`}
+                                        >
+                                          {pg.point_name} ({pg.passage_point === 'DESTINATION' ? 'Destino' : 'Origem'} • {pg.direction})
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                                <div>
+                                  <label className="text-[9px] font-black uppercase text-emerald-800 dark:text-emerald-300 ml-1 mb-1 block">
+                                    Seção de Referência
+                                  </label>
+                                  <SearchableSelect
+                                    value={passageSectionName}
+                                    onChange={(val) => {
+                                      setPassageSectionName(val);
+                                      setPassageLabel('');
+                                    }}
+                                    emptyOptionLabel="Rota Integral"
+                                    placeholder="Rota Integral"
+                                    searchPlaceholder="Pesquisar seção..."
+                                    buttonClassName="w-full px-3.5 py-2.5 bg-white dark:bg-zinc-800 border-2 border-emerald-300 dark:border-emerald-700 rounded-xl font-black text-xs text-slate-900 dark:text-white"
+                                    options={(formData.sections || []).map((sec, idx) => ({
+                                      value: sec.name,
+                                      label: `Seção ${String(idx + 1).padStart(2, '0')}: ${sec.name}`,
+                                      sublabel: `${sec.origin || formData.origin || 'Origem'} x ${sec.destination || formData.destination || 'Destino'}`,
+                                      searchText: buildSearchText(sec.name, sec.origin, sec.destination)
+                                    }))}
+                                  />
+                                </div>
+
+                                <div>
+                                  <label className="text-[9px] font-black uppercase text-emerald-800 dark:text-emerald-300 ml-1 mb-1 block">
+                                    Sentido (Cadastro)
+                                  </label>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPassageDirection('IDA')}
+                                      title={routeOriginLabel}
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-center transition-all min-w-0 ${
+                                        passageDirection === 'IDA'
+                                          ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
+                                          : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
+                                      }`}
+                                    >
+                                      <span className="text-[10px] font-black uppercase block">IDA</span>
+                                      <span className="text-[8px] font-bold opacity-85 truncate block">{routeOriginLabel}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPassageDirection('VOLTA')}
+                                      title={routeDestLabel}
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-center transition-all min-w-0 ${
+                                        passageDirection === 'VOLTA'
+                                          ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
+                                          : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
+                                      }`}
+                                    >
+                                      <span className="text-[10px] font-black uppercase block">VOLTA</span>
+                                      <span className="text-[8px] font-bold opacity-85 truncate block">{routeDestLabel}</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <label className="text-[9px] font-black uppercase text-emerald-800 dark:text-emerald-300 ml-1 mb-1 block">
+                                    Ponto Considerado
+                                  </label>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPassagePoint('ORIGIN');
+                                        setPassageLabel('');
+                                      }}
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-left transition-all min-w-0 ${
+                                        passagePoint === 'ORIGIN'
+                                          ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
+                                          : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
+                                      }`}
+                                    >
+                                      <span className="text-[9px] font-black uppercase block opacity-85">Origem</span>
+                                      <span className="text-[11px] font-bold truncate block" title={refOrigin}>{refOrigin}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPassagePoint('DESTINATION');
+                                        setPassageLabel('');
+                                      }}
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-left transition-all min-w-0 ${
+                                        passagePoint === 'DESTINATION'
+                                          ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
+                                          : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
+                                      }`}
+                                    >
+                                      <span className="text-[9px] font-black uppercase block opacity-85">Destino</span>
+                                      <span className="text-[11px] font-bold truncate block" title={refDest}>{refDest}</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <label className="text-[9px] font-black uppercase text-emerald-800 dark:text-emerald-300 ml-1 mb-1 block">
+                                    Nome da Área / Local (opcional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={passageLabel}
+                                    onChange={(e) => setPassageLabel(e.target.value)}
+                                    placeholder={activePointLabel}
+                                    className="w-full px-3.5 py-2.5 bg-white dark:bg-zinc-800 border-2 border-emerald-300 dark:border-emerald-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-emerald-500"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })() : selectedScope && (() => {
                           const scopeSec = (formData.sections || []).find(sec => (sec.name || '').trim() === selectedScope.trim());
                           if (!scopeSec) return null;
                           const secOrigin = (scopeSec.origin || formData.origin || 'Ponto de Origem').trim();
@@ -3011,6 +3546,152 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             </div>
                           );
                         })()}
+
+                        {/* Organizador da Ordem e Disposição (Saídas e Passagens) na Grade Horária */}
+                        <div className="bg-white dark:bg-zinc-900 rounded-2xl border-2 border-slate-200 dark:border-zinc-700 overflow-hidden shadow-sm">
+                          <button
+                            type="button"
+                            onClick={() => setShowLayoutOrganizer(prev => !prev)}
+                            className="w-full px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-zinc-800/70 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <SlidersHorizontal size={15} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                              <span className="text-xs font-black uppercase text-slate-800 dark:text-zinc-100">
+                                Ordem e Disposição na Grade Horária (Saídas e Passagens)
+                              </span>
+                              <span className="px-2 py-0.5 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-black uppercase">
+                                {formResolvedLayout.layoutMode === 'STACKED'
+                                  ? 'Um abaixo do outro'
+                                  : formResolvedLayout.layoutMode === 'CUSTOM'
+                                    ? 'Personalizado'
+                                    : 'Lado a lado'}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400 flex items-center gap-1 shrink-0">
+                              {formResolvedLayout.blocks.length} bloco{formResolvedLayout.blocks.length !== 1 ? 's' : ''}
+                              {showLayoutOrganizer || formPassageGroups.length > 0 ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                            </span>
+                          </button>
+
+                          {(showLayoutOrganizer || formPassageGroups.length > 0) && (
+                            <div className="p-4 sm:p-5 space-y-4 border-t border-slate-200 dark:border-zinc-700">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-zinc-400">
+                                  Organize a ordem das saídas e passagens e escolha como serão exibidas na grade exportada:
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetFormLayoutMode('SIDE_BY_SIDE')}
+                                    className={`px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer ${
+                                      formResolvedLayout.layoutMode === 'SIDE_BY_SIDE'
+                                        ? 'bg-indigo-600 border-indigo-700 text-white shadow-sm'
+                                        : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-indigo-400'
+                                    }`}
+                                  >
+                                    <Columns2 size={13} />
+                                    Lado a lado
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetFormLayoutMode('STACKED')}
+                                    className={`px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer ${
+                                      formResolvedLayout.layoutMode === 'STACKED'
+                                        ? 'bg-indigo-600 border-indigo-700 text-white shadow-sm'
+                                        : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-indigo-400'
+                                    }`}
+                                  >
+                                    <Rows3 size={13} />
+                                    Um abaixo do outro
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetFormLayoutMode('CUSTOM')}
+                                    className={`px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer ${
+                                      formResolvedLayout.layoutMode === 'CUSTOM'
+                                        ? 'bg-indigo-600 border-indigo-700 text-white shadow-sm'
+                                        : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-indigo-400'
+                                    }`}
+                                  >
+                                    <SlidersHorizontal size={13} />
+                                    Personalizado
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="space-y-2">
+                                {formResolvedLayout.blocks.map((block, bIdx) => (
+                                  <div
+                                    key={block.id}
+                                    className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border-2 transition-all ${
+                                      block.kind === 'PASSAGEM'
+                                        ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300 dark:border-emerald-700'
+                                        : 'bg-slate-50 dark:bg-zinc-800/60 border-slate-200 dark:border-zinc-700'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                      <span className="w-6 h-6 rounded-lg bg-slate-900 dark:bg-zinc-700 text-yellow-400 font-black text-[10px] flex items-center justify-center shrink-0">
+                                        {bIdx + 1}
+                                      </span>
+                                      <span
+                                        className={`px-2 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${
+                                          block.kind === 'PASSAGEM'
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-[#08456c] text-white'
+                                        }`}
+                                      >
+                                        {block.kind === 'PASSAGEM' ? 'Passagem' : 'Saída'}
+                                      </span>
+                                      <div className="min-w-0">
+                                        <span className="text-xs font-black text-slate-900 dark:text-zinc-100 truncate block">
+                                          {block.label}
+                                        </span>
+                                        {block.sublabel && (
+                                          <span className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 truncate block">
+                                            {block.sublabel}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleFormBlockWidth(block.id)}
+                                        className={`px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase transition-all cursor-pointer ${
+                                          block.effective_width === 'FULL'
+                                            ? 'bg-indigo-100 dark:bg-indigo-950/60 border-indigo-400 text-indigo-800 dark:text-indigo-200'
+                                            : 'bg-white dark:bg-zinc-900 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-indigo-400'
+                                        }`}
+                                        title="Alternar largura deste bloco (Lado a lado / Linha inteira)"
+                                      >
+                                        {block.effective_width === 'FULL' ? 'Linha inteira' : 'Lado a lado'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={bIdx === 0}
+                                        onClick={() => handleMoveFormLayoutBlock(bIdx, -1)}
+                                        className="p-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 disabled:opacity-30 hover:border-indigo-400 cursor-pointer disabled:cursor-not-allowed"
+                                        title="Mover para cima"
+                                      >
+                                        <ArrowUp size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={bIdx === formResolvedLayout.blocks.length - 1}
+                                        onClick={() => handleMoveFormLayoutBlock(bIdx, 1)}
+                                        className="p-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 disabled:opacity-30 hover:border-indigo-400 cursor-pointer disabled:cursor-not-allowed"
+                                        title="Mover para baixo"
+                                      >
+                                        <ArrowDown size={13} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
 
                         {formData.simultaneous_departures && (
                           <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-400/20 border-2 border-amber-500 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -3087,21 +3768,33 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                         </div>
 
                         {(['weekdays', 'saturday', 'sunday'] as const).map(dayId => {
-                          const rawDayItems = (formData.schedule?.[dayId] || [])
-                            .filter(t => (t.section_name || '') === (selectedScope || ''));
+                          const isPassageMode = scheduleEntryMode === 'PASSAGEM';
+                          const rawDayItems = (formData.schedule?.[dayId] || []).filter(t => {
+                            if (isPassageMode) {
+                              return (
+                                isPassageEntry(t) &&
+                                (t.section_name || '').trim() === passageSectionName.trim() &&
+                                String(t.passage_point || 'ORIGIN').toUpperCase() === passagePoint &&
+                                ((String(t.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA') === passageDirection)
+                              );
+                            }
+                            return !isPassageEntry(t) && (t.section_name || '') === (selectedScope || '');
+                          });
 
-                          const baseDayItems = formData.simultaneous_departures
-                            ? (() => {
-                                const byTime = new Map<string, (typeof rawDayItems)[number]>();
-                                rawDayItems.forEach(item => {
-                                  const existing = byTime.get(item.time);
-                                  if (!existing || (!existing.legend_symbol && item.legend_symbol)) {
-                                    byTime.set(item.time, item);
-                                  }
-                                });
-                                return Array.from(byTime.values()).sort((a, b) => a.time.localeCompare(b.time));
-                              })()
-                            : rawDayItems.filter(t => t.direction === selectedDirection);
+                          const baseDayItems = isPassageMode
+                            ? [...rawDayItems].sort((a, b) => a.time.localeCompare(b.time))
+                            : formData.simultaneous_departures
+                              ? (() => {
+                                  const byTime = new Map<string, (typeof rawDayItems)[number]>();
+                                  rawDayItems.forEach(item => {
+                                    const existing = byTime.get(item.time);
+                                    if (!existing || (!existing.legend_symbol && item.legend_symbol)) {
+                                      byTime.set(item.time, item);
+                                    }
+                                  });
+                                  return Array.from(byTime.values()).sort((a, b) => a.time.localeCompare(b.time));
+                                })()
+                              : rawDayItems.filter(t => t.direction === selectedDirection);
 
                           const visibleDayItems = isLegendAuditActive
                             ? baseDayItems.filter(matchesScheduleItemLegendAudit)
@@ -3140,7 +3833,22 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     <div className="flex flex-wrap items-end gap-2 w-full lg:w-auto justify-end">
                                         {!isDayCollapsed && (
                                           <>
-                                            {formData.simultaneous_departures ? (
+                                            {isPassageMode ? (() => {
+                                              const passSec = passageSectionName.trim()
+                                                ? (formData.sections || []).find(s => (s.name || '').trim() === passageSectionName.trim())
+                                                : undefined;
+                                              const refPt = passagePoint === 'DESTINATION'
+                                                ? (passSec?.destination || formData.destination || 'Destino')
+                                                : (passSec?.origin || formData.origin || 'Origem');
+                                              return (
+                                                <div className="px-3.5 py-2.5 bg-emerald-100 dark:bg-emerald-950/50 border-2 border-emerald-400 rounded-2xl font-black text-[10px] text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                                                  <MapPin size={13} className="shrink-0" />
+                                                  <span className="truncate max-w-[220px]" title={passageLabel.trim() || refPt}>
+                                                    Passagem: {passageLabel.trim() || refPt} • {passageDirection}
+                                                  </span>
+                                                </div>
+                                              );
+                                            })() : formData.simultaneous_departures ? (
                                               <div className="px-3.5 py-3 bg-amber-100 dark:bg-amber-950/50 border-2 border-amber-400 rounded-2xl font-black text-[10px] uppercase text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
                                                 <span>★ Paradas Simultâneas (Ida e Volta)</span>
                                               </div>
@@ -3213,7 +3921,14 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     {showBulk[dayId] && (
                                         <div className="mb-6 p-4 sm:p-5 bg-white dark:bg-zinc-800 border-2 border-dashed border-yellow-400 rounded-3xl animate-in fade-in zoom-in-95">
                                             <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-                                                <label className="text-[11px] font-black text-indigo-500 tracking-wider"><span className="uppercase">Importação Rápida em Massa</span> ({selectedScope ? `Seção: ${selectedScope}` : 'ROTA INTEGRAL'})</label>
+                                                <label className="text-[11px] font-black text-indigo-500 tracking-wider">
+                                                  <span className="uppercase">Importação Rápida em Massa</span>{' '}
+                                                  ({isPassageMode
+                                                    ? `PASSAGEM: ${passageLabel.trim() || (passagePoint === 'DESTINATION' ? 'Destino' : 'Origem')}`
+                                                    : selectedScope
+                                                      ? `Seção: ${selectedScope}`
+                                                      : 'ROTA INTEGRAL'})
+                                                </label>
                                                 <button 
                                                     type="button" 
                                                     onClick={() => setShowBulk(prev => ({ ...prev, [dayId]: false }))} 
@@ -3326,7 +4041,21 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                           <Pencil size={12} />
                                                         </button>
                                                       )}
-                                                      <button type="button" onClick={() => removeTime(dayId, item.time, item.direction, item.section_name)} className="text-red-400 hover:text-red-600 p-1" title="Excluir Horário"><Trash2 size={14}/></button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => removeTime(
+                                                          dayId,
+                                                          item.time,
+                                                          item.direction,
+                                                          item.section_name,
+                                                          item.entry_type,
+                                                          item.passage_point
+                                                        )}
+                                                        className="text-red-400 hover:text-red-600 p-1"
+                                                        title="Excluir Horário"
+                                                      >
+                                                        <Trash2 size={14}/>
+                                                      </button>
                                                     </div>
                                                 </div>
 
@@ -3338,18 +4067,35 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                                   </div>
                                                 )}
 
-                                                <span className={`text-[8px] font-black mt-1 ${item.section_name ? 'text-indigo-500' : 'text-slate-400 uppercase'}`}>
-                                                    {item.section_name ? `Seção: ${item.section_name}` : 'Rota Integral'}
-                                                </span>
-                                                {item.section_name && (item.origin || item.destination) && (
-                                                  <span className="text-[7.5px] font-bold text-slate-500 dark:text-zinc-400 truncate max-w-[140px]" title={`${item.origin || ''} → ${item.destination || ''}`}>
-                                                    {item.origin || '—'} → {item.destination || '—'}
-                                                  </span>
+                                                {isPassageEntry(item) ? (
+                                                  <>
+                                                    <span className="text-[8px] font-black mt-1 text-emerald-600 dark:text-emerald-400 uppercase">
+                                                      Passagem ({item.passage_point === 'DESTINATION' ? 'Destino' : 'Origem'} • {String(item.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA'})
+                                                    </span>
+                                                    <span className="text-[7.5px] font-bold text-slate-500 dark:text-zinc-400 truncate max-w-[140px]" title={item.point_name || ''}>
+                                                      {item.point_name || '—'}{item.section_name ? ` • ${item.section_name}` : ''}
+                                                    </span>
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <span className={`text-[8px] font-black mt-1 ${item.section_name ? 'text-indigo-500' : 'text-slate-400 uppercase'}`}>
+                                                        {item.section_name ? `Seção: ${item.section_name}` : 'Rota Integral'}
+                                                    </span>
+                                                    {item.section_name && (item.origin || item.destination) && (
+                                                      <span className="text-[7.5px] font-bold text-slate-500 dark:text-zinc-400 truncate max-w-[140px]" title={`${item.origin || ''} → ${item.destination || ''}`}>
+                                                        {item.origin || '—'} → {item.destination || '—'}
+                                                      </span>
+                                                    )}
+                                                  </>
                                                 )}
                                             </div>
                                           ))}
                                         {visibleDayItems.length === 0 && (
-                                            <p className="text-[10px] font-black text-slate-400 uppercase italic py-2">Nenhum horário cadastrado para {selectedScope ? `seção "${selectedScope}"` : 'rota integral'} nesta direção.</p>
+                                            <p className="text-[10px] font-black text-slate-400 uppercase italic py-2">
+                                              {isPassageMode
+                                                ? 'Nenhum horário de passagem cadastrado para este ponto.'
+                                                : `Nenhum horário cadastrado para ${selectedScope ? `seção "${selectedScope}"` : 'rota integral'} nesta direção.`}
+                                            </p>
                                         )}
                                     </div>
                                   </>
@@ -4201,6 +4947,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
             initialObservations={exportModalRoute.schedule_observations || ''}
             onSyncLegendsWithRoute={handleSyncLegendsWithRoute}
             onSyncObservationsWithRoute={handleSyncObservationsWithRoute}
+            onSyncLayoutConfigWithRoute={handleSyncLayoutConfigWithRoute}
             onAdjustSchedule={(targetRoute) => {
               const latestRoute = routes.find(r => r.id === targetRoute.id) || targetRoute;
               setExportModalRoute(null);

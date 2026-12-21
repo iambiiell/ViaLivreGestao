@@ -9,6 +9,7 @@ import { formatDate, formatDateTime } from '../utils/dateFormatter';
 import { toNum, formatFixed } from '../utils/number';
 import { exportElementWithCorporateHeaderToPDF } from '../utils/corporatePdfExport';
 import { CorporatePdfExportModal } from './CorporatePdfExportModal';
+import TimetableExportModal from './TimetableExportModal';
 import { QuickStatusFilterBar } from './QuickStatusFilterBar';
 import { QuickStatusFilter, getQuickStatusLabel, isTripActiveForStatusFilter, matchesQuickStatus } from '../utils/statusFilter';
 import { SearchableSelect } from './SearchableSelect';
@@ -50,6 +51,7 @@ const ReportManager: React.FC<ReportManagerProps> = ({
   const [filterDate, setFilterDate] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('ALL');
   const [isCorporatePdfModalOpen, setIsCorporatePdfModalOpen] = useState(false);
+  const [isTimetableExportOpen, setIsTimetableExportOpen] = useState(false);
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string>('');
   const [tripSales, setTripSales] = useState<TicketSale[]>([]);
@@ -1119,14 +1121,24 @@ const ReportManager: React.FC<ReportManagerProps> = ({
                 </div>
              </div>
 
-             {selectedRouteId ? (
-               <div className="w-full max-w-full overflow-x-auto">
-                 <SchedulePoster 
-                   route={routes.find(r => r.id === selectedRouteId)!} 
-                   trips={trips.filter(t => t.route_id === selectedRouteId)} 
-                 />
-               </div>
-             ) : (
+             {selectedRouteId ? (() => {
+               const activeRoute = routes.find(r => r.id === selectedRouteId);
+               if (!activeRoute) return null;
+               const activeCompany = companies.find(
+                 c => c.id === activeRoute.company_id || c.id === activeRoute.empresa_autuante_id
+               );
+               return (
+                 <div className="w-full max-w-full overflow-x-auto">
+                   <SchedulePoster
+                     route={activeRoute}
+                     company={activeCompany}
+                     systemSettings={systemSettings}
+                     trips={trips.filter(t => t.route_id === selectedRouteId)}
+                     onOpenExportModal={() => setIsTimetableExportOpen(true)}
+                   />
+                 </div>
+               );
+             })() : (
                <div className="p-10 sm:p-20 text-center bg-slate-50 dark:bg-zinc-900/50 rounded-2xl sm:rounded-[3rem] border-2 border-dashed border-slate-200 dark:border-zinc-800 transition-colors">
                  <LayoutGrid className="mx-auto text-slate-200 dark:text-zinc-800 mb-6" size={80} />
                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-relaxed">
@@ -1448,6 +1460,25 @@ const ReportManager: React.FC<ReportManagerProps> = ({
         initialStatusFilter={statusFilter}
         addToast={addToast}
       />
+
+      {isTimetableExportOpen && (() => {
+        const activeRoute = routes.find(r => r.id === selectedRouteId);
+        if (!activeRoute) return null;
+        const activeCompany = companies.find(
+          c => c.id === activeRoute.company_id || c.id === activeRoute.empresa_autuante_id
+        );
+        return (
+          <TimetableExportModal
+            isOpen={isTimetableExportOpen}
+            onClose={() => setIsTimetableExportOpen(false)}
+            route={activeRoute}
+            company={activeCompany}
+            actingCompanyName={activeCompany?.nome_fantasia || activeCompany?.name}
+            systemSettings={systemSettings as SystemSettings | undefined}
+            addToast={addToast}
+          />
+        );
+      })()}
     </div>
   );
 };

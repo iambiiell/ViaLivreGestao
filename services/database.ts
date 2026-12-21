@@ -755,6 +755,10 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
       ? obj.schedule_observations
       : undefined;
     delete cleaned.schedule_observations;
+    const savedLayoutConfig = obj.schedule_layout_config && typeof obj.schedule_layout_config === 'object'
+      ? obj.schedule_layout_config
+      : undefined;
+    delete cleaned.schedule_layout_config;
 
     let cleanSections: any[] = [];
     if (Array.isArray(cleaned.sections)) {
@@ -777,6 +781,11 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
     const finalScheduleObservations = savedScheduleObservations !== undefined
       ? savedScheduleObservations
       : (typeof existingMeta?.schedule_observations === 'string' ? existingMeta.schedule_observations : undefined);
+    const finalLayoutConfig = savedLayoutConfig !== undefined
+      ? savedLayoutConfig
+      : (existingMeta?.schedule_layout_config && typeof existingMeta.schedule_layout_config === 'object'
+        ? existingMeta.schedule_layout_config
+        : undefined);
 
     cleanSections.push({
       __route_meta__: true,
@@ -785,7 +794,8 @@ export const cleanPayload = (table: TableName, obj: any, isUpdate = false) => {
       empresa_autuante_id: autuanteId,
       simultaneous_departures: isSimultaneous,
       ...(finalRouteLegends !== undefined ? { route_legends: finalRouteLegends } : {}),
-      ...(finalScheduleObservations !== undefined ? { schedule_observations: finalScheduleObservations } : {})
+      ...(finalScheduleObservations !== undefined ? { schedule_observations: finalScheduleObservations } : {}),
+      ...(finalLayoutConfig !== undefined ? { schedule_layout_config: finalLayoutConfig } : {})
     });
     cleaned.sections = cleanSections;
   }
@@ -1399,7 +1409,12 @@ function enrichRow<T>(table: TableName, rawItem: any): T {
         : (Array.isArray(meta?.route_legends) ? meta.route_legends : undefined),
       schedule_observations: typeof item.schedule_observations === 'string'
         ? item.schedule_observations
-        : (typeof meta?.schedule_observations === 'string' ? meta.schedule_observations : '')
+        : (typeof meta?.schedule_observations === 'string' ? meta.schedule_observations : ''),
+      schedule_layout_config: item.schedule_layout_config && typeof item.schedule_layout_config === 'object'
+        ? item.schedule_layout_config
+        : (meta?.schedule_layout_config && typeof meta.schedule_layout_config === 'object'
+          ? meta.schedule_layout_config
+          : undefined)
     } as T;
   }
 

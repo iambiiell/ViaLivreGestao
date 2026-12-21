@@ -86,6 +86,37 @@ export interface BusStation {
   created_at?: string;
 }
 
+export type ScheduleEntryType = 'SAIDA' | 'PASSAGEM';
+export type PassagePointRef = 'ORIGIN' | 'DESTINATION';
+
+export interface RouteScheduleEntry {
+  time: string;
+  direction: 'IDA' | 'VOLTA';
+  entry_type?: ScheduleEntryType;
+  section_name?: string;
+  passage_point?: PassagePointRef;
+  legend_symbol?: string;
+  legend_text?: string;
+  destination?: string;
+  origin?: string;
+  point_name?: string;
+}
+
+export interface ScheduleDisplayBlockConfig {
+  id: string;
+  kind: ScheduleEntryType;
+  direction?: 'IDA' | 'VOLTA';
+  section_name?: string;
+  passage_point?: PassagePointRef;
+  label?: string;
+  layout_width: 'HALF' | 'FULL';
+}
+
+export interface ScheduleLayoutConfig {
+  layout_mode: 'SIDE_BY_SIDE' | 'STACKED' | 'CUSTOM';
+  blocks: ScheduleDisplayBlockConfig[];
+}
+
 export interface BusRoute {
   id: string;
   system_id?: string;
@@ -111,9 +142,9 @@ export interface BusRoute {
   sections?: RouteSection[];
   stops: string[];
   schedule: {
-    weekdays: { time: string; direction: 'IDA' | 'VOLTA'; section_name?: string; legend_symbol?: string; legend_text?: string; destination?: string; origin?: string; point_name?: string }[];
-    saturday: { time: string; direction: 'IDA' | 'VOLTA'; section_name?: string; legend_symbol?: string; legend_text?: string; destination?: string; origin?: string; point_name?: string }[];
-    sunday: { time: string; direction: 'IDA' | 'VOLTA'; section_name?: string; legend_symbol?: string; legend_text?: string; destination?: string; origin?: string; point_name?: string }[];
+    weekdays: RouteScheduleEntry[];
+    saturday: RouteScheduleEntry[];
+    sunday: RouteScheduleEntry[];
   };
   letreiro_principal: string;
   letreiro_principal_modo: 'FIXO' | 'ROLANTE';
@@ -142,6 +173,7 @@ export interface BusRoute {
   simultaneous_departures?: boolean;
   route_legends?: any[];
   schedule_observations?: string;
+  schedule_layout_config?: ScheduleLayoutConfig;
 }
 
 export interface Occurrence {
@@ -705,6 +737,31 @@ export interface SystemSettings {
   vt_back_bg_url?: string;
   vt_qr_code_url?: string;
   vt_user_abbreviation?: string;
+  timetable_colors?: TimetableColorsConfig;
+}
+
+export interface TimetableColorsConfig {
+  header_bg: string;
+  header_border: string;
+  header_text: string;
+  header_company_text: string;
+  outer_border: string;
+  banner_bg: string;
+  accent_badge_bg: string;
+  accent_badge_text: string;
+  day_header_bg: string;
+  day_header_text: string;
+  departure_header_bg: string;
+  departure_body_bg: string;
+  passage_header_bg: string;
+  passage_body_bg: string;
+  tariff_bg: string;
+  tariff_border: string;
+  tariff_text: string;
+  footer_bg: string;
+  footer_title_text: string;
+  date_strip_bg: string;
+  date_strip_text: string;
 }
 
 export interface VtCardCompanySettings {

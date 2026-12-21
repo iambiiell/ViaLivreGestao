@@ -26,7 +26,20 @@ import JSZip from 'jszip';
 import { postgresClient } from '../services/database';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
-import { computePosterTypographyMetrics, getValidRouteSections, orderScheduleTimesWithSections, ScheduleEntryLike, sliceDataUrlToA4Pages } from '../utils/timetableFit';
+import {
+  computePosterTypographyMetrics,
+  discoverPassageGroups,
+  DiscoveredPassageGroup,
+  getValidRouteSections,
+  groupScheduleBlocksIntoRows,
+  loadRouteLayoutConfig,
+  orderScheduleTimesWithSections,
+  resolveScheduleDisplayBlocks,
+  ResolvedScheduleBlock,
+  resolveTimetableColors,
+  ScheduleEntryLike,
+  sliceDataUrlToA4Pages,
+} from '../utils/timetableFit';
 import { SearchableSelect } from './SearchableSelect';
 import { buildSearchText, matchesNormalizedSearch } from '../utils/search';
 import {
@@ -79,6 +92,7 @@ interface ParsedRouteSchedule {
   weekdays: { ida: string[]; volta: string[] };
   saturday: { ida: string[]; volta: string[] };
   sunday: { ida: string[]; volta: string[] };
+  passageGroups: DiscoveredPassageGroup[];
 }
 
 export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps> = ({
@@ -137,6 +151,11 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
     });
   }, []);
   const [effectiveDate, setEffectiveDate] = useState(todayStr);
+
+  const timetableColors = useMemo(
+    () => resolveTimetableColors(systemSettings?.timetable_colors),
+    [systemSettings?.timetable_colors, isOpen]
+  );
 
   // Progress & cancellation state during batch generation
   const [isExporting, setIsExporting] = useState(false);
@@ -233,6 +252,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
         }
       })(),
       sectionCount: getValidRouteSections(renderingRoute.route.sections).length,
+      passageBlockCount: renderingRoute.schedule.passageGroups?.length || 0,
       tariffText: `Tarifa: R$ ${renderingRoute.tariff}`,
       contactPhone: renderingRoute.contactPhone,
       contactEmail: renderingRoute.contactEmail,
@@ -377,7 +397,17 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   if (!t) return;
                   const dir = typeof x === 'object' && x?.direction ? String(x.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
                   const sec = typeof x === 'object' && x?.section_name ? String(x.section_name) : rowSection;
-                  target.push({ time: String(t).trim(), direction: dir, section_name: sec });
+                  const entryType = typeof x === 'object' && x?.entry_type ? String(x.entry_type).toUpperCase() : undefined;
+                  const passagePt = typeof x === 'object' && x?.passage_point ? String(x.passage_point).toUpperCase() : undefined;
+                  const ptName = typeof x === 'object' && x?.point_name ? String(x.point_name) : undefined;
+                  target.push({
+                    time: String(t).trim(),
+                    direction: dir,
+                    section_name: sec,
+                    ...(entryType === 'PASSAGEM' ? { entry_type: 'PASSAGEM' } : {}),
+                    ...(passagePt === 'ORIGIN' || passagePt === 'DESTINATION' ? { passage_point: passagePt } : {}),
+                    ...(ptName ? { point_name: ptName } : {}),
+                  });
                 });
               }
             };
@@ -414,7 +444,17 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           if (!t) return;
           const dir = typeof item === 'object' && item?.direction ? String(item.direction).toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA' : 'IDA';
           const sec = typeof item === 'object' && item?.section_name ? String(item.section_name) : undefined;
-          target.push({ time: String(t).trim(), direction: dir, section_name: sec });
+          const entryType = typeof item === 'object' && item?.entry_type ? String(item.entry_type).toUpperCase() : undefined;
+          const passagePt = typeof item === 'object' && item?.passage_point ? String(item.passage_point).toUpperCase() : undefined;
+          const ptName = typeof item === 'object' && item?.point_name ? String(item.point_name) : undefined;
+          target.push({
+            time: String(t).trim(),
+            direction: dir,
+            section_name: sec,
+            ...(entryType === 'PASSAGEM' ? { entry_type: 'PASSAGEM' } : {}),
+            ...(passagePt === 'ORIGIN' || passagePt === 'DESTINATION' ? { passage_point: passagePt } : {}),
+            ...(ptName ? { point_name: ptName } : {}),
+          });
         });
       }
     };
@@ -449,6 +489,17 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       });
     }
 
+    const passageGroups = discoverPassageGroups(
+      {
+        weekdays: weekdaysEntries,
+        saturday: saturdayEntries,
+        sunday: sundayEntries,
+      },
+      route.sections,
+      route.origin,
+      route.destination
+    );
+
     if (isSimultaneous) {
       const wdMerged = orderScheduleTimesWithSections(weekdaysEntries, route.sections);
       const satMerged = orderScheduleTimesWithSections(saturdayEntries, route.sections);
@@ -456,7 +507,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       return {
         weekdays: { ida: [...wdMerged], volta: [...wdMerged] },
         saturday: { ida: [...satMerged], volta: [...satMerged] },
-        sunday: { ida: [...sunMerged], volta: [...sunMerged] }
+        sunday: { ida: [...sunMerged], volta: [...sunMerged] },
+        passageGroups,
       };
     }
 
@@ -472,7 +524,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       sunday: {
         ida: orderScheduleTimesWithSections(sundayEntries, route.sections, 'IDA'),
         volta: orderScheduleTimesWithSections(sundayEntries, route.sections, 'VOLTA')
-      }
+      },
+      passageGroups,
     };
   };
 
@@ -1358,16 +1411,29 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
           <div
             ref={hiddenPosterRef}
             data-render-seq={renderingRoute.seq}
-            className="bg-white text-slate-900 w-[794px] min-h-[1123px] flex flex-row border-[6px] border-[#08456c] shadow-2xl relative select-text"
+            className="bg-white text-slate-900 w-[794px] min-h-[1123px] flex flex-row shadow-2xl relative select-text"
             style={{
               fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-              boxSizing: 'border-box'
+              boxSizing: 'border-box',
+              borderWidth: '6px',
+              borderStyle: 'solid',
+              borderColor: timetableColors.outer_border,
             }}
           >
             {/* Coluna Principal (Formato Folha A4) */}
             <div className="flex-1 min-w-0 flex flex-col justify-between bg-white">
               {/* 1. CABEÇALHO SUPERIOR */}
-              <div data-a4-block="header" className="bg-[#ff6a00] p-5 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
+              <div
+                data-a4-block="header"
+                className="p-5 flex items-center justify-between shadow-md"
+                style={{
+                  backgroundColor: timetableColors.header_bg,
+                  borderBottomWidth: '4px',
+                  borderBottomStyle: 'solid',
+                  borderBottomColor: timetableColors.header_border,
+                  color: timetableColors.header_text,
+                }}
+              >
                 <div className="flex items-center gap-4 min-w-0 w-full">
                   {renderingRoute.company?.logo_url ? (
                     <div className="w-16 h-16 bg-white rounded-2xl p-1.5 flex items-center justify-center shadow-xl border-4 border-white/90 shrink-0 overflow-hidden">
@@ -1401,7 +1467,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       maxLines={1}
                       lineHeight={1.1}
                       fitKey={`btitle-${renderingRoute.route.id}-${batchPosterMetrics.headerTitleMaxPx}`}
-                      className="w-full font-black uppercase tracking-wider text-white drop-shadow-sm whitespace-nowrap"
+                      className="w-full font-black uppercase tracking-wider drop-shadow-sm whitespace-nowrap"
+                      style={{ color: timetableColors.header_text }}
                     >
                       QUADRO DE HORÁRIOS
                     </AutoFitText>
@@ -1412,7 +1479,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       maxLines={2}
                       lineHeight={1.15}
                       fitKey={`bcomp-${renderingRoute.route.id}-${renderingRoute.companyName}`}
-                      className="w-full font-black uppercase tracking-wide text-yellow-200 mt-1 drop-shadow-sm"
+                      className="w-full font-black uppercase tracking-wide mt-1 drop-shadow-sm"
+                      style={{ color: timetableColors.header_company_text }}
                     >
                       {renderingRoute.companyName}
                     </AutoFitText>
@@ -1423,8 +1491,9 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               {/* 2. LINHA / TRAJETO */}
               <div
                 data-a4-block="banner"
-                className="px-6 bg-slate-50 border-b-4 border-slate-200 text-center shadow-inner"
+                className="px-6 border-b-4 border-slate-200 text-center shadow-inner"
                 style={{
+                  backgroundColor: timetableColors.banner_bg,
                   paddingTop: `${batchPosterMetrics.routeBannerPadY}px`,
                   paddingBottom: `${batchPosterMetrics.routeBannerPadY}px`,
                 }}
@@ -1442,8 +1511,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                     <>
                       {renderingRoute.lineCode && (
                         <span
-                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
-                          style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                          className="not-italic font-mono font-black px-2.5 py-0.5 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
+                          style={{ fontSize: '0.72em', lineHeight: 1.15, backgroundColor: timetableColors.accent_badge_bg, color: timetableColors.accent_badge_text }}
                         >
                           {renderingRoute.lineCode}
                         </span>
@@ -1456,8 +1525,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                     <>
                       {renderingRoute.lineCode && (
                         <span
-                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
-                          style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                          className="not-italic font-mono font-black px-2.5 py-0.5 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
+                          style={{ fontSize: '0.72em', lineHeight: 1.15, backgroundColor: timetableColors.accent_badge_bg, color: timetableColors.accent_badge_text }}
                         >
                           {renderingRoute.lineCode}
                         </span>
@@ -1472,8 +1541,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       <span className="text-amber-500 font-sans font-bold not-italic shrink-0">➔</span>
                       {renderingRoute.lineCode && (
                         <span
-                          className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
-                          style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                          className="not-italic font-mono font-black px-2.5 py-0.5 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
+                          style={{ fontSize: '0.72em', lineHeight: 1.15, backgroundColor: timetableColors.accent_badge_bg, color: timetableColors.accent_badge_text }}
                         >
                           {renderingRoute.lineCode}
                         </span>
@@ -1563,148 +1632,123 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   };
 
                   return (
-                    <div key={day.key} data-a4-block="day" className="rounded-xl overflow-hidden border-2 border-[#0b5c8f] shadow-md bg-[#0b5c8f]">
+                    <div
+                      key={day.key}
+                      data-a4-block="day"
+                      className="rounded-xl overflow-hidden border-2 shadow-md"
+                      style={{
+                        borderColor: timetableColors.departure_body_bg,
+                        backgroundColor: timetableColors.departure_body_bg,
+                      }}
+                    >
                       <div
-                        className="bg-[#08456c] px-4 text-white flex items-center justify-between border-b-2 border-blue-900"
+                        className="px-4 flex items-center justify-between border-b-2 border-black/20"
                         style={{
+                          backgroundColor: timetableColors.day_header_bg,
+                          color: timetableColors.day_header_text,
                           paddingTop: `${batchPosterMetrics.dayHeaderPadY}px`,
                           paddingBottom: `${batchPosterMetrics.dayHeaderPadY}px`,
                         }}
                       >
                         <h3
                           className="font-black uppercase tracking-widest"
-                          style={{ fontSize: `${batchPosterMetrics.dayHeaderPx}px`, lineHeight: 1.2 }}
+                          style={{ fontSize: `${batchPosterMetrics.dayHeaderPx}px`, lineHeight: 1.2, color: timetableColors.day_header_text }}
                         >
                           {day.label}
                         </h3>
                         {renderingRoute.isSimultaneous && (
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
+                          <span className="text-[11px] font-bold uppercase tracking-wider opacity-80">
                             Saídas Simultâneas
                           </span>
                         )}
                       </div>
 
-                      {renderingRoute.isSimultaneous ? (
-                        <div className="flex flex-col bg-[#0b5c8f]">
-                          <div className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center gap-2">
-                            <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black text-[11px] uppercase rounded font-mono shadow-sm">
-                              SIMULTÂNEAS
-                            </span>
-                            <span
-                              className="font-black uppercase tracking-wider text-white"
-                              style={{ fontSize: `${batchPosterMetrics.columnHeaderMaxPx}px` }}
-                            >
-                              Saídas Simultâneas
-                            </span>
-                          </div>
-                          <div
-                            className="flex-1 flex flex-col justify-center"
-                            style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
-                          >
-                            {renderTimeList(dayTimes.ida, 'ida')}
-                          </div>
-                        </div>
-                      ) : includeIda && includeVolta ? (
-                        <div className="grid grid-cols-2 divide-x-2 divide-[#08456c]">
-                          {/* Coluna 1: Saída Origem */}
-                          <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                            <div
-                              className="bg-[#073959] py-2 px-2.5 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                              style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
-                            >
-                              <AutoFitText
-                                as="span"
-                                minFontSize={batchPosterMetrics.columnHeaderMinPx}
-                                maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                                maxLines={1}
-                                lineHeight={1.15}
-                                fitKey={`bcol-ida-${renderingRoute.route.id}-${renderingRoute.route.origin}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                                title={`Saída: ${renderingRoute.route.origin}`}
-                              >
-                                Saída: {renderingRoute.route.origin}
-                              </AutoFitText>
-                            </div>
-                            <div
-                              className="flex-1 flex flex-col justify-center"
-                              style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
-                            >
-                              {renderTimeList(dayTimes.ida, 'ida')}
-                            </div>
-                          </div>
+                      {(() => {
+                        const routeLayout = resolveScheduleDisplayBlocks({
+                          layoutConfig: loadRouteLayoutConfig(renderingRoute.route.id, renderingRoute.route.schedule_layout_config),
+                          routeOrigin: renderingRoute.route.origin || 'Origem',
+                          routeDestination: renderingRoute.route.destination || 'Destino',
+                          includeIda,
+                          includeVolta,
+                          simultaneousDepartures: renderingRoute.isSimultaneous,
+                          passageGroups: renderingRoute.schedule.passageGroups || [],
+                        });
+                        const rows = groupScheduleBlocksIntoRows(routeLayout.blocks);
+                        return (
+                          <div className="flex flex-col divide-y-2 divide-black/20">
+                            {rows.map((row, rowIdx) => {
+                              const isPair = row.length === 2;
+                              const renderBlock = (block: ResolvedScheduleBlock) => {
+                                const isPassage = block.kind === 'PASSAGEM';
+                                const blockTimes = isPassage
+                                  ? (block.passageTimesByDay?.[day.key] || [])
+                                  : block.direction === 'VOLTA'
+                                    ? dayTimes.volta
+                                    : dayTimes.ida;
+                                const headerBg = isPassage ? timetableColors.passage_header_bg : timetableColors.departure_header_bg;
+                                const bodyBg = isPassage ? timetableColors.passage_body_bg : timetableColors.departure_body_bg;
 
-                          {/* Coluna 2: Saída Destino */}
-                          <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                            <div
-                              className="bg-[#073959] py-2 px-2.5 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                              style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
-                            >
-                              <AutoFitText
-                                as="span"
-                                minFontSize={batchPosterMetrics.columnHeaderMinPx}
-                                maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                                maxLines={1}
-                                lineHeight={1.15}
-                                fitKey={`bcol-volta-${renderingRoute.route.id}-${renderingRoute.route.destination}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                                title={`Saída: ${renderingRoute.route.destination}`}
-                              >
-                                Saída: {renderingRoute.route.destination}
-                              </AutoFitText>
-                            </div>
-                            <div
-                              className="flex-1 flex flex-col justify-center"
-                              style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
-                            >
-                              {renderTimeList(dayTimes.volta, 'volta')}
-                            </div>
+                                return (
+                                  <div key={block.id} className="flex flex-col min-w-0" style={{ backgroundColor: bodyBg }}>
+                                    <div
+                                      className="py-2 px-2.5 text-center border-b-2 border-black/20 flex flex-col items-center justify-center min-w-0 gap-0.5"
+                                      style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px`, backgroundColor: headerBg }}
+                                    >
+                                      {renderingRoute.isSimultaneous && block.id === 'saida_ida' ? (
+                                        <div className="flex items-center justify-center gap-2">
+                                          <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black text-[11px] uppercase rounded font-mono shadow-sm">
+                                            SIMULTÂNEAS
+                                          </span>
+                                          <span
+                                            className="font-black uppercase tracking-wider text-white"
+                                            style={{ fontSize: `${batchPosterMetrics.columnHeaderMaxPx}px` }}
+                                          >
+                                            Saídas Simultâneas
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        <>
+                                          <AutoFitText
+                                            as="span"
+                                            minFontSize={batchPosterMetrics.columnHeaderMinPx}
+                                            maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
+                                            maxLines={1}
+                                            lineHeight={1.15}
+                                            fitKey={`bblk-${renderingRoute.route.id}-${day.key}-${block.id}-${isPair ? 'h' : 'f'}`}
+                                            className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
+                                            title={block.label}
+                                          >
+                                            {block.label}
+                                          </AutoFitText>
+                                          {isPassage && block.sublabel && (
+                                            <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-100/90 leading-tight truncate max-w-full">
+                                              {block.sublabel}
+                                            </span>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                    <div
+                                      className="flex-1 flex flex-col justify-center"
+                                      style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
+                                    >
+                                      {renderTimeList(blockTimes, isPassage ? 'ida' : (block.direction === 'VOLTA' ? 'volta' : 'ida'))}
+                                    </div>
+                                  </div>
+                                );
+                              };
+                              if (isPair) {
+                                return (
+                                  <div key={`brow-${rowIdx}`} className="grid grid-cols-2 divide-x-2 divide-[#08456c]">
+                                    {row.map(renderBlock)}
+                                  </div>
+                                );
+                              }
+                              return <React.Fragment key={`brow-${rowIdx}`}>{renderBlock(row[0])}</React.Fragment>;
+                            })}
                           </div>
-                        </div>
-                      ) : includeIda ? (
-                        <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                          <div
-                            className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                            style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
-                          >
-                            <AutoFitText
-                              as="span"
-                              minFontSize={batchPosterMetrics.columnHeaderMinPx}
-                              maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                              maxLines={1}
-                              lineHeight={1.15}
-                              fitKey={`bcol-only-ida-${renderingRoute.route.id}-${renderingRoute.route.origin}`}
-                              className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                            >
-                              Ponto de Origem: Saídas de {renderingRoute.route.origin}
-                            </AutoFitText>
-                          </div>
-                          <div style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}>
-                            {renderTimeList(dayTimes.ida, 'ida')}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                          <div
-                            className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                            style={{ minHeight: `${batchPosterMetrics.columnHeaderMinH}px` }}
-                          >
-                            <AutoFitText
-                              as="span"
-                              minFontSize={batchPosterMetrics.columnHeaderMinPx}
-                              maxFontSize={batchPosterMetrics.columnHeaderMaxPx}
-                              maxLines={1}
-                              lineHeight={1.15}
-                              fitKey={`bcol-only-volta-${renderingRoute.route.id}-${renderingRoute.route.destination}`}
-                              className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                            >
-                              Ponto de Destino: Saídas de {renderingRoute.route.destination}
-                            </AutoFitText>
-                          </div>
-                          <div style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}>
-                            {renderTimeList(dayTimes.volta, 'volta')}
-                          </div>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -1838,8 +1882,13 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               {/* 4. TARIFA */}
               <div
                 data-a4-block="tariff"
-                className="bg-[#ff6a00] px-6 text-white text-center border-t-4 border-orange-700 shadow-md"
+                className="px-6 text-center shadow-md"
                 style={{
+                  backgroundColor: timetableColors.tariff_bg,
+                  borderTopWidth: '4px',
+                  borderTopStyle: 'solid',
+                  borderTopColor: timetableColors.tariff_border,
+                  color: timetableColors.tariff_text,
                   paddingTop: `${batchPosterMetrics.tariffPadY}px`,
                   paddingBottom: `${batchPosterMetrics.tariffPadY}px`,
                 }}
@@ -1851,7 +1900,8 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                   maxLines={1}
                   lineHeight={1.15}
                   fitKey={`btariff-${renderingRoute.route.id}-${renderingRoute.tariff}`}
-                  className="w-full font-black uppercase tracking-wider text-white drop-shadow-sm"
+                  className="w-full font-black uppercase tracking-wider drop-shadow-sm"
+                  style={{ color: timetableColors.tariff_text }}
                 >
                   Tarifa: R$ {renderingRoute.tariff}
                 </AutoFitText>
@@ -1918,16 +1968,17 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
               {/* 5. RODAPÉ DE ATENDIMENTO */}
               <div
                 data-a4-block="footer"
-                className="bg-[#08456c] text-white px-6 border-t-4 border-slate-900"
+                className="text-white px-6 border-t-4 border-slate-900"
                 style={{
+                  backgroundColor: timetableColors.footer_bg,
                   paddingTop: `${batchPosterMetrics.sacPadY}px`,
                   paddingBottom: `${batchPosterMetrics.sacPadY}px`,
                 }}
               >
                 <div className="flex flex-col items-center justify-center text-center space-y-1.5 min-w-0">
                   <h4
-                    className="font-black uppercase tracking-[0.25em] text-yellow-300"
-                    style={{ fontSize: `${batchPosterMetrics.sacTitlePx}px` }}
+                    className="font-black uppercase tracking-[0.25em]"
+                    style={{ fontSize: `${batchPosterMetrics.sacTitlePx}px`, color: timetableColors.footer_title_text }}
                   >
                     SERVIÇO DE ATENDIMENTO AO CLIENTE
                   </h4>
@@ -1954,7 +2005,10 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
             </div>
 
             {/* DATA DE ATUALIZAÇÃO: Tarja Vertical */}
-            <div className="w-14 bg-[#08456c] text-white border-l-4 border-slate-900 flex flex-col items-center justify-center py-6 px-1 select-none shrink-0 overflow-hidden">
+            <div
+              className="w-14 text-white border-l-4 border-slate-900 flex flex-col items-center justify-center py-6 px-1 select-none shrink-0 overflow-hidden"
+              style={{ backgroundColor: timetableColors.date_strip_bg }}
+            >
               <AutoFitText
                 as="div"
                 axis="vertical"
@@ -1963,8 +2017,9 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 maxLines={0}
                 lineHeight={1.1}
                 fitKey={`bdate-${renderingRoute.route.id}-${effectiveDate}`}
-                className="font-black uppercase whitespace-nowrap text-yellow-300 max-h-full"
+                className="font-black uppercase whitespace-nowrap max-h-full"
                 style={{
+                  color: timetableColors.date_strip_text,
                   writingMode: 'vertical-rl',
                   transform: 'rotate(180deg)',
                   letterSpacing: batchPosterMetrics.dateStripLetterSpacing,

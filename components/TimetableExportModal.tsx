@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import jsPDF from 'jspdf';
-import { BusRoute, Company, SystemSettings } from '../types';
+import { BusRoute, Company, SystemSettings, ScheduleLayoutConfig, ScheduleDisplayBlockConfig } from '../types';
 import { toNum, formatFixed } from '../utils/number';
 import { AutoFitText } from './AutoFitText';
 import { SearchableSelect } from './SearchableSelect';
@@ -9,9 +9,17 @@ import {
   A4_WIDTH_MM,
   computeA4PageSlices,
   computePosterTypographyMetrics,
+  discoverPassageGroups,
   getValidRouteSections,
+  groupScheduleBlocksIntoRows,
+  loadRouteLayoutConfig,
   orderScheduleTimesWithSections,
+  resolveScheduleDisplayBlocks,
+  ResolvedScheduleBlock,
+  resolveTimetableColors,
+  saveRouteLayoutConfigLocal,
   sliceDataUrlToA4Pages,
+  TimetableColorsConfig,
 } from '../utils/timetableFit';
 import {
   captureElementToPngDataUrl,
@@ -61,7 +69,12 @@ import {
   Pencil,
   FileText,
   Clock,
-  AlertTriangle
+  AlertTriangle,
+  ArrowUp,
+  ArrowDown,
+  Columns2,
+  Rows3,
+  MapPin
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -96,6 +109,7 @@ export interface TimetableExportModalProps {
   onSyncLegendsWithRoute?: (legends: TimeLegendEntry[]) => void;
   initialObservations?: string;
   onSyncObservationsWithRoute?: (observations: string) => void;
+  onSyncLayoutConfigWithRoute?: (layoutConfig: ScheduleLayoutConfig) => void;
   onAdjustSchedule?: (route: BusRoute) => void;
   addToast?: (message: string, type?: 'success' | 'error' | 'warning') => void;
 }
@@ -178,6 +192,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   onSyncLegendsWithRoute,
   initialObservations,
   onSyncObservationsWithRoute,
+  onSyncLayoutConfigWithRoute,
   onAdjustSchedule,
   addToast
 }) => {
@@ -215,6 +230,123 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const validSections = useMemo(() => {
     return getValidRouteSections(route.sections);
   }, [route.sections]);
+
+  // Organização e disposição customizável de Saídas e Passagens
+  const [layoutConfig, setLayoutConfig] = useState<ScheduleLayoutConfig | undefined>(() => {
+    return loadRouteLayoutConfig(route.id, route.schedule_layout_config) as ScheduleLayoutConfig | undefined;
+  });
+  const [isLayoutModalOpen, setIsLayoutModalOpen] = useState(false);
+
+  const [timetableColors, setTimetableColors] = useState<TimetableColorsConfig>(() =>
+    resolveTimetableColors(systemSettings?.timetable_colors)
+  );
+
+  useEffect(() => {
+    setTimetableColors(resolveTimetableColors(systemSettings?.timetable_colors));
+  }, [systemSettings?.timetable_colors, isOpen]);
+
+  useEffect(() => {
+    const handleSettingsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      setTimetableColors(resolveTimetableColors(detail?.timetable_colors));
+    };
+    window.addEventListener('vialivre-system-settings-updated', handleSettingsUpdated);
+    return () => window.removeEventListener('vialivre-system-settings-updated', handleSettingsUpdated);
+  }, []);
+
+  const passageGroups = useMemo(() => {
+    const pickDayEntries = (dayKey: 'weekdays' | 'saturday' | 'sunday') => {
+      const initDay = initialTimes?.[dayKey];
+      if (initDay && typeof initDay === 'object' && !Array.isArray(initDay) && Array.isArray(initDay.entries)) {
+        return initDay.entries;
+      }
+      if (Array.isArray(initDay)) return initDay;
+      return route.schedule?.[dayKey] || [];
+    };
+    return discoverPassageGroups(
+      {
+        weekdays: pickDayEntries('weekdays'),
+        saturday: pickDayEntries('saturday'),
+        sunday: pickDayEntries('sunday'),
+      },
+      validSections,
+      route.origin,
+      route.destination
+    );
+  }, [initialTimes, route.schedule, validSections, route.origin, route.destination]);
+
+  const resolvedLayout = useMemo(() => {
+    return resolveScheduleDisplayBlocks({
+      layoutConfig,
+      routeOrigin: route.origin || 'Origem',
+      routeDestination: route.destination || 'Destino',
+      includeIda,
+      includeVolta,
+      simultaneousDepartures,
+      passageGroups,
+    });
+  }, [layoutConfig, route.origin, route.destination, includeIda, includeVolta, simultaneousDepartures, passageGroups]);
+
+  const layoutRows = useMemo(() => {
+    return groupScheduleBlocksIntoRows(resolvedLayout.blocks);
+  }, [resolvedLayout.blocks]);
+
+  const commitLayoutConfig = (nextConfig: ScheduleLayoutConfig) => {
+    setLayoutConfig(nextConfig);
+    saveRouteLayoutConfigLocal(route.id, nextConfig);
+    onSyncLayoutConfigWithRoute?.(nextConfig);
+  };
+
+  const handleSetLayoutMode = (mode: 'SIDE_BY_SIDE' | 'STACKED' | 'CUSTOM') => {
+    const blocks: ScheduleDisplayBlockConfig[] = resolvedLayout.blocks.map(b => ({
+      id: b.id,
+      kind: b.kind,
+      ...(b.direction ? { direction: b.direction } : {}),
+      ...(b.section_name ? { section_name: b.section_name } : {}),
+      ...(b.passage_point ? { passage_point: b.passage_point } : {}),
+      label: b.label,
+      layout_width:
+        mode === 'STACKED'
+          ? 'FULL'
+          : mode === 'SIDE_BY_SIDE'
+            ? (simultaneousDepartures && b.id === 'saida_ida' ? 'FULL' : 'HALF')
+            : b.layout_width,
+    }));
+    commitLayoutConfig({ layout_mode: mode, blocks });
+  };
+
+  const handleMoveLayoutBlock = (index: number, delta: -1 | 1) => {
+    const list = [...resolvedLayout.blocks];
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const [moved] = list.splice(index, 1);
+    list.splice(targetIdx, 0, moved);
+    commitLayoutConfig({
+      layout_mode: resolvedLayout.layoutMode,
+      blocks: list.map(b => ({
+        id: b.id,
+        kind: b.kind,
+        ...(b.direction ? { direction: b.direction } : {}),
+        ...(b.section_name ? { section_name: b.section_name } : {}),
+        ...(b.passage_point ? { passage_point: b.passage_point } : {}),
+        label: b.label,
+        layout_width: b.layout_width,
+      })),
+    });
+  };
+
+  const handleToggleLayoutBlockWidth = (blockId: string) => {
+    const blocks: ScheduleDisplayBlockConfig[] = resolvedLayout.blocks.map(b => ({
+      id: b.id,
+      kind: b.kind,
+      ...(b.direction ? { direction: b.direction } : {}),
+      ...(b.section_name ? { section_name: b.section_name } : {}),
+      ...(b.passage_point ? { passage_point: b.passage_point } : {}),
+      label: b.label,
+      layout_width: b.id === blockId ? (b.effective_width === 'FULL' ? 'HALF' : 'FULL') : b.effective_width,
+    }));
+    commitLayoutConfig({ layout_mode: 'CUSTOM', blocks });
+  };
 
   // Dynamic Company info strictly following the route's company
   const companyName = useMemo(() => {
@@ -553,6 +685,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
           setTimeColumns([0, 2, 3, 4, 5, 6, 8].includes(savedCols) ? savedCols : 0);
           const savedObsCols = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${route.id}`));
           setObservationColumns([0, 1, 2, 3, 4].includes(savedObsCols) ? savedObsCols : 0);
+          setLayoutConfig(loadRouteLayoutConfig(route.id, route.schedule_layout_config) as ScheduleLayoutConfig | undefined);
         } catch {}
         try {
           localStorage.setItem(`consimp_route_legends_${route.id}`, JSON.stringify(merged));
@@ -743,6 +876,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       observationsText: scheduleObservations,
       observationColumns,
       sectionCount: validSections.length,
+      passageBlockCount: passageGroups.length,
       tariffText: `Tarifa: R$ ${tariff}`,
       contactPhone:
         contactPhone ||
@@ -772,6 +906,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     scheduleObservations,
     observationColumns,
     validSections.length,
+    passageGroups.length,
     tariff,
     contactPhone,
     contactEmail,
@@ -1353,7 +1488,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
       window.removeEventListener('resize', updateSizes);
       observer?.disconnect();
     };
-  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, timeColumns, times, timeLegends, scheduleObservations, observationColumns, validSections.length]);
+  }, [isOpen, showConfigDrawer, includeIda, includeVolta, simultaneousDepartures, timeColumns, times, timeLegends, scheduleObservations, observationColumns, validSections.length, layoutConfig, passageGroups.length]);
 
   const handleToggleIda = (checked: boolean) => {
     if (!checked && !includeVolta) {
@@ -1809,7 +1944,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-lg font-black uppercase italic tracking-tight text-slate-900 dark:text-white leading-tight break-words">
-                Exportar Grade de Horários (PNG)
+                Exportar Grade de Horários
               </h2>
               <p className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider break-words">
                 {route.prefixo_linha ? `${route.prefixo_linha} • ` : ''}{route.origin} x {route.destination}
@@ -2028,6 +2163,21 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 ]}
               />
             </div>
+
+            {/* Botão de Ordem e Disposição (Saídas e Passagens) */}
+            <button
+              type="button"
+              onClick={() => setIsLayoutModalOpen(true)}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-bold transition-all shrink-0 ${
+                passageGroups.length > 0 || resolvedLayout.layoutMode !== 'SIDE_BY_SIDE'
+                  ? 'bg-emerald-100 dark:bg-emerald-950/60 border-emerald-400 text-emerald-900 dark:text-emerald-200 shadow-sm'
+                  : 'bg-white dark:bg-zinc-900 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-emerald-400 shadow-sm'
+              }`}
+              title="Organizar ordem e disposição (lado a lado ou um abaixo do outro) das saídas e passagens"
+            >
+              <SlidersHorizontal size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Ordem / Layout</span>
+            </button>
           </div>
 
           {/* Quick Date, Tariff, Folha e Zoom Controls */}
@@ -2701,10 +2851,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               <div
                 ref={posterRef}
                 id="timetable-poster-element"
-              className="bg-white text-slate-900 w-[794px] min-h-[1123px] flex flex-row border-[6px] border-[#08456c] shadow-2xl relative select-text"
+              className="bg-white text-slate-900 w-[794px] min-h-[1123px] flex flex-row shadow-2xl relative select-text"
               style={{
                 fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-                boxSizing: 'border-box'
+                boxSizing: 'border-box',
+                borderWidth: '6px',
+                borderStyle: 'solid',
+                borderColor: timetableColors.outer_border,
               }}
             >
               {/* Visual indicators for automatic A4 page breaks in preview */}
@@ -2725,8 +2878,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               {/* Coluna Principal (Conteúdo do Cartaz A4) */}
               <div className="flex-1 min-w-0 flex flex-col justify-between bg-white">
                 
-                {/* 1. CABEÇALHO SUPERIOR: Fundo Laranja (#ff6a00) */}
-                <div data-a4-block="header" className="bg-[#ff6a00] p-5 text-white flex items-center justify-between border-b-4 border-orange-700 shadow-md">
+                {/* 1. CABEÇALHO SUPERIOR */}
+                <div
+                  data-a4-block="header"
+                  className="p-5 flex items-center justify-between shadow-md"
+                  style={{
+                    backgroundColor: timetableColors.header_bg,
+                    borderBottomWidth: '4px',
+                    borderBottomStyle: 'solid',
+                    borderBottomColor: timetableColors.header_border,
+                    color: timetableColors.header_text,
+                  }}
+                >
                   <div className="flex items-center gap-4 min-w-0 w-full">
                     {/* Logo da Empresa cadastrada ou Iniciais */}
                     {company?.logo_url ? (
@@ -2762,7 +2925,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         maxLines={1}
                         lineHeight={1.1}
                         fitKey={`title-${posterMetrics.headerTitleMaxPx}`}
-                        className="w-full font-black uppercase tracking-wider text-white drop-shadow-sm whitespace-nowrap"
+                        className="w-full font-black uppercase tracking-wider drop-shadow-sm whitespace-nowrap"
+                        style={{ color: timetableColors.header_text }}
                       >
                         QUADRO DE HORÁRIOS
                       </AutoFitText>
@@ -2773,7 +2937,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         maxLines={2}
                         lineHeight={1.15}
                         fitKey={`comp-${companyName}-${posterMetrics.companyNameMaxPx}`}
-                        className="w-full font-black uppercase tracking-wide text-yellow-200 mt-1 drop-shadow-sm"
+                        className="w-full font-black uppercase tracking-wide mt-1 drop-shadow-sm"
+                        style={{ color: timetableColors.header_company_text }}
                       >
                         {companyName}
                       </AutoFitText>
@@ -2784,8 +2949,9 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 {/* 2. LINHA / TRAJETO E SENTIDOS SELECIONADOS */}
                 <div
                   data-a4-block="banner"
-                  className="px-6 bg-slate-50 border-b-4 border-slate-200 text-center shadow-inner"
+                  className="px-6 border-b-4 border-slate-200 text-center shadow-inner"
                   style={{
+                    backgroundColor: timetableColors.banner_bg,
                     paddingTop: `${posterMetrics.routeBannerPadY}px`,
                     paddingBottom: `${posterMetrics.routeBannerPadY}px`,
                   }}
@@ -2803,8 +2969,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       <>
                         {lineCode && (
                           <span
-                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
-                            style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                            className="not-italic font-mono font-black px-2.5 py-0.5 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
+                            style={{
+                              fontSize: '0.72em',
+                              lineHeight: 1.15,
+                              backgroundColor: timetableColors.accent_badge_bg,
+                              color: timetableColors.accent_badge_text,
+                            }}
                           >
                             {lineCode}
                           </span>
@@ -2817,8 +2988,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       <>
                         {lineCode && (
                           <span
-                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
-                            style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                            className="not-italic font-mono font-black px-2.5 py-0.5 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
+                            style={{
+                              fontSize: '0.72em',
+                              lineHeight: 1.15,
+                              backgroundColor: timetableColors.accent_badge_bg,
+                              color: timetableColors.accent_badge_text,
+                            }}
                           >
                             {lineCode}
                           </span>
@@ -2833,8 +3009,13 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         <span className="text-amber-500 font-sans font-bold not-italic shrink-0">➔</span>
                         {lineCode && (
                           <span
-                            className="not-italic font-mono font-black px-2.5 py-0.5 bg-slate-900 text-yellow-400 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
-                            style={{ fontSize: '0.72em', lineHeight: 1.15 }}
+                            className="not-italic font-mono font-black px-2.5 py-0.5 rounded-lg shadow-sm border border-slate-700 inline-flex items-center shrink-0 whitespace-nowrap"
+                            style={{
+                              fontSize: '0.72em',
+                              lineHeight: 1.15,
+                              backgroundColor: timetableColors.accent_badge_bg,
+                              color: timetableColors.accent_badge_text,
+                            }}
                           >
                             {lineCode}
                           </span>
@@ -2867,155 +3048,113 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       <div 
                         key={day.key}
                         data-a4-block="day"
-                        className="rounded-2xl overflow-hidden border-2 border-[#0b5c8f] shadow-md bg-[#0b5c8f]"
+                        className="rounded-2xl overflow-hidden border-2 shadow-md"
+                        style={{
+                          borderColor: timetableColors.departure_body_bg,
+                          backgroundColor: timetableColors.departure_body_bg,
+                        }}
                       >
                         {/* Cabeçalho do Dia (Ex: Segunda a Sexta-feira) */}
                         <div
-                          className="bg-[#08456c] px-5 text-white flex items-center justify-between border-b-2 border-blue-900"
+                          className="px-5 flex items-center justify-between border-b-2 border-black/20"
                           style={{
+                            backgroundColor: timetableColors.day_header_bg,
+                            color: timetableColors.day_header_text,
                             paddingTop: `${posterMetrics.dayHeaderPadY}px`,
                             paddingBottom: `${posterMetrics.dayHeaderPadY}px`,
                           }}
                         >
                           <h3
                             className="font-black uppercase tracking-widest"
-                            style={{ fontSize: `${posterMetrics.dayHeaderPx}px`, lineHeight: 1.2 }}
+                            style={{ fontSize: `${posterMetrics.dayHeaderPx}px`, lineHeight: 1.2, color: timetableColors.day_header_text }}
                           >
                             {day.label}
                           </h3>
                           {simultaneousDepartures && (
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
+                            <span className="text-[11px] font-bold uppercase tracking-wider opacity-80">
                               Saídas Simultâneas
                             </span>
                           )}
                         </div>
 
-                        {/* Conteúdo: Se Saídas Simultâneas, exibe o texto Saídas Simultâneas */}
-                        {simultaneousDepartures ? (
-                          /* Bloco Unificado: Saídas Simultâneas */
-                          <div className="flex flex-col bg-[#0b5c8f]">
-                            <div className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center gap-2">
-                              <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black text-[11px] uppercase rounded font-mono shadow-sm">
-                                SIMULTÂNEAS
-                              </span>
-                              <span
-                                className="font-black uppercase tracking-wider text-white"
-                                style={{ fontSize: `${posterMetrics.columnHeaderMaxPx}px` }}
-                              >
-                                Saídas Simultâneas
-                              </span>
-                            </div>
-                            <div
-                              className="flex-1 flex flex-col justify-center"
-                              style={{ padding: `${posterMetrics.timeBlockPad}px` }}
-                            >
-                              {renderTimeBlock(dayTimes.ida, day.key, 'ida')}
-                            </div>
-                          </div>
-                        ) : includeIda && includeVolta ? (
-                          /* Duas Colunas: Origem e Destino com dimensionamento ajustável para caber no espaço */
-                          <div className="grid grid-cols-2 divide-x-2 divide-[#08456c]">
-                            {/* Coluna 1: Saída Origem */}
-                            <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                              <div
-                                className="bg-[#073959] py-2 px-3 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                                style={{ minHeight: `${posterMetrics.columnHeaderMinH}px` }}
-                              >
-                                <AutoFitText
-                                  as="span"
-                                  minFontSize={posterMetrics.columnHeaderMinPx}
-                                  maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                  maxLines={1}
-                                  lineHeight={1.15}
-                                  fitKey={`col-ida-${route.origin}-${posterMetrics.columnHeaderMaxPx}`}
-                                  className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                                  title={`Saída: ${route.origin}`}
-                                >
-                                  Saída: {route.origin}
-                                </AutoFitText>
-                              </div>
-                              <div
-                                className="flex-1 flex flex-col justify-center"
-                                style={{ padding: `${posterMetrics.timeBlockPad}px` }}
-                              >
-                                {renderTimeBlock(dayTimes.ida, day.key, 'ida')}
-                              </div>
-                            </div>
+                        {/* Conteúdo: blocos ordenados conforme organização do usuário (Saídas e Passagens) */}
+                        <div className="flex flex-col divide-y-2 divide-black/20">
+                          {layoutRows.map((row, rowIdx) => {
+                            const isPair = row.length === 2;
+                            const renderBlock = (block: ResolvedScheduleBlock) => {
+                              const isPassage = block.kind === 'PASSAGEM';
+                              const blockTimes = isPassage
+                                ? (block.passageTimesByDay?.[day.key] || [])
+                                : block.direction === 'VOLTA'
+                                  ? dayTimes.volta
+                                  : dayTimes.ida;
 
-                            {/* Coluna 2: Saída Destino */}
-                            <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                              <div
-                                className="bg-[#073959] py-2 px-3 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                                style={{ minHeight: `${posterMetrics.columnHeaderMinH}px` }}
-                              >
-                                <AutoFitText
-                                  as="span"
-                                  minFontSize={posterMetrics.columnHeaderMinPx}
-                                  maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                  maxLines={1}
-                                  lineHeight={1.15}
-                                  fitKey={`col-volta-${route.destination}-${posterMetrics.columnHeaderMaxPx}`}
-                                  className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                                  title={`Saída: ${route.destination}`}
-                                >
-                                  Saída: {route.destination}
-                                </AutoFitText>
-                              </div>
-                              <div
-                                className="flex-1 flex flex-col justify-center"
-                                style={{ padding: `${posterMetrics.timeBlockPad}px` }}
-                              >
-                                {renderTimeBlock(dayTimes.volta, day.key, 'volta')}
-                              </div>
-                            </div>
-                          </div>
-                        ) : includeIda ? (
-                          /* Apenas Coluna de Origem */
-                          <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                            <div
-                              className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                              style={{ minHeight: `${posterMetrics.columnHeaderMinH}px` }}
-                            >
-                              <AutoFitText
-                                as="span"
-                                minFontSize={posterMetrics.columnHeaderMinPx}
-                                maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                maxLines={1}
-                                lineHeight={1.15}
-                                fitKey={`col-only-ida-${route.origin}-${posterMetrics.columnHeaderMaxPx}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                              >
-                                Ponto de Origem: Saídas de {route.origin}
-                              </AutoFitText>
-                            </div>
-                            <div style={{ padding: `${posterMetrics.timeBlockPad}px` }}>
-                              {renderTimeBlock(dayTimes.ida, day.key, 'ida')}
-                            </div>
-                          </div>
-                        ) : (
-                          /* Apenas Coluna de Destino */
-                          <div className="flex flex-col bg-[#0b5c8f] min-w-0">
-                            <div
-                              className="bg-[#073959] py-2 px-4 text-center border-b-2 border-[#08456c] flex items-center justify-center min-w-0"
-                              style={{ minHeight: `${posterMetrics.columnHeaderMinH}px` }}
-                            >
-                              <AutoFitText
-                                as="span"
-                                minFontSize={posterMetrics.columnHeaderMinPx}
-                                maxFontSize={posterMetrics.columnHeaderMaxPx}
-                                maxLines={1}
-                                lineHeight={1.15}
-                                fitKey={`col-only-volta-${route.destination}-${posterMetrics.columnHeaderMaxPx}`}
-                                className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
-                              >
-                                Ponto de Destino: Saídas de {route.destination}
-                              </AutoFitText>
-                            </div>
-                            <div style={{ padding: `${posterMetrics.timeBlockPad}px` }}>
-                              {renderTimeBlock(dayTimes.volta, day.key, 'volta')}
-                            </div>
-                          </div>
-                        )}
+                              const headerBgColor = isPassage ? timetableColors.passage_header_bg : timetableColors.departure_header_bg;
+                              const bodyBgColor = isPassage ? timetableColors.passage_body_bg : timetableColors.departure_body_bg;
+
+                              return (
+                                <div key={block.id} className="flex flex-col min-w-0" style={{ backgroundColor: bodyBgColor }}>
+                                  <div
+                                    className="py-2 px-3 text-center border-b-2 border-black/20 flex flex-col items-center justify-center min-w-0 gap-0.5"
+                                    style={{ minHeight: `${posterMetrics.columnHeaderMinH}px`, backgroundColor: headerBgColor }}
+                                  >
+                                    {simultaneousDepartures && block.id === 'saida_ida' ? (
+                                      <div className="flex items-center justify-center gap-2">
+                                        <span className="px-2 py-0.5 bg-yellow-400 text-slate-950 font-black text-[11px] uppercase rounded font-mono shadow-sm">
+                                          SIMULTÂNEAS
+                                        </span>
+                                        <span
+                                          className="font-black uppercase tracking-wider text-white"
+                                          style={{ fontSize: `${posterMetrics.columnHeaderMaxPx}px` }}
+                                        >
+                                          Saídas Simultâneas
+                                        </span>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        <AutoFitText
+                                          as="span"
+                                          minFontSize={posterMetrics.columnHeaderMinPx}
+                                          maxFontSize={posterMetrics.columnHeaderMaxPx}
+                                          maxLines={1}
+                                          lineHeight={1.15}
+                                          fitKey={`blk-${day.key}-${block.id}-${block.label}-${posterMetrics.columnHeaderMaxPx}-${isPair ? 'h' : 'f'}`}
+                                          className="w-full font-black uppercase tracking-wide text-white text-center block whitespace-nowrap"
+                                          title={block.label}
+                                        >
+                                          {block.label}
+                                        </AutoFitText>
+                                        {isPassage && block.sublabel && (
+                                          <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-100/90 leading-tight truncate max-w-full">
+                                            {block.sublabel}
+                                          </span>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                  <div
+                                    className="flex-1 flex flex-col justify-center"
+                                    style={{ padding: `${posterMetrics.timeBlockPad}px` }}
+                                  >
+                                    {isPassage
+                                      ? renderTimeBlock(blockTimes, undefined, undefined, 'SEM HORÁRIO DE PASSAGEM')
+                                      : renderTimeBlock(blockTimes, day.key, block.direction === 'VOLTA' ? 'volta' : 'ida')}
+                                  </div>
+                                </div>
+                              );
+                            };
+
+                            if (isPair) {
+                              return (
+                                <div key={`row-${rowIdx}`} className="grid grid-cols-2 divide-x-2 divide-[#08456c]">
+                                  {row.map(renderBlock)}
+                                </div>
+                              );
+                            }
+
+                            return <React.Fragment key={`row-${rowIdx}`}>{renderBlock(row[0])}</React.Fragment>;
+                          })}
+                        </div>
                       </div>
                     );
                   })}
@@ -3179,11 +3318,16 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   );
                 })()}
 
-                {/* 4. TARIFA: Destaque no rodapé do bloco laranja */}
+                {/* 4. TARIFA */}
                 <div
                   data-a4-block="tariff"
-                  className="bg-[#ff6a00] px-6 text-white text-center border-t-4 border-orange-700 shadow-md"
+                  className="px-6 text-center shadow-md"
                   style={{
+                    backgroundColor: timetableColors.tariff_bg,
+                    borderTopWidth: '4px',
+                    borderTopStyle: 'solid',
+                    borderTopColor: timetableColors.tariff_border,
+                    color: timetableColors.tariff_text,
                     paddingTop: `${posterMetrics.tariffPadY}px`,
                     paddingBottom: `${posterMetrics.tariffPadY}px`,
                   }}
@@ -3195,7 +3339,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     maxLines={1}
                     lineHeight={1.15}
                     fitKey={`tariff-${tariff}-${posterMetrics.tariffMaxPx}`}
-                    className="w-full font-black uppercase tracking-wider text-white drop-shadow-sm"
+                    className="w-full font-black uppercase tracking-wider drop-shadow-sm"
+                    style={{ color: timetableColors.tariff_text }}
                   >
                     Tarifa: R$ {tariff}
                   </AutoFitText>
@@ -3257,19 +3402,20 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   </div>
                 )}
 
-                {/* 5. RODAPÉ DE ATENDIMENTO: Fundo azul escuro (#08456c) */}
+                {/* 5. RODAPÉ DE ATENDIMENTO */}
                 <div
                   data-a4-block="footer"
-                  className="bg-[#08456c] text-white px-6 border-t-4 border-slate-900"
+                  className="text-white px-6 border-t-4 border-slate-900"
                   style={{
+                    backgroundColor: timetableColors.footer_bg,
                     paddingTop: `${posterMetrics.sacPadY}px`,
                     paddingBottom: `${posterMetrics.sacPadY}px`,
                   }}
                 >
                   <div className="flex flex-col items-center justify-center text-center space-y-1.5 min-w-0">
                     <h4
-                      className="font-black uppercase tracking-[0.25em] text-yellow-300"
-                      style={{ fontSize: `${posterMetrics.sacTitlePx}px` }}
+                      className="font-black uppercase tracking-[0.25em]"
+                      style={{ fontSize: `${posterMetrics.sacTitlePx}px`, color: timetableColors.footer_title_text }}
                     >
                       SERVIÇO DE ATENDIMENTO AO CLIENTE
                     </h4>
@@ -3302,7 +3448,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
               {/* DATA DE ATUALIZAÇÃO: Tarja Vertical Rotacionada na Lateral Direita */}
               <div 
-                className="w-14 bg-[#08456c] text-white border-l-4 border-slate-900 flex flex-col items-center justify-center py-6 px-1 select-none shrink-0 overflow-hidden"
+                className="w-14 text-white border-l-4 border-slate-900 flex flex-col items-center justify-center py-6 px-1 select-none shrink-0 overflow-hidden"
+                style={{ backgroundColor: timetableColors.date_strip_bg }}
               >
                 <AutoFitText
                   as="div"
@@ -3312,8 +3459,9 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   maxLines={0}
                   lineHeight={1.1}
                   fitKey={`date-${effectiveDate}-${posterMetrics.dateStripMaxPx}`}
-                  className="font-black uppercase whitespace-nowrap text-yellow-300 max-h-full"
+                  className="font-black uppercase whitespace-nowrap max-h-full"
                   style={{
+                    color: timetableColors.date_strip_text,
                     writingMode: 'vertical-rl',
                     transform: 'rotate(180deg)',
                     letterSpacing: posterMetrics.dateStripLetterSpacing,
@@ -4406,6 +4554,171 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       <span>Salvar Observações</span>
                     </button>
                   </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+
+          {isLayoutModalOpen && (
+            <div className="fixed inset-0 z-[310] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-2 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 12 }}
+                className="bg-white dark:bg-zinc-900 w-full max-w-2xl rounded-2xl shadow-2xl border-2 border-emerald-400 flex flex-col overflow-hidden"
+              >
+                <div className="p-4 sm:px-6 bg-slate-900 text-white flex items-center justify-between gap-3 border-b border-slate-800">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-2 bg-emerald-400 text-slate-950 rounded-xl shrink-0">
+                      <SlidersHorizontal size={18} />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-base font-black uppercase tracking-tight truncate">
+                        Ordem e Disposição (Saídas e Passagens)
+                      </h3>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Defina se os quadros ficam lado a lado, um abaixo do outro e em qual ordem aparecem na folha A4.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsLayoutModalOpen(false)}
+                    className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+
+                <div className="p-4 sm:p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase text-slate-600 dark:text-zinc-300">
+                      Modo de Exibição
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSetLayoutMode('SIDE_BY_SIDE')}
+                        className={`px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer ${
+                          resolvedLayout.layoutMode === 'SIDE_BY_SIDE'
+                            ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm'
+                            : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
+                        }`}
+                      >
+                        <Columns2 size={13} />
+                        Lado a lado
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetLayoutMode('STACKED')}
+                        className={`px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer ${
+                          resolvedLayout.layoutMode === 'STACKED'
+                            ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm'
+                            : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
+                        }`}
+                      >
+                        <Rows3 size={13} />
+                        Um abaixo do outro
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetLayoutMode('CUSTOM')}
+                        className={`px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase flex items-center gap-1.5 transition-all cursor-pointer ${
+                          resolvedLayout.layoutMode === 'CUSTOM'
+                            ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm'
+                            : 'bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
+                        }`}
+                      >
+                        <SlidersHorizontal size={13} />
+                        Personalizado
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {resolvedLayout.blocks.map((block, bIdx) => (
+                      <div
+                        key={block.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border-2 ${
+                          block.kind === 'PASSAGEM'
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300 dark:border-emerald-700'
+                            : 'bg-slate-50 dark:bg-zinc-800/60 border-slate-200 dark:border-zinc-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <span className="w-6 h-6 rounded-lg bg-slate-900 dark:bg-zinc-700 text-yellow-400 font-black text-[10px] flex items-center justify-center shrink-0">
+                            {bIdx + 1}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[9px] font-black uppercase shrink-0 ${
+                              block.kind === 'PASSAGEM' ? 'bg-emerald-600 text-white' : 'bg-[#08456c] text-white'
+                            }`}
+                          >
+                            {block.kind === 'PASSAGEM' ? 'Passagem' : 'Saída'}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="text-xs font-black text-slate-900 dark:text-zinc-100 truncate block">
+                              {block.label}
+                            </span>
+                            {block.sublabel && (
+                              <span className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 truncate block">
+                                {block.sublabel}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleLayoutBlockWidth(block.id)}
+                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase transition-all cursor-pointer ${
+                              block.effective_width === 'FULL'
+                                ? 'bg-emerald-100 dark:bg-emerald-950/60 border-emerald-400 text-emerald-800 dark:text-emerald-200'
+                                : 'bg-white dark:bg-zinc-900 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:border-emerald-400'
+                            }`}
+                          >
+                            {block.effective_width === 'FULL' ? 'Linha inteira' : 'Lado a lado'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bIdx === 0}
+                            onClick={() => handleMoveLayoutBlock(bIdx, -1)}
+                            className="p-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 disabled:opacity-30 hover:border-emerald-400 cursor-pointer disabled:cursor-not-allowed"
+                            title="Mover para cima"
+                          >
+                            <ArrowUp size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bIdx === resolvedLayout.blocks.length - 1}
+                            onClick={() => handleMoveLayoutBlock(bIdx, 1)}
+                            className="p-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 disabled:opacity-30 hover:border-emerald-400 cursor-pointer disabled:cursor-not-allowed"
+                            title="Mover para baixo"
+                          >
+                            <ArrowDown size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {passageGroups.length === 0 && (
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 italic">
+                      Nenhum horário de passagem cadastrado ainda nesta rota. Você pode adicionar passagens na aba Horários do cadastro do itinerário.
+                    </p>
+                  )}
+                </div>
+
+                <div className="p-3.5 sm:px-6 bg-slate-50 dark:bg-zinc-950 border-t border-slate-200 dark:border-zinc-800 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setIsLayoutModalOpen(false)}
+                    className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md transition-all"
+                  >
+                    <CheckCircle2 size={15} />
+                    <span>Concluir</span>
+                  </button>
                 </div>
               </motion.div>
             </div>
