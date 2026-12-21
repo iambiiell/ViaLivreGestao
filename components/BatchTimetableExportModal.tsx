@@ -1574,12 +1574,20 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                 ].map(day => {
                   const dayTimes = renderingRoute.schedule[day.key];
 
-                  const renderTimeList = (list: string[], dir: 'ida' | 'volta') => {
+                  const renderTimeList = (list: string[], dir: 'ida' | 'volta', isPassage = false) => {
+                    const baseTimeColor = isPassage
+                      ? timetableColors.passage_time_text
+                      : timetableColors.departure_time_text;
+
                     if (list.length === 0) {
                       return (
                         <span
-                          className="font-bold uppercase tracking-wider text-white/60 italic py-1 block text-center"
-                          style={{ fontSize: `${Math.max(10, Math.min(12, batchPosterMetrics.timeFontPx - 2))}px` }}
+                          className="font-bold uppercase tracking-wider italic py-1 block text-center"
+                          style={{
+                            fontSize: `${Math.max(10, Math.min(12, batchPosterMetrics.timeFontPx - 2))}px`,
+                            color: baseTimeColor,
+                            opacity: 0.65,
+                          }}
                         >
                           Nenhum horário cadastrado
                         </span>
@@ -1603,8 +1611,12 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                           return (
                             <React.Fragment key={`${time}-${idx}`}>
                               <span
-                                className={`inline-flex items-baseline font-black font-mono tracking-wider ${leg ? 'text-yellow-200' : 'text-white'}`}
-                                style={{ fontSize: `${batchPosterMetrics.timeFontPx}px`, lineHeight: 1.2 }}
+                                className="inline-flex items-baseline font-black font-mono tracking-wider"
+                                style={{
+                                  fontSize: `${batchPosterMetrics.timeFontPx}px`,
+                                  lineHeight: 1.2,
+                                  color: leg ? timetableColors.legend_time_text : baseTimeColor,
+                                }}
                               >
                                 <span>{time}</span>
                                 {leg && (
@@ -1618,8 +1630,12 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                               </span>
                               {idx < list.length - 1 && (
                                 <span
-                                  className="text-blue-300/40 select-none font-sans"
-                                  style={{ fontSize: `${batchPosterMetrics.timeBulletPx}px` }}
+                                  className="select-none font-sans"
+                                  style={{
+                                    fontSize: `${batchPosterMetrics.timeBulletPx}px`,
+                                    color: baseTimeColor,
+                                    opacity: 0.45,
+                                  }}
                                 >
                                   •
                                 </span>
@@ -1631,10 +1647,12 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                     );
                   };
 
+                  const hasPassagesInRoute = (renderingRoute.schedule.passageGroups?.length || 0) > 0;
+
                   return (
                     <div
                       key={day.key}
-                      data-a4-block="day"
+                      data-a4-block={hasPassagesInRoute ? undefined : 'day'}
                       className="rounded-xl overflow-hidden border-2 shadow-md"
                       style={{
                         borderColor: timetableColors.departure_body_bg,
@@ -1642,6 +1660,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                       }}
                     >
                       <div
+                        data-a4-block={hasPassagesInRoute ? 'day-header' : undefined}
                         className="px-4 flex items-center justify-between border-b-2 border-black/20"
                         style={{
                           backgroundColor: timetableColors.day_header_bg,
@@ -1720,11 +1739,6 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                                           >
                                             {block.label}
                                           </AutoFitText>
-                                          {isPassage && block.sublabel && (
-                                            <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-100/90 leading-tight truncate max-w-full">
-                                              {block.sublabel}
-                                            </span>
-                                          )}
                                         </>
                                       )}
                                     </div>
@@ -1732,19 +1746,30 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
                                       className="flex-1 flex flex-col justify-center"
                                       style={{ padding: `${batchPosterMetrics.timeBlockPad}px` }}
                                     >
-                                      {renderTimeList(blockTimes, isPassage ? 'ida' : (block.direction === 'VOLTA' ? 'volta' : 'ida'))}
+                                      {renderTimeList(blockTimes, isPassage ? 'ida' : (block.direction === 'VOLTA' ? 'volta' : 'ida'), isPassage)}
                                     </div>
                                   </div>
                                 );
                               };
                               if (isPair) {
                                 return (
-                                  <div key={`brow-${rowIdx}`} className="grid grid-cols-2 divide-x-2 divide-[#08456c]">
+                                  <div
+                                    key={`brow-${rowIdx}`}
+                                    data-a4-block={hasPassagesInRoute ? 'schedule-row' : undefined}
+                                    className="grid grid-cols-2 divide-x-2 divide-[#08456c]"
+                                  >
                                     {row.map(renderBlock)}
                                   </div>
                                 );
                               }
-                              return <React.Fragment key={`brow-${rowIdx}`}>{renderBlock(row[0])}</React.Fragment>;
+                              return (
+                                <div
+                                  key={`brow-${rowIdx}`}
+                                  data-a4-block={hasPassagesInRoute ? 'schedule-row' : undefined}
+                                >
+                                  {renderBlock(row[0])}
+                                </div>
+                              );
                             })}
                           </div>
                         );

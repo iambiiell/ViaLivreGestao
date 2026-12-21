@@ -826,7 +826,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
           addToast={addToast} 
           onRestoreComplete={loadData}
         />
-      ) : (
+      ) : activeTab === 'vt_data' ? (
         /* ABA DADOS VALE TRANSPORTE */
         <div className="space-y-8 animate-in fade-in">
           {/* BARRA SUPERIOR DE CONTROLE MULTI-TENANT */}
@@ -1499,7 +1499,7 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
             </div>
           </div>
         </div>
-      )}
+      ) : null}
 
       {activeTab === 'timetable_colors' && (
         <div className="space-y-6 animate-in fade-in duration-300">
@@ -1586,8 +1586,11 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                     { key: 'day_header_text' as const, label: 'Texto da Faixa do Dia' },
                     { key: 'departure_header_bg' as const, label: 'Cabeçalho Saídas' },
                     { key: 'departure_body_bg' as const, label: 'Fundo Horários (Saídas)' },
+                    { key: 'departure_time_text' as const, label: 'Texto Horários (Saídas)' },
                     { key: 'passage_header_bg' as const, label: 'Cabeçalho Passagens' },
                     { key: 'passage_body_bg' as const, label: 'Fundo Horários (Passagens)' },
+                    { key: 'passage_time_text' as const, label: 'Texto Horários (Passagens)' },
+                    { key: 'legend_time_text' as const, label: 'Texto Horários c/ Legenda' },
                   ],
                 },
                 {
@@ -1711,15 +1714,24 @@ const ManagementView: React.FC<{ addToast: (m: string, t?: any) => void; current
                             <div className="py-1 px-2 text-center text-[8px] font-black uppercase text-white" style={{ backgroundColor: timetableColors.departure_header_bg }}>
                               Saída: Centro
                             </div>
-                            <div className="py-2 px-1 text-center text-[10px] font-mono font-black text-white">
-                              06:00 • 07:30 • 09:00
+                            <div
+                              className="py-2 px-1 text-center text-[10px] font-mono font-black"
+                              style={{ color: timetableColors.departure_time_text }}
+                            >
+                              06:00 • 07:30 •{' '}
+                              <span style={{ color: timetableColors.legend_time_text }}>
+                                09:00*
+                              </span>
                             </div>
                           </div>
                           <div style={{ backgroundColor: timetableColors.passage_body_bg }}>
                             <div className="py-1 px-2 text-center text-[8px] font-black uppercase text-white" style={{ backgroundColor: timetableColors.passage_header_bg }}>
                               Passagem: Terminal
                             </div>
-                            <div className="py-2 px-1 text-center text-[10px] font-mono font-black text-white">
+                            <div
+                              className="py-2 px-1 text-center text-[10px] font-mono font-black"
+                              style={{ color: timetableColors.passage_time_text }}
+                            >
                               06:15 • 07:45 • 09:15
                             </div>
                           </div>

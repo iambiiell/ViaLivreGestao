@@ -753,8 +753,11 @@ export interface TimetableColorsConfig {
   day_header_text: string;
   departure_header_bg: string;
   departure_body_bg: string;
+  departure_time_text: string;
   passage_header_bg: string;
   passage_body_bg: string;
+  passage_time_text: string;
+  legend_time_text: string;
   tariff_bg: string;
   tariff_border: string;
   tariff_text: string;

@@ -884,6 +884,7 @@ export function computeA4PageSlices(posterEl: HTMLElement): {
     .map((el) => {
       const r = el.getBoundingClientRect();
       return {
+        kind: el.getAttribute('data-a4-block') || '',
         top: Math.max(0, (r.top - posterRect.top) / rectScaleY),
         bottom: Math.min(posterHeightPx, (r.bottom - posterRect.top) / rectScaleY),
       };
@@ -905,14 +906,22 @@ export function computeA4PageSlices(posterEl: HTMLElement): {
   let currentEndY = 0;
   let hasContent = false;
 
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
     if (!hasContent) {
       currentEndY = block.bottom;
       hasContent = true;
       continue;
     }
 
-    if (block.bottom - pageStartY <= pageHeightPx) {
+    // Não deixar um cabeçalho de dia (day-header) órfão no fim da página sem sua 1ª linha de horários
+    const nextBlock = blocks[i + 1];
+    const effectiveBottom =
+      block.kind === 'day-header' && nextBlock && nextBlock.kind === 'schedule-row'
+        ? nextBlock.bottom
+        : block.bottom;
+
+    if (effectiveBottom - pageStartY <= pageHeightPx) {
       currentEndY = Math.max(currentEndY, block.bottom);
     } else {
       const splitY = Math.max(currentEndY, Math.round((currentEndY + block.top) / 2));
@@ -1001,8 +1010,11 @@ export interface TimetableColorsConfig {
   day_header_text: string;
   departure_header_bg: string;
   departure_body_bg: string;
+  departure_time_text: string;
   passage_header_bg: string;
   passage_body_bg: string;
+  passage_time_text: string;
+  legend_time_text: string;
   tariff_bg: string;
   tariff_border: string;
   tariff_text: string;
@@ -1027,8 +1039,11 @@ export const DEFAULT_TIMETABLE_COLORS: TimetableColorsConfig = {
   day_header_text: '#ffffff',
   departure_header_bg: '#073959',
   departure_body_bg: '#0b5c8f',
+  departure_time_text: '#ffffff',
   passage_header_bg: '#0c5f53',
   passage_body_bg: '#0e7264',
+  passage_time_text: '#ffffff',
+  legend_time_text: '#fef08a',
   tariff_bg: '#ff6a00',
   tariff_border: '#c2410c',
   tariff_text: '#ffffff',

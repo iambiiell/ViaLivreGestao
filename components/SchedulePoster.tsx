@@ -292,13 +292,22 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
     list: string[],
     dayKey?: 'weekdays' | 'saturday' | 'sunday',
     dir?: 'ida' | 'volta',
-    emptyLabel = 'Nenhum horário cadastrado'
+    emptyLabel = 'Nenhum horário cadastrado',
+    isPassage = false
   ) => {
+    const baseTimeColor = isPassage
+      ? timetableColors.passage_time_text
+      : timetableColors.departure_time_text;
+
     if (list.length === 0) {
       return (
         <span
-          className="font-bold uppercase tracking-wider text-white/60 italic py-1 block text-center"
-          style={{ fontSize: `${Math.max(10, Math.min(12, posterMetrics.timeFontPx - 2))}px` }}
+          className="font-bold uppercase tracking-wider italic py-1 block text-center"
+          style={{
+            fontSize: `${Math.max(10, Math.min(12, posterMetrics.timeFontPx - 2))}px`,
+            color: baseTimeColor,
+            opacity: 0.65,
+          }}
         >
           {emptyLabel}
         </span>
@@ -319,8 +328,12 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
       return (
         <span
           key={`${time}-${idx}`}
-          className={`inline-flex items-baseline justify-center font-black font-mono tracking-wider ${leg ? 'text-yellow-200' : 'text-white'}`}
-          style={{ fontSize: `${posterMetrics.timeFontPx}px`, lineHeight: 1.2 }}
+          className="inline-flex items-baseline justify-center font-black font-mono tracking-wider"
+          style={{
+            fontSize: `${posterMetrics.timeFontPx}px`,
+            lineHeight: 1.2,
+            color: leg ? timetableColors.legend_time_text : baseTimeColor,
+          }}
         >
           <span>{time}</span>
           {leg && (
@@ -363,8 +376,12 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
             {renderItem(time, idx)}
             {idx < list.length - 1 && (
               <span
-                className="text-white/40 select-none font-sans"
-                style={{ fontSize: `${posterMetrics.timeBulletPx}px` }}
+                className="select-none font-sans"
+                style={{
+                  fontSize: `${posterMetrics.timeBulletPx}px`,
+                  color: baseTimeColor,
+                  opacity: 0.45,
+                }}
               >
                 •
               </span>
@@ -527,10 +544,11 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
             >
               {daysConfig.map(day => {
                 const dayTimes = parsedSchedule[day.key];
+                const hasPassagesInDay = layoutRows.some(r => r.some(b => b.kind === 'PASSAGEM'));
                 return (
                   <div
                     key={day.key}
-                    data-a4-block="day"
+                    data-a4-block={hasPassagesInDay ? undefined : 'day'}
                     className="rounded-2xl overflow-hidden border-2 shadow-md"
                     style={{
                       borderColor: timetableColors.departure_body_bg,
@@ -538,6 +556,7 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
                     }}
                   >
                     <div
+                      data-a4-block={hasPassagesInDay ? 'day-header' : undefined}
                       className="px-5 flex items-center justify-between border-b-2 border-black/20"
                       style={{
                         backgroundColor: timetableColors.day_header_bg,
@@ -605,11 +624,6 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
                                     >
                                       {block.label}
                                     </AutoFitText>
-                                    {isPassage && block.sublabel && (
-                                      <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-100/90 leading-tight truncate max-w-full">
-                                        {block.sublabel}
-                                      </span>
-                                    )}
                                   </>
                                 )}
                               </div>
@@ -618,8 +632,8 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
                                 style={{ padding: `${posterMetrics.timeBlockPad}px` }}
                               >
                                 {isPassage
-                                  ? renderTimeBlock(blockTimes, undefined, undefined, 'SEM HORÁRIO DE PASSAGEM')
-                                  : renderTimeBlock(blockTimes, day.key, block.direction === 'VOLTA' ? 'volta' : 'ida')}
+                                  ? renderTimeBlock(blockTimes, undefined, undefined, 'SEM HORÁRIO DE PASSAGEM', true)
+                                  : renderTimeBlock(blockTimes, day.key, block.direction === 'VOLTA' ? 'volta' : 'ida', undefined, false)}
                               </div>
                             </div>
                           );
@@ -627,12 +641,23 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
 
                         if (isPair) {
                           return (
-                            <div key={`sp-row-${rowIdx}`} className="grid grid-cols-2 divide-x-2 divide-black/20">
+                            <div
+                              key={`sp-row-${rowIdx}`}
+                              data-a4-block={hasPassagesInDay ? 'schedule-row' : undefined}
+                              className="grid grid-cols-2 divide-x-2 divide-black/20"
+                            >
                               {row.map(renderBlock)}
                             </div>
                           );
                         }
-                        return <React.Fragment key={`sp-row-${rowIdx}`}>{renderBlock(row[0])}</React.Fragment>;
+                        return (
+                          <div
+                            key={`sp-row-${rowIdx}`}
+                            data-a4-block={hasPassagesInDay ? 'schedule-row' : undefined}
+                          >
+                            {renderBlock(row[0])}
+                          </div>
+                        );
                       })}
                     </div>
                   </div>

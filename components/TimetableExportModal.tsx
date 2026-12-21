@@ -1818,13 +1818,22 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
     list: string[], 
     dayKey?: 'weekdays' | 'saturday' | 'sunday',
     direction?: 'ida' | 'volta',
-    emptyText = "SEM OPERAÇÃO / NÃO HÁ PARTIDAS CADASTRADAS"
+    emptyText = "SEM OPERAÇÃO / NÃO HÁ PARTIDAS CADASTRADAS",
+    isPassage = false
   ) => {
+    const baseTimeColor = isPassage
+      ? timetableColors.passage_time_text
+      : timetableColors.departure_time_text;
+
     if (!list || list.length === 0) {
       return (
         <span
-          className="font-bold uppercase tracking-wider text-blue-200/70 text-center italic py-1.5 block"
-          style={{ fontSize: `${Math.max(10, Math.min(12, posterMetrics.timeFontPx - 2))}px` }}
+          className="font-bold uppercase tracking-wider text-center italic py-1.5 block"
+          style={{
+            fontSize: `${Math.max(10, Math.min(12, posterMetrics.timeFontPx - 2))}px`,
+            color: baseTimeColor,
+            opacity: 0.65,
+          }}
         >
           {emptyText}
         </span>
@@ -1847,10 +1856,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               <span
                 key={`${time}-${idx}`}
                 onClick={() => dayKey && direction && handleOpenLegendModal(dayKey, direction, time)}
-                className={`inline-flex items-baseline justify-center font-black font-mono tracking-wider cursor-pointer group transition-transform hover:scale-105 ${
-                  leg ? 'text-yellow-200' : 'text-white'
-                }`}
-                style={{ fontSize: `${posterMetrics.timeFontPx}px`, lineHeight: 1.25 }}
+                className="inline-flex items-baseline justify-center font-black font-mono tracking-wider cursor-pointer group transition-transform hover:scale-105"
+                style={{
+                  fontSize: `${posterMetrics.timeFontPx}px`,
+                  lineHeight: 1.25,
+                  color: leg ? timetableColors.legend_time_text : baseTimeColor,
+                }}
                 title={
                   leg
                     ? `Horário ${time} • Legenda: ${leg.symbol} (${leg.text}) - Clique para editar`
@@ -1887,10 +1898,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
             <React.Fragment key={`${time}-${idx}`}>
               <span 
                 onClick={() => dayKey && direction && handleOpenLegendModal(dayKey, direction, time)}
-                className={`inline-flex items-baseline font-black font-mono tracking-wider cursor-pointer group transition-transform hover:scale-105 ${
-                  leg ? 'text-yellow-200' : 'text-white'
-                }`}
-                style={{ fontSize: `${posterMetrics.timeFontPx}px`, lineHeight: 1.2 }}
+                className="inline-flex items-baseline font-black font-mono tracking-wider cursor-pointer group transition-transform hover:scale-105"
+                style={{
+                  fontSize: `${posterMetrics.timeFontPx}px`,
+                  lineHeight: 1.2,
+                  color: leg ? timetableColors.legend_time_text : baseTimeColor,
+                }}
                 title={
                   leg 
                     ? `Horário ${time} • Legenda: ${leg.symbol} (${leg.text}) - Clique para editar`
@@ -1909,8 +1922,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
               </span>
               {idx < list.length - 1 && (
                 <span
-                  className="text-blue-300/40 select-none font-sans"
-                  style={{ fontSize: `${posterMetrics.timeBulletPx}px` }}
+                  className="select-none font-sans"
+                  style={{
+                    fontSize: `${posterMetrics.timeBulletPx}px`,
+                    color: baseTimeColor,
+                    opacity: 0.45,
+                  }}
                 >
                   •
                 </span>
@@ -3043,11 +3060,12 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 >
                   {daysConfig.map((day) => {
                     const dayTimes = times[day.key];
+                    const hasPassagesInDay = layoutRows.some(r => r.some(b => b.kind === 'PASSAGEM'));
 
                     return (
                       <div 
                         key={day.key}
-                        data-a4-block="day"
+                        data-a4-block={hasPassagesInDay ? undefined : 'day'}
                         className="rounded-2xl overflow-hidden border-2 shadow-md"
                         style={{
                           borderColor: timetableColors.departure_body_bg,
@@ -3056,6 +3074,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                       >
                         {/* Cabeçalho do Dia (Ex: Segunda a Sexta-feira) */}
                         <div
+                          data-a4-block={hasPassagesInDay ? 'day-header' : undefined}
                           className="px-5 flex items-center justify-between border-b-2 border-black/20"
                           style={{
                             backgroundColor: timetableColors.day_header_bg,
@@ -3124,11 +3143,6 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                         >
                                           {block.label}
                                         </AutoFitText>
-                                        {isPassage && block.sublabel && (
-                                          <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-100/90 leading-tight truncate max-w-full">
-                                            {block.sublabel}
-                                          </span>
-                                        )}
                                       </>
                                     )}
                                   </div>
@@ -3137,8 +3151,8 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                                     style={{ padding: `${posterMetrics.timeBlockPad}px` }}
                                   >
                                     {isPassage
-                                      ? renderTimeBlock(blockTimes, undefined, undefined, 'SEM HORÁRIO DE PASSAGEM')
-                                      : renderTimeBlock(blockTimes, day.key, block.direction === 'VOLTA' ? 'volta' : 'ida')}
+                                      ? renderTimeBlock(blockTimes, undefined, undefined, 'SEM HORÁRIO DE PASSAGEM', true)
+                                      : renderTimeBlock(blockTimes, day.key, block.direction === 'VOLTA' ? 'volta' : 'ida', undefined, false)}
                                   </div>
                                 </div>
                               );
@@ -3146,13 +3160,24 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
 
                             if (isPair) {
                               return (
-                                <div key={`row-${rowIdx}`} className="grid grid-cols-2 divide-x-2 divide-[#08456c]">
+                                <div
+                                  key={`row-${rowIdx}`}
+                                  data-a4-block={hasPassagesInDay ? 'schedule-row' : undefined}
+                                  className="grid grid-cols-2 divide-x-2 divide-[#08456c]"
+                                >
                                   {row.map(renderBlock)}
                                 </div>
                               );
                             }
 
-                            return <React.Fragment key={`row-${rowIdx}`}>{renderBlock(row[0])}</React.Fragment>;
+                            return (
+                              <div
+                                key={`row-${rowIdx}`}
+                                data-a4-block={hasPassagesInDay ? 'schedule-row' : undefined}
+                              >
+                                {renderBlock(row[0])}
+                              </div>
+                            );
                           })}
                         </div>
                       </div>

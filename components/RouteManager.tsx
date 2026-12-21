@@ -140,6 +140,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
   const [passagePoint, setPassagePoint] = useState<PassagePointRef>('ORIGIN');
   const [passageDirection, setPassageDirection] = useState<'IDA' | 'VOLTA'>('IDA');
   const [passageLabel, setPassageLabel] = useState<string>('');
+  const [editingPassageGroupId, setEditingPassageGroupId] = useState<string | null>(null);
   const [showLayoutOrganizer, setShowLayoutOrganizer] = useState<boolean>(false);
   const [showAllScopes, setShowAllScopes] = useState<boolean>(false);
   const [currentSignIdx, setCurrentSignIdx] = useState(0);
@@ -1815,9 +1816,128 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     if (renameOccurred && passageSectionName && passageSectionName.trim() === oldName) {
       setPassageSectionName(cleanName);
     }
+    if (renameOccurred && editingPassageGroupId) {
+      const prefix = `passagem::${oldName || '__route__'}::`;
+      if (editingPassageGroupId.startsWith(prefix)) {
+        setEditingPassageGroupId(editingPassageGroupId.replace(prefix, `passagem::${cleanName || '__route__'}::`));
+      }
+    }
 
     setEditingSectionIdx(null);
     addToast("Seção atualizada com sucesso!", "success");
+  };
+
+  const migrateEditingPassageGroup = (updates: {
+    passage_point?: PassagePointRef;
+    direction?: 'IDA' | 'VOLTA';
+    resetPointName?: boolean;
+  }) => {
+    const activeGroup = editingPassageGroupId
+      ? formPassageGroups.find(pg => pg.id === editingPassageGroupId)
+      : undefined;
+
+    if (!activeGroup) {
+      if (updates.direction) setPassageDirection(updates.direction);
+      if (updates.passage_point) {
+        setPassagePoint(updates.passage_point);
+        if (updates.resetPointName) setPassageLabel('');
+      }
+      return;
+    }
+
+    const nextSection = activeGroup.section_name;
+    const nextPoint: PassagePointRef = updates.passage_point || activeGroup.passage_point;
+    const nextDirection: 'IDA' | 'VOLTA' = updates.direction || activeGroup.direction;
+    const nextGroupId = makePassageBlockId(nextSection, nextPoint, nextDirection);
+
+    if (nextGroupId === activeGroup.id) {
+      setPassagePoint(nextPoint);
+      setPassageDirection(nextDirection);
+      return;
+    }
+
+    const conflict = formPassageGroups.find(pg => pg.id === nextGroupId);
+    if (conflict) {
+      const ptText = nextPoint === 'DESTINATION' ? 'Destino' : 'Origem';
+      addToast(
+        `Já existe uma passagem cadastrada para ${conflict.point_name} (${ptText} • ${nextDirection}).`,
+        'warning'
+      );
+      return;
+    }
+
+    const secObj = nextSection
+      ? (formData.sections || []).find(s => (s.name || '').trim() === nextSection)
+      : undefined;
+    const defaultPointName = nextPoint === 'DESTINATION'
+      ? String(secObj?.destination || formData.destination || 'Destino').trim()
+      : String(secObj?.origin || formData.origin || 'Origem').trim();
+    const nextPointName = updates.resetPointName
+      ? defaultPointName
+      : (passageLabel.trim() || activeGroup.point_name || defaultPointName);
+
+    const migrateDay = (list?: any[]) =>
+      (list || []).map(item => {
+        if (!isPassageEntry(item)) return item;
+        const itemSec = String(item.section_name || '').trim();
+        const itemPt: PassagePointRef =
+          String(item.passage_point || 'ORIGIN').toUpperCase() === 'DESTINATION' ? 'DESTINATION' : 'ORIGIN';
+        const itemDir: 'IDA' | 'VOLTA' =
+          String(item.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA';
+        if (
+          itemSec === activeGroup.section_name &&
+          itemPt === activeGroup.passage_point &&
+          itemDir === activeGroup.direction
+        ) {
+          return {
+            ...item,
+            passage_point: nextPoint,
+            direction: nextDirection,
+            point_name: nextPointName,
+          };
+        }
+        return item;
+      });
+
+    let nextLayoutConfig = formData.schedule_layout_config;
+    if (nextLayoutConfig && Array.isArray(nextLayoutConfig.blocks)) {
+      nextLayoutConfig = {
+        ...nextLayoutConfig,
+        blocks: nextLayoutConfig.blocks.map(b => {
+          if (b.kind !== 'PASSAGEM' || b.id !== activeGroup.id) return b;
+          return {
+            ...b,
+            id: nextGroupId,
+            passage_point: nextPoint,
+            direction: nextDirection,
+            section_name: nextSection,
+            label: `Passagem: ${nextPointName}`,
+          };
+        }),
+      };
+      if (editingId) {
+        saveRouteLayoutConfigLocal(editingId, nextLayoutConfig);
+      }
+    }
+
+    setFormData(prev => ({
+      ...prev,
+      ...(nextLayoutConfig ? { schedule_layout_config: nextLayoutConfig } : {}),
+      schedule: {
+        weekdays: migrateDay(prev.schedule?.weekdays),
+        saturday: migrateDay(prev.schedule?.saturday),
+        sunday: migrateDay(prev.schedule?.sunday),
+      },
+    }));
+
+    setPassageSectionName(nextSection);
+    setPassagePoint(nextPoint);
+    setPassageDirection(nextDirection);
+    setPassageLabel(nextPointName);
+    setEditingPassageGroupId(nextGroupId);
+
+    const ptLabel = nextPoint === 'DESTINATION' ? 'Destino' : 'Origem';
+    addToast(`Passagem atualizada para ${nextPointName} (${ptLabel} • ${nextDirection}).`, 'success');
   };
 
   const removeTime = (
@@ -1943,6 +2063,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
     setPassageSectionName('');
     setPassagePoint('ORIGIN');
     setPassageLabel('');
+    setEditingPassageGroupId(null);
     setShowLayoutOrganizer(false);
     setShowAllScopes(false);
     setEditingSectionIdx(null);
@@ -3388,10 +3509,13 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                 {formPassageGroups.length > 0 && (
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     {formPassageGroups.map(pg => {
-                                      const isCurrent =
-                                        pg.section_name === passageSectionName.trim() &&
-                                        pg.passage_point === passagePoint &&
-                                        pg.direction === passageDirection;
+                                      const isCurrent = editingPassageGroupId
+                                        ? editingPassageGroupId === pg.id
+                                        : (
+                                            pg.section_name === passageSectionName.trim() &&
+                                            pg.passage_point === passagePoint &&
+                                            pg.direction === passageDirection
+                                          );
                                       return (
                                         <button
                                           key={pg.id}
@@ -3401,10 +3525,12 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                             setPassagePoint(pg.passage_point);
                                             setPassageDirection(pg.direction);
                                             setPassageLabel(pg.point_name);
+                                            setEditingPassageGroupId(pg.id);
                                           }}
-                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
+                                          title="Clique para editar esta passagem"
+                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
                                             isCurrent
-                                              ? 'bg-emerald-600 text-white shadow-sm'
+                                              ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-800/30'
                                               : 'bg-white dark:bg-zinc-800 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100'
                                           }`}
                                         >
@@ -3412,6 +3538,18 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                         </button>
                                       );
                                     })}
+                                    {editingPassageGroupId && formPassageGroups.some(pg => pg.id === editingPassageGroupId) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingPassageGroupId(null);
+                                          setPassageLabel('');
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg text-[10px] font-black bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 hover:bg-amber-200 transition-all cursor-pointer"
+                                      >
+                                        + Nova Passagem
+                                      </button>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -3426,6 +3564,7 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     onChange={(val) => {
                                       setPassageSectionName(val);
                                       setPassageLabel('');
+                                      setEditingPassageGroupId(null);
                                     }}
                                     emptyOptionLabel="Rota Integral"
                                     placeholder="Rota Integral"
@@ -3447,9 +3586,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   <div className="grid grid-cols-2 gap-2">
                                     <button
                                       type="button"
-                                      onClick={() => setPassageDirection('IDA')}
+                                      onClick={() => migrateEditingPassageGroup({ direction: 'IDA' })}
                                       title={routeOriginLabel}
-                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-center transition-all min-w-0 ${
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-center transition-all min-w-0 cursor-pointer ${
                                         passageDirection === 'IDA'
                                           ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
                                           : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
@@ -3460,9 +3599,9 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => setPassageDirection('VOLTA')}
+                                      onClick={() => migrateEditingPassageGroup({ direction: 'VOLTA' })}
                                       title={routeDestLabel}
-                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-center transition-all min-w-0 ${
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-center transition-all min-w-0 cursor-pointer ${
                                         passageDirection === 'VOLTA'
                                           ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
                                           : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
@@ -3481,11 +3620,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                   <div className="grid grid-cols-2 gap-2">
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setPassagePoint('ORIGIN');
-                                        setPassageLabel('');
-                                      }}
-                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-left transition-all min-w-0 ${
+                                      onClick={() => migrateEditingPassageGroup({ passage_point: 'ORIGIN', resetPointName: true })}
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-left transition-all min-w-0 cursor-pointer ${
                                         passagePoint === 'ORIGIN'
                                           ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
                                           : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
@@ -3496,11 +3632,8 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setPassagePoint('DESTINATION');
-                                        setPassageLabel('');
-                                      }}
-                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-left transition-all min-w-0 ${
+                                      onClick={() => migrateEditingPassageGroup({ passage_point: 'DESTINATION', resetPointName: true })}
+                                      className={`px-2.5 py-2.5 rounded-xl border-2 text-left transition-all min-w-0 cursor-pointer ${
                                         passagePoint === 'DESTINATION'
                                           ? 'bg-emerald-600 border-emerald-800 text-white shadow-sm'
                                           : 'bg-white dark:bg-zinc-800 border-emerald-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:border-emerald-400'
@@ -3569,11 +3702,11 @@ const RouteManager: React.FC<RouteManagerProps> = ({
                             </div>
                             <span className="text-[10px] font-black uppercase text-slate-500 dark:text-zinc-400 flex items-center gap-1 shrink-0">
                               {formResolvedLayout.blocks.length} bloco{formResolvedLayout.blocks.length !== 1 ? 's' : ''}
-                              {showLayoutOrganizer || formPassageGroups.length > 0 ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                              {showLayoutOrganizer ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                             </span>
                           </button>
 
-                          {(showLayoutOrganizer || formPassageGroups.length > 0) && (
+                          {showLayoutOrganizer && (
                             <div className="p-4 sm:p-5 space-y-4 border-t border-slate-200 dark:border-zinc-700">
                               <div className="flex flex-wrap items-center justify-between gap-3">
                                 <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-zinc-400">
