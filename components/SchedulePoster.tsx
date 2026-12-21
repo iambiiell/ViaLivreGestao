@@ -93,7 +93,7 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
   const observationColumns = useMemo(() => {
     try {
       const saved = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${route.id}`));
-      if ([2, 3, 4].includes(saved)) return saved;
+      if (Number.isFinite(saved) && saved >= 2 && saved <= 12) return Math.round(saved);
     } catch {}
     return 1;
   }, [route.id]);
@@ -101,7 +101,7 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
   const timeColumns = useMemo(() => {
     try {
       const saved = Number(localStorage.getItem(`vialivre_timetable_cols_${route.id}`));
-      if (saved >= 2 && saved <= 12) return saved;
+      if (Number.isFinite(saved) && saved >= 1 && saved <= 24) return Math.round(saved);
     } catch {}
     return 0;
   }, [route.id]);
@@ -314,7 +314,7 @@ const SchedulePoster: React.FC<SchedulePosterProps> = ({
       );
     }
 
-    const useGrid = timeColumns >= 2;
+    const useGrid = timeColumns >= 1;
 
     const renderItem = (time: string, idx: number) => {
       const leg = dayKey && dir

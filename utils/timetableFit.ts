@@ -213,18 +213,24 @@ export function computePosterTypographyMetrics(input: PosterMetricsInput): Poste
 
   if (timeColumns > 0) {
     const colScale = twoCols
-      ? timeColumns >= 6
-        ? 0.72
-        : timeColumns === 5
-          ? 0.85
-          : timeColumns === 4
-            ? 0.94
-            : 1.0
-      : timeColumns >= 8
-        ? 0.82
-        : 1.0;
-    timeFontPx = clamp(Number((timeFontPx * colScale).toFixed(1)), 9, 18);
-    timeGapXPx = clamp(Math.round(timeGapXPx * (timeColumns >= 5 ? 0.65 : 0.85)), 4, 16);
+      ? timeColumns >= 8
+        ? 0.65
+        : timeColumns >= 6
+          ? 0.72
+          : timeColumns === 5
+            ? 0.85
+            : timeColumns === 4
+              ? 0.94
+              : 1.0
+      : timeColumns >= 12
+        ? 0.68
+        : timeColumns >= 10
+          ? 0.75
+          : timeColumns >= 8
+            ? 0.82
+            : 1.0;
+    timeFontPx = clamp(Number((timeFontPx * colScale).toFixed(1)), 8.5, 18);
+    timeGapXPx = clamp(Math.round(timeGapXPx * (timeColumns >= 5 ? 0.65 : 0.85)), 3, 16);
   }
 
   const timeSupPx = clamp(Math.round(timeFontPx * 0.72), 8.5, 13);

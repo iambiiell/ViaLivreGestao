@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { toNum, formatFixed } from '../utils/number';
 import { buildSearchText, matchesNormalizedSearch, normalizeSearchAlnum } from '../utils/search';
 import { SearchableSelect } from './SearchableSelect';
+import { isPassageEntry, resolvePassagePointName } from '../utils/timetableFit';
 
 interface PassengerForm {
     full_name: string;
@@ -176,6 +177,11 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
   const [ticketBooths, setTicketBooths] = useState<TicketBooth[]>([]);
   const [selectedBoothId, setSelectedBoothId] = useState<string>('');
   const [showBoothSelector, setShowBoothSelector] = useState(false);
+  const [seatMapZoom, setSeatMapZoom] = useState(1);
+  const seatScrollRef = useRef<HTMLDivElement>(null);
+  const [isSeatDragging, setIsSeatDragging] = useState(false);
+  const [seatDragStartX, setSeatDragStartX] = useState(0);
+  const [seatDragScrollLeft, setSeatDragScrollLeft] = useState(0);
 
   useEffect(() => {
     db.getTicketBooths().then(booths => {
@@ -397,6 +403,34 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
 
   const normalize = (str: string) => normalizeSearchAlnum(str).toUpperCase();
 
+  const resolveSaleEndpoints = (
+    route: BusRoute | undefined,
+    secIdx: number,
+    dir: 'IDA' | 'VOLTA',
+    origInput: string,
+    destInput: string
+  ) => {
+    if (!route) return { origin: '', destination: '' };
+    const sec = secIdx !== -1 && route.sections ? route.sections[secIdx] : null;
+    if (sec) {
+      const nOrig = normalize(origInput || '');
+      const nDest = normalize(destInput || '');
+      const nSecOrig = normalize(sec.origin || '');
+      const nSecDest = normalize(sec.destination || '');
+      if (nOrig === nSecDest && nDest === nSecOrig) {
+        return { origin: sec.destination, destination: sec.origin };
+      }
+      if (dir === 'VOLTA' && nOrig === nSecDest) {
+        return { origin: sec.destination, destination: sec.origin };
+      }
+      return { origin: sec.origin, destination: sec.destination };
+    }
+    if (dir === 'VOLTA') {
+      return { origin: route.destination, destination: route.origin };
+    }
+    return { origin: route.origin, destination: route.destination };
+  };
+
   const availableOrigins = useMemo(() => {
     const points = new Set<string>();
     
@@ -505,7 +539,7 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
             currentDirection = parts[3] as 'IDA' | 'VOLTA';
           }
         } else if (selectedTripId) {
-          const trip = trips.find(t => t.id === selectedTripId);
+          const trip = effectiveTrips.find(t => t.id === selectedTripId);
           if (trip) {
             currentRouteId = trip.route_id || selectedRouteId;
             currentTime = trip.departure_time;
@@ -514,10 +548,13 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
         }
 
         const activeRoute = routes.find(r => r.id === currentRouteId);
-        const buySection = activeRoute && selectedSectionIndex !== -1 && activeRoute.sections ? activeRoute.sections[selectedSectionIndex] : null;
-
-        const buyOrigin = buySection ? buySection.origin : (activeRoute?.origin || '');
-        const buyDestination = buySection ? buySection.destination : (activeRoute?.destination || '');
+        const { origin: buyOrigin, destination: buyDestination } = resolveSaleEndpoints(
+          activeRoute,
+          selectedSectionIndex,
+          currentDirection,
+          originSearch,
+          destinationSearch
+        );
 
         tripSales = tripSales.filter(s => {
           // Match dynamically by route, date, departure time, and direction!
@@ -525,78 +562,52 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
           const matchesRoute = s.route_id === currentRouteId;
           const matchesDate = s.trip_date && s.trip_date.startsWith(saleDate);
           const matchesTime = s.departure_time === currentTime;
-          const matchesDirection = s.direction === currentDirection;
+          const matchesDirection = (s.direction || 'IDA').toUpperCase() === (currentDirection || 'IDA').toUpperCase();
 
           if (!(matchesRoute && matchesDate && matchesTime && matchesDirection)) {
             return false;
           }
 
-          // Dynamic Sectional Overlap Check
           if (!activeRoute) return true; // Fail safe if route details aren't loaded
 
-          const norm = (str: string) => (str || '').trim().toUpperCase();
+          const norm = (str?: string) => normalizeSearchAlnum(str || '').trim().toUpperCase();
+          const routeOrig = norm(activeRoute.origin);
+          const routeDest = norm(activeRoute.destination);
+
           const bOrig = norm(buyOrigin);
           const bDest = norm(buyDestination);
-          const sOrig = norm(s.section_origin) || norm(activeRoute.origin);
-          const sDest = norm(s.section_destination) || norm(activeRoute.destination);
+          const isIntegralBuy =
+            selectedSectionIndex === -1 ||
+            (bOrig === routeOrig && bDest === routeDest) ||
+            (bOrig === routeDest && bDest === routeOrig);
 
-          // If the route has no sections, any sale is a full conflict and blocks the seat
-          if (!activeRoute.sections || activeRoute.sections.length === 0) {
-            return true;
-          }
+          const sOrig = norm(s.section_origin) || routeOrig;
+          const sDest = norm(s.section_destination) || routeDest;
+          const isIntegralSold =
+            !s.section_origin ||
+            !s.section_destination ||
+            (sOrig === routeOrig && sDest === routeDest) ||
+            (sOrig === routeDest && sDest === routeOrig);
 
-          // Build ordered list of stops for the route starting at activeRoute.origin
-          const stops: string[] = [norm(activeRoute.origin)];
-          const sections = activeRoute.sections || [];
-          let currentCity = norm(activeRoute.origin);
-          const visited = new Set<string>([currentCity]);
+          // 1) Rota integral vendida: poltrona fica desabilitada para qualquer outra venda.
+          if (isIntegralSold) return true;
+          // 2) Nova venda da rota integral: qualquer poltrona já vendida (mesmo seção) fica desabilitada.
+          if (isIntegralBuy) return true;
+          // 3) Seção x Seção: disponível apenas quando nem a origem nem o destino da nova venda
+          //    forem iguais ao ponto de destino já vendido para esta poltrona.
+          if (bOrig === sDest || bDest === sDest) return true;
 
-          while (currentCity !== norm(activeRoute.destination)) {
-            const nextSection = sections.find(sec => norm(sec.origin) === currentCity && !visited.has(norm(sec.destination)));
-            if (nextSection) {
-              currentCity = norm(nextSection.destination);
-              stops.push(currentCity);
-              visited.add(currentCity);
-            } else {
-              if (!stops.includes(norm(activeRoute.destination))) {
-                stops.push(norm(activeRoute.destination));
-              }
-              break;
-            }
-          }
-
-          // Find indices
-          let bStart = stops.indexOf(bOrig);
-          let bEnd = stops.indexOf(bDest);
-          let sStart = stops.indexOf(sOrig);
-          let sEnd = stops.indexOf(sDest);
-
-          // Fallbacks
-          if (bStart === -1) bStart = 0;
-          if (bEnd === -1) bEnd = stops.length - 1;
-          if (sStart === -1) sStart = 0;
-          if (sEnd === -1) sEnd = stops.length - 1;
-
-          // Swap if start > end (e.g. reverse order in 'VOLTA' or custom ordering)
-          if (bStart > bEnd) {
-            const temp = bStart;
-            bStart = bEnd;
-            bEnd = temp;
-          }
-          if (sStart > sEnd) {
-            const temp = sStart;
-            sStart = sEnd;
-            sEnd = temp;
-          }
-
-          // Overlap condition: (buyStart < soldEnd) && (soldStart < buyEnd)
-          return (bStart < sEnd) && (sStart < bEnd);
+          return false;
         });
 
-        setOccupiedSeats(new Set(tripSales.map(s => Number(s.seat_number))));
+        const nextOccupied = new Set(tripSales.map(s => Number(s.seat_number)));
+        setOccupiedSeats(nextOccupied);
+        setSelectedSeats(prev =>
+          prev.some(seat => nextOccupied.has(seat)) ? prev.filter(seat => !nextOccupied.has(seat)) : prev
+        );
       });
     }
-  }, [selectedTripId, isPresale, selectedRouteId, saleDate, presaleTime, originSearch, destinationSearch, selectedRoute, salesRefreshKey, selectedTrip, step, activeView, trips, selectedDirection, selectedSectionIndex, routes]);
+  }, [selectedTripId, isPresale, selectedRouteId, saleDate, presaleTime, originSearch, destinationSearch, selectedRoute, salesRefreshKey, selectedTrip, step, activeView, effectiveTrips, selectedDirection, selectedSectionIndex, routes]);
 
   const handleCepChange = async (seat: number, cep: string) => {
     const maskedCep = cepMask(cep);
@@ -812,14 +823,22 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
             // However, the final `total_price` field is what is printed.
             const totalPrice = Math.max(0, (basePrice + toll + boardingFee + fees) - effectiveDiscount);
 
+            const saleEndpoints = resolveSaleEndpoints(
+                selectedRoute,
+                selectedSectionIndex,
+                selectedDirection,
+                originSearch,
+                destinationSearch
+            );
+
             const payload: any = {
                 trip_id: isPresale ? null : selectedTripId,
                 route_id: selectedRouteId,
                 trip_date: saleDate, 
                 departure_time: isPresale ? presaleTime : selectedTrip?.departure_time,
                 direction: selectedDirection,
-                section_origin: selectedSection ? selectedSection.origin : (selectedRoute?.origin || ''),
-                section_destination: selectedSection ? selectedSection.destination : (selectedRoute?.destination || ''),
+                section_origin: saleEndpoints.origin,
+                section_destination: saleEndpoints.destination,
                 is_presale: isPresale,
                 seat_number: seat,
                 passenger_name: formData.full_name,
@@ -983,49 +1002,40 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
     }
   };
 
-  const SeatMap = () => {
-    const [zoom, setZoom] = useState(1);
-    const scrollRef = useRef<HTMLDivElement>(null);
-    const [isDragging, setIsDragging] = useState(false);
-    const [startX, setStartX] = useState(0);
-    const [scrollLeft, setScrollLeft] = useState(0);
-
+  const renderSeatMap = () => {
     const handleMouseDown = (e: React.MouseEvent) => {
-        if (!scrollRef.current) return;
-        setIsDragging(true);
-        setStartX(e.pageX - scrollRef.current.offsetLeft);
-        setScrollLeft(scrollRef.current.scrollLeft);
+        if (!seatScrollRef.current) return;
+        setIsSeatDragging(true);
+        setSeatDragStartX(e.pageX - seatScrollRef.current.offsetLeft);
+        setSeatDragScrollLeft(seatScrollRef.current.scrollLeft);
     };
 
     const handleMouseLeave = () => {
-        setIsDragging(false);
+        setIsSeatDragging(false);
     };
 
     const handleMouseUp = () => {
-        setIsDragging(false);
+        setIsSeatDragging(false);
     };
 
     const handleMouseMove = (e: React.MouseEvent) => {
-        if (!isDragging || !scrollRef.current) return;
+        if (!isSeatDragging || !seatScrollRef.current) return;
         e.preventDefault();
-        const x = e.pageX - scrollRef.current.offsetLeft;
-        const walk = (x - startX) * 2;
-        scrollRef.current.scrollLeft = scrollLeft - walk;
+        const x = e.pageX - seatScrollRef.current.offsetLeft;
+        const walk = (x - seatDragStartX) * 2;
+        seatScrollRef.current.scrollLeft = seatDragScrollLeft - walk;
     };
 
     const capacity = selectedVehicle?.capacity || 44;
     
-    const columns = useMemo(() => {
-      const cols = [];
-      for (let i = 1; i <= capacity; i += 4) {
-        const colSeats = [];
-        for (let j = 0; j < 4; j++) {
-          if (i + j <= capacity) colSeats.push(i + j);
-        }
-        cols.push(colSeats);
+    const columns: number[][] = [];
+    for (let i = 1; i <= capacity; i += 4) {
+      const colSeats: number[] = [];
+      for (let j = 0; j < 4; j++) {
+        if (i + j <= capacity) colSeats.push(i + j);
       }
-      return cols;
-    }, [capacity]);
+      columns.push(colSeats);
+    }
 
     const renderSeat = (num: number) => {
         const isOccupied = occupiedSeats.has(num);
@@ -1075,20 +1085,20 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
         {/* Controles de Zoom */}
         <div className="absolute top-8 right-8 flex gap-3 z-30 no-print scale-90 md:scale-100">
             <button 
-                onClick={() => setZoom(prev => Math.max(prev - 0.1, 0.4))}
+                onClick={() => setSeatMapZoom(prev => Math.max(prev - 0.1, 0.4))}
                 className="p-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-3xl text-slate-500 hover:text-blue-600 hover:border-blue-500 hover:shadow-lg transition-all"
                 title="Diminuir Zoom"
             >
                 <ZoomOut size={20} />
             </button>
             <button 
-                onClick={() => setZoom(1)}
+                onClick={() => setSeatMapZoom(1)}
                 className="px-6 py-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-3xl text-xs font-black text-slate-500 hover:text-blue-600 hover:border-blue-500 hover:shadow-lg transition-all"
             >
                 RESET
             </button>
             <button 
-                onClick={() => setZoom(prev => Math.min(prev + 0.1, 2.5))}
+                onClick={() => setSeatMapZoom(prev => Math.min(prev + 0.1, 2.5))}
                 className="p-4 bg-white dark:bg-zinc-800 border-2 border-slate-200 dark:border-zinc-700 rounded-3xl text-slate-500 hover:text-blue-600 hover:border-blue-500 hover:shadow-lg transition-all"
                 title="Aumentar Zoom"
             >
@@ -1113,18 +1123,18 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
         </div>
 
         <div 
-            ref={scrollRef}
+            ref={seatScrollRef}
             onMouseDown={handleMouseDown}
             onMouseLeave={handleMouseLeave}
             onMouseUp={handleMouseUp}
             onMouseMove={handleMouseMove}
-            className={`w-full overflow-x-auto no-scrollbar py-16 flex justify-center items-center ${isDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
+            className={`w-full overflow-x-auto no-scrollbar py-16 flex justify-center items-center ${isSeatDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
         >
             <div 
                 style={{ 
-                    transform: `scale(${zoom})`, 
+                    transform: `scale(${seatMapZoom})`, 
                     transformOrigin: 'center center',
-                    transition: isDragging ? 'none' : 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
+                    transition: isSeatDragging ? 'none' : 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
                 }} 
                 className="flex flex-row items-center gap-10 min-w-max p-12 bg-white dark:bg-zinc-900 rounded-[5rem] shadow-inner border-4 border-slate-100 dark:border-zinc-800"
             >
@@ -1202,10 +1212,10 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
   };
 
 
-  const PaymentModal = () => (
+  const renderPaymentModal = () => (
     <AnimatePresence>
       {showPaymentModal && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+        <div key="payment-modal-overlay" className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <motion.div 
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -1274,10 +1284,10 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
   );
 
 
-  const BoothSelectorModal = () => (
+  const renderBoothSelectorModal = () => (
     <AnimatePresence>
       {showBoothSelector && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+        <div key="booth-selector-overlay" className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <motion.div 
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -1360,8 +1370,8 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
 
   return (
     <div className="bg-white dark:bg-zinc-950 flex flex-col w-full h-full overflow-hidden transition-all no-print">
-      <PaymentModal />
-      <BoothSelectorModal />
+      {renderPaymentModal()}
+      {renderBoothSelectorModal()}
       <div id="tour-tickets-header" className="bg-white dark:bg-zinc-900 text-slate-900 dark:text-white px-8 py-6 border-b-2 border-slate-100 dark:border-zinc-800 flex justify-between items-center z-10 no-print transition-colors">
         <div className="flex items-center gap-4">
            <div className="p-3 bg-yellow-400 rounded-2xl shadow-lg"><Ticket size={28} className="text-slate-900" /></div>
@@ -1830,9 +1840,11 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                                             const s = selectedRoute.sections[newIndex];
                                             setOriginSearch(s.origin.toUpperCase());
                                             setDestinationSearch(s.destination.toUpperCase());
+                                            setSelectedDirection('IDA');
                                         } else {
                                             setOriginSearch(selectedRoute.origin.toUpperCase());
                                             setDestinationSearch(selectedRoute.destination.toUpperCase());
+                                            setSelectedDirection('IDA');
                                         }
                                     }}
                                     searchPlaceholder="Pesquisar trecho por origem ou destino..."
@@ -1858,105 +1870,252 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                                   <h3 className="text-xl font-black uppercase italic dark:text-white">Horários Disponíveis</h3>
                                   <input type="date" className="bg-white dark:bg-zinc-800 border-2 border-yellow-400 px-6 py-3 rounded-2xl font-black text-xs outline-none dark:text-white" value={saleDate} onChange={e => setSaleDate(e.target.value)} />
                               </div>
-                               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                  {(() => {
-                                      const filteredTrips = effectiveTrips.filter(t => {
-                                          const matchesRoute = t.route_id === selectedRouteId;
-                                          const tripDatePart = t.trip_date ? t.trip_date.split('T')[0] : '';
-                                          const matchesDate = tripDatePart === saleDate || (t.trip_date && t.trip_date.startsWith(saleDate));
-                                          const tripDir = (t.direction || 'IDA').toUpperCase();
-                                          const matchesDirection = tripDir === selectedDirection.toUpperCase();
-                                          return matchesRoute && matchesDate && matchesDirection && t.status !== 'Cancelada';
-                                      });
+                                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                   {(() => {
+                                       const filteredTrips = effectiveTrips.filter(t => {
+                                           const matchesRoute = t.route_id === selectedRouteId;
+                                           const tripDatePart = t.trip_date ? t.trip_date.split('T')[0] : '';
+                                           const matchesDate = tripDatePart === saleDate || (t.trip_date && t.trip_date.startsWith(saleDate));
+                                           const tripDir = (t.direction || 'IDA').toUpperCase();
+                                           const matchesDirection = tripDir === selectedDirection.toUpperCase();
+                                           return matchesRoute && matchesDate && matchesDirection && t.status !== 'Cancelada';
+                                       });
 
-                                      const getDayOfWeek = (dateStr: string) => {
-                                        const date = new Date(dateStr + 'T00:00:00');
-                                        return date.getDay();
-                                      };
-                                      
-                                      const dow = getDayOfWeek(saleDate);
-                                      let scheduledTimes: {time: string, direction: 'IDA' | 'VOLTA'}[] = [];
-                                      if (selectedRoute && selectedRoute.schedule) {
-                                        if (dow === 0) scheduledTimes = selectedRoute.schedule.sunday || [];
-                                        else if (dow === 6) scheduledTimes = selectedRoute.schedule.saturday || [];
-                                        else scheduledTimes = selectedRoute.schedule.weekdays || [];
-                                      }
-                                      
-                                      const timesFromTrips = new Set(filteredTrips.map(t => t.departure_time));
-                                      const missingScheduledTimes = scheduledTimes.filter(st => !timesFromTrips.has(st.time) && (st.direction || 'IDA').toUpperCase() === selectedDirection.toUpperCase());
+                                       const getDayOfWeek = (dateStr: string) => {
+                                         const date = new Date(dateStr + 'T00:00:00');
+                                         return date.getDay();
+                                       };
 
-                                      if (filteredTrips.length === 0 && missingScheduledTimes.length === 0) {
-                                          return <div className="col-span-full py-20 text-center text-slate-400 font-black uppercase text-xs italic tracking-widest opacity-40">Sem escalas registradas ou programadas para esta data e direção ({selectedDirection}).</div>;
-                                      }
+                                       const dow = getDayOfWeek(saleDate);
+                                       const dayEntries: any[] = selectedRoute?.schedule
+                                         ? (dow === 0
+                                             ? (selectedRoute.schedule.sunday || [])
+                                             : dow === 6
+                                               ? (selectedRoute.schedule.saturday || [])
+                                               : (selectedRoute.schedule.weekdays || []))
+                                         : [];
 
-                                      return (
-                                         <>
-                                           {filteredTrips.map((t, idx) => {
-                                               const isCompleted = t.finished || t.status === 'Concluída';
-                                               const isInProgress = (t.status === 'Em Andamento' || t.status === 'Em Rota') && !t.finished;
-                                               return (
-                                                   <button 
-                                                     key={`${t.id || 'trip'}-${idx}`} 
-                                                     onClick={() => { 
-                                                       if (isCompleted) return;
-                                                       setSelectedTripId(t.id); 
-                                                       setIsPresale(false); 
-                                                       setStep(3); 
-                                                     }} 
-                                                     disabled={isCompleted}
-                                                     className={`p-6 rounded-3xl border-4 transition-all text-center relative ${
-                                                       isCompleted 
-                                                         ? 'bg-slate-100 dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 opacity-50 cursor-not-allowed' 
-                                                         : isInProgress
-                                                           ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 hover:border-emerald-500 shadow-md'
-                                                           : 'bg-white dark:bg-zinc-800 border-transparent hover:border-yellow-400 shadow-sm'
-                                                     }`}
-                                                   >
-                                                       <span className="text-2xl font-black font-mono dark:text-white leading-none block">{t.departure_time}</span>
-                                                       <div className="mt-2 space-y-1">
-                                                         <p className="text-[9px] font-black text-slate-600 dark:text-zinc-300 uppercase">Carro {t.bus_number} • {t.direction || 'IDA'}</p>
-                                                         {t.driver_name && (
-                                                           <p className="text-[8px] font-bold text-slate-700 dark:text-zinc-200 truncate">
-                                                             Mot: {t.driver_name}
-                                                           </p>
-                                                         )}
-                                                         {t.conductor_name && t.conductor_name !== 'Não atribuído' && t.conductor_name !== 'Nenhum' && (
-                                                           <p className="text-[8px] font-medium text-slate-500 dark:text-zinc-400 truncate">
-                                                             Cob: {t.conductor_name}
-                                                           </p>
-                                                         )}
-                                                         {isInProgress ? (
-                                                           <span className="inline-block px-2 py-0.5 bg-emerald-500 text-white font-extrabold rounded-md text-[8px] uppercase animate-pulse">
-                                                             Em Rota
-                                                           </span>
-                                                         ) : isCompleted ? (
-                                                           <span className="inline-block px-2 py-0.5 bg-slate-200 dark:bg-zinc-700 text-slate-600 dark:text-zinc-300 font-extrabold rounded-md text-[8px] uppercase">
-                                                             Encerrada
-                                                           </span>
-                                                         ) : (
-                                                           <span className="inline-block px-2 py-0.5 bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold rounded-md text-[8px] uppercase">
-                                                             Escala Ativa
-                                                           </span>
-                                                         )}
-                                                       </div>
-                                                   </button>
-                                               );
-                                           })}
-                                           {missingScheduledTimes.map((st, idx) => (
-                                               <button key={`sched-${idx}`} onClick={() => { 
-                                                   setSelectedTripId(`PRESALE_${selectedRouteId}_${st.time}_${st.direction}_${saleDate}`); 
-                                                   setPresaleTime(st.time);
-                                                   setIsPresale(true); 
-                                                   setStep(3); 
-                                               }} className="p-8 bg-white dark:bg-zinc-800 rounded-3xl border-4 border-dashed border-slate-200 dark:border-zinc-700 hover:border-yellow-400 shadow-sm transition-all text-center group">
-                                                   <span className="text-3xl font-black font-mono text-slate-400 group-hover:text-yellow-600 leading-none">{st.time}</span>
-                                                   <p className="text-[9px] font-black text-yellow-400 uppercase mt-2">Pré-venda ({selectedDirection})</p>
+                                       const isRodoviaria = selectedRoute?.route_type === 'RODOVIARIA';
+                                       const { origin: activeOrigin } = resolveSaleEndpoints(
+                                         selectedRoute,
+                                         selectedSectionIndex,
+                                         selectedDirection,
+                                         originSearch,
+                                         destinationSearch
+                                       );
+                                       const activeOriginNorm = normalize(activeOrigin);
+
+                                       // Para linhas Rodoviárias: seguir obrigatoriamente os horários cadastrados nas Passagens do ponto de origem selecionado.
+                                       if (isRodoviaria) {
+                                         const allScheduleEntries: any[] = selectedRoute?.schedule
+                                           ? [
+                                               ...(selectedRoute.schedule.weekdays || []),
+                                               ...(selectedRoute.schedule.saturday || []),
+                                               ...(selectedRoute.schedule.sunday || [])
+                                             ]
+                                           : [];
+
+                                         const matchesPassageOrigin = (st: any) => {
+                                           if (!isPassageEntry(st)) return false;
+                                           const ptName = resolvePassagePointName({
+                                             sectionName: st.section_name,
+                                             passagePoint: st.passage_point,
+                                             pointName: st.point_name,
+                                             sections: selectedRoute?.sections,
+                                             routeOrigin: selectedRoute?.origin,
+                                             routeDestination: selectedRoute?.destination
+                                           });
+                                           return normalize(ptName) === activeOriginNorm;
+                                         };
+
+                                         const hasAnyRegisteredPassageForOrigin = allScheduleEntries.some(
+                                           st => matchesPassageOrigin(st) && (st.direction || 'IDA').toUpperCase() === selectedDirection.toUpperCase()
+                                         );
+
+                                         if (!hasAnyRegisteredPassageForOrigin) {
+                                           return (
+                                             <div className="col-span-full py-12 px-6 text-center bg-amber-50 dark:bg-amber-950/20 border-2 border-dashed border-amber-400 rounded-3xl flex flex-col items-center gap-3">
+                                               <ShieldAlert size={28} className="text-amber-600 dark:text-amber-400" />
+                                               <p className="text-xs font-black text-amber-800 dark:text-amber-300 uppercase tracking-wide">
+                                                 Passagem obrigatória para linha Rodoviária
+                                               </p>
+                                               <p className="text-[11px] font-bold text-amber-700/90 dark:text-amber-300/80 max-w-xl">
+                                                 O ponto de origem selecionado ({activeOrigin || 'não definido'}) não possui passagem cadastrada na grade horária ({selectedDirection}). Cadastre uma passagem para este ponto antes de realizar a venda.
+                                               </p>
+                                             </div>
+                                           );
+                                         }
+
+                                         const dayPassagesMap = new Map<string, { time: string; direction: 'IDA' | 'VOLTA' }>();
+                                         dayEntries
+                                           .filter(st => matchesPassageOrigin(st) && (st.direction || 'IDA').toUpperCase() === selectedDirection.toUpperCase())
+                                           .forEach(st => {
+                                             const timeKey = String(st.time || '').trim();
+                                             if (timeKey && !dayPassagesMap.has(timeKey)) {
+                                               dayPassagesMap.set(timeKey, {
+                                                 time: timeKey,
+                                                 direction: ((st.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA')
+                                               });
+                                             }
+                                           });
+
+                                         const passageTimes = Array.from(dayPassagesMap.values()).sort((a, b) => a.time.localeCompare(b.time));
+
+                                         if (passageTimes.length === 0) {
+                                           return (
+                                             <div className="col-span-full py-20 text-center text-slate-400 font-black uppercase text-xs italic tracking-widest opacity-60">
+                                               Nenhuma passagem programada para {activeOrigin} ({selectedDirection}) nesta data.
+                                             </div>
+                                           );
+                                         }
+
+                                         return passageTimes.map((pt, idx) => {
+                                           const matchedTrip = filteredTrips.find(t => t.departure_time === pt.time);
+                                           if (matchedTrip) {
+                                             const isCompleted = matchedTrip.finished || matchedTrip.status === 'Concluída';
+                                             const isInProgress = (matchedTrip.status === 'Em Andamento' || matchedTrip.status === 'Em Rota') && !matchedTrip.finished;
+                                             return (
+                                               <button
+                                                 key={`${matchedTrip.id || 'trip'}-${pt.time}-${idx}`}
+                                                 onClick={() => {
+                                                   if (isCompleted) return;
+                                                   setSelectedTripId(matchedTrip.id);
+                                                   setIsPresale(false);
+                                                   setStep(3);
+                                                 }}
+                                                 disabled={isCompleted}
+                                                 className={`p-6 rounded-3xl border-4 transition-all text-center relative ${
+                                                   isCompleted
+                                                     ? 'bg-slate-100 dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 opacity-50 cursor-not-allowed'
+                                                     : isInProgress
+                                                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 hover:border-emerald-500 shadow-md'
+                                                       : 'bg-white dark:bg-zinc-800 border-transparent hover:border-yellow-400 shadow-sm'
+                                                 }`}
+                                               >
+                                                 <span className="text-2xl font-black font-mono dark:text-white leading-none block">{pt.time}</span>
+                                                 <div className="mt-2 space-y-1">
+                                                   <p className="text-[9px] font-black text-slate-600 dark:text-zinc-300 uppercase">Carro {matchedTrip.bus_number} • {matchedTrip.direction || 'IDA'}</p>
+                                                   {matchedTrip.driver_name && (
+                                                     <p className="text-[8px] font-bold text-slate-700 dark:text-zinc-200 truncate">
+                                                       Mot: {matchedTrip.driver_name}
+                                                     </p>
+                                                   )}
+                                                   {matchedTrip.conductor_name && matchedTrip.conductor_name !== 'Não atribuído' && matchedTrip.conductor_name !== 'Nenhum' && (
+                                                     <p className="text-[8px] font-medium text-slate-500 dark:text-zinc-400 truncate">
+                                                       Cob: {matchedTrip.conductor_name}
+                                                     </p>
+                                                   )}
+                                                   <span className="inline-block px-2 py-0.5 bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-extrabold rounded-md text-[8px] uppercase">
+                                                     Passagem • {isInProgress ? 'Em Rota' : isCompleted ? 'Encerrada' : 'Escala Ativa'}
+                                                   </span>
+                                                 </div>
                                                </button>
-                                           ))}
-                                        </>
-                                      );
-                                  })()}
-                              </div>
+                                             );
+                                           }
+                                           return (
+                                             <button
+                                               key={`passage-${pt.time}-${idx}`}
+                                               onClick={() => {
+                                                 setSelectedTripId(`PRESALE_${selectedRouteId}_${pt.time}_${pt.direction}_${saleDate}`);
+                                                 setPresaleTime(pt.time);
+                                                 setIsPresale(true);
+                                                 setStep(3);
+                                               }}
+                                               className="p-8 bg-white dark:bg-zinc-800 rounded-3xl border-4 border-dashed border-amber-300 dark:border-amber-700 hover:border-yellow-400 shadow-sm transition-all text-center group"
+                                             >
+                                               <span className="text-3xl font-black font-mono text-slate-500 dark:text-zinc-200 group-hover:text-yellow-600 leading-none">{pt.time}</span>
+                                               <p className="text-[9px] font-black text-amber-500 uppercase mt-2">Passagem • Pré-venda ({selectedDirection})</p>
+                                             </button>
+                                           );
+                                         });
+                                       }
+
+                                       // Para rotas Intermunicipais / Linha: seguir apenas os horários da rota integral (sem passagens).
+                                       const integralScheduledTimes: { time: string; direction: 'IDA' | 'VOLTA' }[] = dayEntries
+                                         .filter(st => !isPassageEntry(st) && !String(st.section_name || '').trim())
+                                         .map(st => ({
+                                           time: String(st.time || '').trim(),
+                                           direction: ((st.direction || 'IDA').toUpperCase() === 'VOLTA' ? 'VOLTA' : 'IDA') as 'IDA' | 'VOLTA'
+                                         }))
+                                         .filter(st => Boolean(st.time));
+
+                                       const timesFromTrips = new Set(filteredTrips.map(t => t.departure_time));
+                                       const missingScheduledTimes = integralScheduledTimes.filter(
+                                         st => !timesFromTrips.has(st.time) && st.direction === selectedDirection.toUpperCase()
+                                       );
+
+                                       if (filteredTrips.length === 0 && missingScheduledTimes.length === 0) {
+                                           return <div className="col-span-full py-20 text-center text-slate-400 font-black uppercase text-xs italic tracking-widest opacity-40">Sem escalas registradas ou programadas para esta data e direção ({selectedDirection}).</div>;
+                                       }
+
+                                       return (
+                                          <>
+                                            {filteredTrips.map((t, idx) => {
+                                                const isCompleted = t.finished || t.status === 'Concluída';
+                                                const isInProgress = (t.status === 'Em Andamento' || t.status === 'Em Rota') && !t.finished;
+                                                return (
+                                                    <button 
+                                                      key={`${t.id || 'trip'}-${idx}`} 
+                                                      onClick={() => { 
+                                                        if (isCompleted) return;
+                                                        setSelectedTripId(t.id); 
+                                                        setIsPresale(false); 
+                                                        setStep(3); 
+                                                      }} 
+                                                      disabled={isCompleted}
+                                                      className={`p-6 rounded-3xl border-4 transition-all text-center relative ${
+                                                        isCompleted 
+                                                          ? 'bg-slate-100 dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 opacity-50 cursor-not-allowed' 
+                                                          : isInProgress
+                                                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 hover:border-emerald-500 shadow-md'
+                                                            : 'bg-white dark:bg-zinc-800 border-transparent hover:border-yellow-400 shadow-sm'
+                                                      }`}
+                                                    >
+                                                        <span className="text-2xl font-black font-mono dark:text-white leading-none block">{t.departure_time}</span>
+                                                        <div className="mt-2 space-y-1">
+                                                          <p className="text-[9px] font-black text-slate-600 dark:text-zinc-300 uppercase">Carro {t.bus_number} • {t.direction || 'IDA'}</p>
+                                                          {t.driver_name && (
+                                                            <p className="text-[8px] font-bold text-slate-700 dark:text-zinc-200 truncate">
+                                                              Mot: {t.driver_name}
+                                                            </p>
+                                                          )}
+                                                          {t.conductor_name && t.conductor_name !== 'Não atribuído' && t.conductor_name !== 'Nenhum' && (
+                                                            <p className="text-[8px] font-medium text-slate-500 dark:text-zinc-400 truncate">
+                                                              Cob: {t.conductor_name}
+                                                            </p>
+                                                          )}
+                                                          {isInProgress ? (
+                                                            <span className="inline-block px-2 py-0.5 bg-emerald-500 text-white font-extrabold rounded-md text-[8px] uppercase animate-pulse">
+                                                              Em Rota
+                                                            </span>
+                                                          ) : isCompleted ? (
+                                                            <span className="inline-block px-2 py-0.5 bg-slate-200 dark:bg-zinc-700 text-slate-600 dark:text-zinc-300 font-extrabold rounded-md text-[8px] uppercase">
+                                                              Encerrada
+                                                            </span>
+                                                          ) : (
+                                                            <span className="inline-block px-2 py-0.5 bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-extrabold rounded-md text-[8px] uppercase">
+                                                              Escala Ativa
+                                                            </span>
+                                                          )}
+                                                        </div>
+                                                    </button>
+                                                );
+                                            })}
+                                            {missingScheduledTimes.map((st, idx) => (
+                                                <button key={`sched-${idx}`} onClick={() => { 
+                                                    setSelectedTripId(`PRESALE_${selectedRouteId}_${st.time}_${st.direction}_${saleDate}`); 
+                                                    setPresaleTime(st.time);
+                                                    setIsPresale(true); 
+                                                    setStep(3); 
+                                                }} className="p-8 bg-white dark:bg-zinc-800 rounded-3xl border-4 border-dashed border-slate-200 dark:border-zinc-700 hover:border-yellow-400 shadow-sm transition-all text-center group">
+                                                    <span className="text-3xl font-black font-mono text-slate-400 group-hover:text-yellow-600 leading-none">{st.time}</span>
+                                                    <p className="text-[9px] font-black text-yellow-400 uppercase mt-2">Pré-venda ({selectedDirection})</p>
+                                                </button>
+                                            ))}
+                                         </>
+                                       );
+                                   })()}
+                               </div>
                           </div>
                        </div>
                    )}
@@ -1966,7 +2125,7 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                            <button onClick={() => setStep(2)} className="flex items-center gap-2 text-[10px] font-black uppercase text-slate-400 hover:text-yellow-600 transition-colors"><ChevronLeft size={16}/> Voltar para horários</button>
                            <div className="bg-slate-50 dark:bg-zinc-900 p-4 md:p-8 rounded-[4rem] border-2 border-yellow-400">
                                <h3 className="text-xl font-black uppercase italic mb-8 dark:text-white text-left ml-4">Mapa de Ocupação</h3>
-                               <div className="flex flex-col items-center w-full"><SeatMap /></div>
+                               <div className="flex flex-col items-center w-full">{renderSeatMap()}</div>
                                <div className="flex justify-end mt-12 px-4">
                                     <button disabled={selectedSeats.length === 0} onClick={() => setStep(4)} className="px-16 py-5 bg-slate-900 dark:bg-yellow-400 text-white dark:text-slate-900 rounded-3xl font-black uppercase text-xs shadow-xl active:scale-95 border-2 border-yellow-400 disabled:opacity-30">Confirmar Poltrona</button>
                                </div>
@@ -2238,13 +2397,41 @@ const TicketAgentInterface: React.FC<TicketAgentInterfaceProps> = ({
                                        <div className="bg-slate-50 dark:bg-zinc-800 p-8 rounded-[2rem] border-2 border-dashed border-indigo-400/50 flex flex-col justify-center">
                                            <label className="text-[10px] font-black uppercase text-indigo-500 mb-2 block flex items-center gap-2"><Tag size={16}/> Cupom de Desconto</label>
                                            <div className="space-y-4">
-                                               <input 
-                                                   placeholder="CODIGO10" 
-                                                   className="w-full px-4 py-3 bg-white dark:bg-zinc-950 border-2 border-indigo-200 dark:border-indigo-900 rounded-xl font-black uppercase outline-none focus:border-indigo-500 dark:text-white transition-all disabled:opacity-50" 
-                                                   disabled={isApplyingCoupon}
-                                                   value={couponCode || ''} 
-                                                   onChange={e => setCouponCode(e.target.value.toUpperCase())} 
-                                               />
+                                               {(() => {
+                                                 const availableCoupons = ticketingConfig?.active_coupons || [];
+                                                 return (
+                                                   <>
+                                                     <SearchableSelect
+                                                       value={couponCode || ''}
+                                                       onChange={(val) => {
+                                                         setCouponCode(val);
+                                                         if (!val) setDiscountValue(0);
+                                                       }}
+                                                       disabled={isApplyingCoupon || availableCoupons.length === 0}
+                                                       placeholder={availableCoupons.length === 0 ? 'Nenhum cupom disponível' : 'Selecione um cupom...'}
+                                                       emptyOptionLabel="Sem cupom"
+                                                       searchPlaceholder="Pesquisar cupom por código ou regra..."
+                                                       buttonClassName="w-full px-4 py-3 bg-white dark:bg-zinc-950 border-2 border-indigo-200 dark:border-indigo-900 rounded-xl font-black uppercase outline-none focus:border-indigo-500 dark:text-white transition-all disabled:opacity-50"
+                                                       options={availableCoupons.map(c => {
+                                                         const discountLabel = c.type === 'PERCENT'
+                                                           ? `${toNum(c.discount)}% OFF`
+                                                           : `R$ ${formatFixed(toNum(c.discount))} OFF`;
+                                                         const pgtoMatch = c.conditions?.match(/\[PGTO:\s*(.+?)\]/);
+                                                         const pgtoLabel = pgtoMatch ? `Somente ${pgtoMatch[1].replace(/_/g, ' ')}` : '';
+                                                         return {
+                                                           value: c.code,
+                                                           label: c.code,
+                                                           sublabel: [discountLabel, pgtoLabel].filter(Boolean).join(' • '),
+                                                           searchText: buildSearchText(c.code, c.numeric_code, c.conditions, discountLabel)
+                                                         };
+                                                       })}
+                                                     />
+                                                     {availableCoupons.length === 0 && (
+                                                       <p className="text-[9px] font-bold text-slate-400 uppercase italic">Nenhum cupom cadastrado no sistema.</p>
+                                                     )}
+                                                   </>
+                                                 );
+                                               })()}
                                                <div className="flex gap-2">
                                                    <button 
                                                        onClick={handleApplyCoupon} 

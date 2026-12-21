@@ -556,21 +556,31 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const [isObservationModalOpen, setIsObservationModalOpen] = useState(false);
   const [observationDraft, setObservationDraft] = useState<string>('');
 
+  const TIME_COL_PRESETS = [0, 2, 3, 4, 5, 6, 8];
+  const OBS_COL_PRESETS = [0, 2, 3, 4];
+  const clampCustomCols = (val: number, max: number) => {
+    if (!Number.isFinite(val) || val <= 0) return 0;
+    return Math.min(max, Math.max(1, Math.round(val)));
+  };
+
   // Quantidade de colunas no campo de observações (0 = Automático / 1 coluna)
   const [observationColumns, setObservationColumns] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${route.id}`));
-      if ([0, 1, 2, 3, 4].includes(saved)) return saved;
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 12) return Math.round(saved);
     } catch {}
     return 0;
   });
   const [observationColumnsDraft, setObservationColumnsDraft] = useState<number>(0);
+  const [showCustomObsCols, setShowCustomObsCols] = useState<boolean>(false);
+  const [showCustomObsDraftCols, setShowCustomObsDraftCols] = useState<boolean>(false);
 
   const handleChangeObservationColumns = (nextCols: number) => {
-    setObservationColumns(nextCols);
+    const safeCols = clampCustomCols(nextCols, 12);
+    setObservationColumns(safeCols);
     try {
-      if (nextCols > 1) {
-        localStorage.setItem(`vialivre_timetable_obs_cols_${route.id}`, String(nextCols));
+      if (safeCols > 1) {
+        localStorage.setItem(`vialivre_timetable_obs_cols_${route.id}`, String(safeCols));
       } else {
         localStorage.removeItem(`vialivre_timetable_obs_cols_${route.id}`);
       }
@@ -581,16 +591,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
   const [timeColumns, setTimeColumns] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem(`vialivre_timetable_cols_${route.id}`));
-      if ([0, 2, 3, 4, 5, 6, 8].includes(saved)) return saved;
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 24) return Math.round(saved);
     } catch {}
     return 0;
   });
+  const [showCustomTimeCols, setShowCustomTimeCols] = useState<boolean>(false);
 
   const handleChangeTimeColumns = (nextCols: number) => {
-    setTimeColumns(nextCols);
+    const safeCols = clampCustomCols(nextCols, 24);
+    setTimeColumns(safeCols);
     try {
-      if (nextCols > 0) {
-        localStorage.setItem(`vialivre_timetable_cols_${route.id}`, String(nextCols));
+      if (safeCols > 0) {
+        localStorage.setItem(`vialivre_timetable_cols_${route.id}`, String(safeCols));
       } else {
         localStorage.removeItem(`vialivre_timetable_cols_${route.id}`);
       }
@@ -2164,8 +2176,18 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                 Colunas:
               </span>
               <SearchableSelect
-                value={String(timeColumns)}
-                onChange={(val) => handleChangeTimeColumns(Number(val) || 0)}
+                value={showCustomTimeCols || !TIME_COL_PRESETS.includes(timeColumns) ? '__custom__' : String(timeColumns)}
+                onChange={(val) => {
+                  if (val === '__custom__') {
+                    setShowCustomTimeCols(true);
+                    if (TIME_COL_PRESETS.includes(timeColumns) && timeColumns === 0) {
+                      handleChangeTimeColumns(7);
+                    }
+                    return;
+                  }
+                  setShowCustomTimeCols(false);
+                  handleChangeTimeColumns(Number(val) || 0);
+                }}
                 searchPlaceholder="Pesquisar colunas..."
                 className="w-36 shrink-0"
                 buttonClassName="w-full px-2.5 py-1.5 bg-white dark:bg-zinc-900 border-2 border-yellow-400/70 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all shadow-sm"
@@ -2176,9 +2198,25 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                   { value: '4', label: '4 colunas' },
                   { value: '5', label: '5 colunas' },
                   { value: '6', label: '6 colunas' },
-                  { value: '8', label: '8 colunas' }
+                  { value: '8', label: '8 colunas' },
+                  { value: '__custom__', label: 'Personalizado', sublabel: 'Definir de 1 a 24 colunas' }
                 ]}
               />
+              {(showCustomTimeCols || !TIME_COL_PRESETS.includes(timeColumns)) && (
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={timeColumns > 0 ? timeColumns : 1}
+                  onChange={(e) => {
+                    const parsed = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(parsed)) handleChangeTimeColumns(parsed);
+                  }}
+                  title="Quantidade personalizada de colunas (1 a 24)"
+                  aria-label="Quantidade personalizada de colunas da grade horária"
+                  className="w-16 px-2 py-1.5 bg-white dark:bg-zinc-900 border-2 border-yellow-400 rounded-xl text-xs font-black font-mono text-center text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-500 shadow-sm shrink-0"
+                />
+              )}
             </div>
 
             {/* Botão de Ordem e Disposição (Saídas e Passagens) */}
@@ -2732,8 +2770,16 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           Colunas:
                         </span>
                         <SearchableSelect
-                          value={String(observationColumns)}
-                          onChange={(val) => handleChangeObservationColumns(Number(val) || 0)}
+                          value={showCustomObsCols || !OBS_COL_PRESETS.includes(observationColumns) ? '__custom__' : String(observationColumns)}
+                          onChange={(val) => {
+                            if (val === '__custom__') {
+                              setShowCustomObsCols(true);
+                              if (observationColumns === 0) handleChangeObservationColumns(5);
+                              return;
+                            }
+                            setShowCustomObsCols(false);
+                            handleChangeObservationColumns(Number(val) || 0);
+                          }}
                           searchPlaceholder="Pesquisar colunas..."
                           className="w-32 shrink-0"
                           buttonClassName="w-full px-2.5 py-1 bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 rounded-lg text-[11px] font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all"
@@ -2741,9 +2787,25 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                             { value: '0', label: 'Automático', sublabel: '1 coluna' },
                             { value: '2', label: '2 colunas' },
                             { value: '3', label: '3 colunas' },
-                            { value: '4', label: '4 colunas' }
+                            { value: '4', label: '4 colunas' },
+                            { value: '__custom__', label: 'Personalizado', sublabel: 'Definir de 1 a 12 colunas' }
                           ]}
                         />
+                        {(showCustomObsCols || !OBS_COL_PRESETS.includes(observationColumns)) && (
+                          <input
+                            type="number"
+                            min={1}
+                            max={12}
+                            value={observationColumns > 0 ? observationColumns : 1}
+                            onChange={(e) => {
+                              const parsed = parseInt(e.target.value, 10);
+                              if (!Number.isNaN(parsed)) handleChangeObservationColumns(parsed);
+                            }}
+                            title="Quantidade personalizada de colunas (1 a 12)"
+                            aria-label="Quantidade personalizada de colunas das observações"
+                            className="w-14 px-2 py-1 bg-white dark:bg-zinc-900 border border-amber-400 rounded-lg text-[11px] font-black font-mono text-center text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-500 shrink-0"
+                          />
+                        )}
                       </div>
                       {scheduleObservations.trim().length > 0 && (
                         <button
@@ -4511,8 +4573,16 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                         Colunas:
                       </span>
                       <SearchableSelect
-                        value={String(observationColumnsDraft)}
-                        onChange={(val) => setObservationColumnsDraft(Number(val) || 0)}
+                        value={showCustomObsDraftCols || !OBS_COL_PRESETS.includes(observationColumnsDraft) ? '__custom__' : String(observationColumnsDraft)}
+                        onChange={(val) => {
+                          if (val === '__custom__') {
+                            setShowCustomObsDraftCols(true);
+                            if (observationColumnsDraft === 0) setObservationColumnsDraft(5);
+                            return;
+                          }
+                          setShowCustomObsDraftCols(false);
+                          setObservationColumnsDraft(Number(val) || 0);
+                        }}
                         searchPlaceholder="Pesquisar colunas..."
                         className="w-36 shrink-0"
                         buttonClassName="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-zinc-950 border-2 border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-bold text-slate-800 dark:text-zinc-200 outline-none focus:border-amber-400 transition-all"
@@ -4520,9 +4590,25 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                           { value: '0', label: 'Automático', sublabel: '1 coluna' },
                           { value: '2', label: '2 colunas' },
                           { value: '3', label: '3 colunas' },
-                          { value: '4', label: '4 colunas' }
+                          { value: '4', label: '4 colunas' },
+                          { value: '__custom__', label: 'Personalizado', sublabel: 'Definir de 1 a 12 colunas' }
                         ]}
                       />
+                      {(showCustomObsDraftCols || !OBS_COL_PRESETS.includes(observationColumnsDraft)) && (
+                        <input
+                          type="number"
+                          min={1}
+                          max={12}
+                          value={observationColumnsDraft > 0 ? observationColumnsDraft : 1}
+                          onChange={(e) => {
+                            const parsed = parseInt(e.target.value, 10);
+                            if (!Number.isNaN(parsed)) setObservationColumnsDraft(clampCustomCols(parsed, 12));
+                          }}
+                          title="Quantidade personalizada de colunas (1 a 12)"
+                          aria-label="Quantidade personalizada de colunas das observações"
+                          className="w-16 px-2 py-1.5 bg-slate-50 dark:bg-zinc-950 border-2 border-amber-400 rounded-xl text-xs font-black font-mono text-center text-slate-900 dark:text-zinc-100 outline-none focus:border-amber-500 shrink-0"
+                        />
+                      )}
                     </div>
                   </div>
                   <textarea
@@ -4534,7 +4620,7 @@ export const TimetableExportModal: React.FC<TimetableExportModalProps> = ({
                     autoFocus
                   />
                   <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                    Você pode usar múltiplas linhas e distribuí-las em até 4 colunas. Se ficar em branco, a caixa de observações não aparecerá na grade exportada.
+                    Você pode usar múltiplas linhas e distribuí-las na quantidade de colunas desejada (até 12). Se ficar em branco, a caixa de observações não aparecerá na grade exportada.
                   </p>
                 </div>
 

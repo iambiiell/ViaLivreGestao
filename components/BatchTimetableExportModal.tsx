@@ -246,7 +246,7 @@ export const BatchTimetableExportModal: React.FC<BatchTimetableExportModalProps>
       observationColumns: (() => {
         try {
           const saved = Number(localStorage.getItem(`vialivre_timetable_obs_cols_${renderingRoute.route.id}`));
-          return [0, 1, 2, 3, 4].includes(saved) ? saved : 0;
+          return Number.isFinite(saved) && saved >= 0 && saved <= 12 ? Math.round(saved) : 0;
         } catch {
           return 0;
         }
